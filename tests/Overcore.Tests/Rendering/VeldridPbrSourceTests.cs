@@ -71,7 +71,7 @@ public class VeldridPbrSourceTests
         shadow.Should().Contain("base.a < BaseUvSettings.z");
         shadow.Should().Contain("ShadowCasters.CullsFrontFaces(gameObject)");
         string openglShadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "OpenTK", "OpenGLShadowRenderer.cs"));
-        openglShadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer, frame)");
+        openglShadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame)");
 
         string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
         scene.Should().Contain("float CascadeVisibility(int cascade");
