@@ -1,4 +1,4 @@
-﻿using Overcore.Attributes;
+using Overcore.Attributes;
 using Overcore.Core;
 using Overcore.Utils;
 
@@ -42,8 +42,298 @@ public class MeshRenderer : Component, IDisposable
             }
 
             field = value;
+            if (Materials.Count > 0)
+                Materials[0] = value;
             InvalidateBackendData();
         }
+    }
+
+    /// <summary>Optional per-submesh material slots. When empty, <see cref="Material"/> is used for every section.</summary>
+    [HideInInspector]
+    public List<Material> Materials { get; set; } = [];
+
+    /// <summary>The material slot whose proxy properties are shown and edited in the inspector.</summary>
+    private int _materialSlot;
+    public int MaterialSlot
+    {
+        get => _materialSlot;
+        set => _materialSlot = Math.Clamp(value, 0, Math.Max(0, Materials.Count - 1));
+    }
+
+    /// <summary>Resolves an imported submesh material slot, falling back to the legacy single-material property.</summary>
+    public Material GetMaterial(int slot) =>
+        slot >= 0 && slot < Materials.Count ? Materials[slot] : Material;
+
+    private Material ActiveMaterial => Materials.Count > 0 ? GetMaterial(MaterialSlot) : Material;
+
+    // Material inspector proxies keep the material inline in the scene format while exposing its artist-facing
+    // controls through the existing component property inspector and undo system.
+    public System.Numerics.Vector2 TextureTiling
+    {
+        get => ActiveMaterial?.TextureTiling ?? System.Numerics.Vector2.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.TextureTiling = value; }
+    }
+
+    public System.Numerics.Vector2 TextureOffset
+    {
+        get => ActiveMaterial?.TextureOffset ?? System.Numerics.Vector2.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.TextureOffset = value; }
+    }
+
+    [Range(-3.14159f, 3.14159f, 0.01f)]
+    public float TextureRotation
+    {
+        get => ActiveMaterial?.TextureRotation ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.TextureRotation = value; }
+    }
+
+    [Range(0f, 1f, 1f)]
+    public int TextureCoordinate
+    {
+        get => ActiveMaterial?.TextureCoordinate ?? 0;
+        set { if (ActiveMaterial is not null) ActiveMaterial.TextureCoordinate = Math.Clamp(value, 0, 1); }
+    }
+
+    public System.Numerics.Vector2 MetallicRoughnessTextureTiling
+    {
+        get => ActiveMaterial?.MetallicRoughnessTextureTiling ?? System.Numerics.Vector2.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.MetallicRoughnessTextureTiling = value; }
+    }
+
+    public System.Numerics.Vector2 MetallicRoughnessTextureOffset
+    {
+        get => ActiveMaterial?.MetallicRoughnessTextureOffset ?? System.Numerics.Vector2.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.MetallicRoughnessTextureOffset = value; }
+    }
+
+    [Range(-3.14159f, 3.14159f, 0.01f)]
+    public float MetallicRoughnessTextureRotation
+    {
+        get => ActiveMaterial?.MetallicRoughnessTextureRotation ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.MetallicRoughnessTextureRotation = value; }
+    }
+
+    [Range(0f, 1f, 1f)]
+    public int MetallicRoughnessTextureCoordinate
+    {
+        get => ActiveMaterial?.MetallicRoughnessTextureCoordinate ?? 0;
+        set { if (ActiveMaterial is not null) ActiveMaterial.MetallicRoughnessTextureCoordinate = Math.Clamp(value, 0, 1); }
+    }
+
+    public System.Numerics.Vector2 NormalTextureTiling
+    {
+        get => ActiveMaterial?.NormalTextureTiling ?? System.Numerics.Vector2.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.NormalTextureTiling = value; }
+    }
+
+    public System.Numerics.Vector2 NormalTextureOffset
+    {
+        get => ActiveMaterial?.NormalTextureOffset ?? System.Numerics.Vector2.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.NormalTextureOffset = value; }
+    }
+
+    [Range(-3.14159f, 3.14159f, 0.01f)]
+    public float NormalTextureRotation
+    {
+        get => ActiveMaterial?.NormalTextureRotation ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.NormalTextureRotation = value; }
+    }
+
+    [Range(0f, 1f, 1f)]
+    public int NormalTextureCoordinate
+    {
+        get => ActiveMaterial?.NormalTextureCoordinate ?? 0;
+        set { if (ActiveMaterial is not null) ActiveMaterial.NormalTextureCoordinate = Math.Clamp(value, 0, 1); }
+    }
+
+    public System.Numerics.Vector2 OcclusionTextureTiling
+    {
+        get => ActiveMaterial?.OcclusionTextureTiling ?? System.Numerics.Vector2.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionTextureTiling = value; }
+    }
+
+    public System.Numerics.Vector2 OcclusionTextureOffset
+    {
+        get => ActiveMaterial?.OcclusionTextureOffset ?? System.Numerics.Vector2.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionTextureOffset = value; }
+    }
+
+    [Range(-3.14159f, 3.14159f, 0.01f)]
+    public float OcclusionTextureRotation
+    {
+        get => ActiveMaterial?.OcclusionTextureRotation ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionTextureRotation = value; }
+    }
+
+    [Range(0f, 1f, 1f)]
+    public int OcclusionTextureCoordinate
+    {
+        get => ActiveMaterial?.OcclusionTextureCoordinate ?? 0;
+        set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionTextureCoordinate = Math.Clamp(value, 0, 1); }
+    }
+
+    public System.Numerics.Vector2 EmissiveTextureTiling
+    {
+        get => ActiveMaterial?.EmissiveTextureTiling ?? System.Numerics.Vector2.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveTextureTiling = value; }
+    }
+
+    public System.Numerics.Vector2 EmissiveTextureOffset
+    {
+        get => ActiveMaterial?.EmissiveTextureOffset ?? System.Numerics.Vector2.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveTextureOffset = value; }
+    }
+
+    [Range(-3.14159f, 3.14159f, 0.01f)]
+    public float EmissiveTextureRotation
+    {
+        get => ActiveMaterial?.EmissiveTextureRotation ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveTextureRotation = value; }
+    }
+
+    [Range(0f, 1f, 1f)]
+    public int EmissiveTextureCoordinate
+    {
+        get => ActiveMaterial?.EmissiveTextureCoordinate ?? 0;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveTextureCoordinate = Math.Clamp(value, 0, 1); }
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string BaseColorTextureName
+    {
+        get => ActiveMaterial?.TextureName ?? string.Empty;
+        set
+        {
+            if (ActiveMaterial is not null)
+            {
+                ActiveMaterial.TextureName = value;
+                ActiveMaterial.TextureData = null;
+            }
+        }
+    }
+
+    public MaterialAlphaMode AlphaMode
+    {
+        get => ActiveMaterial?.AlphaMode ?? MaterialAlphaMode.Opaque;
+        set { if (ActiveMaterial is not null) ActiveMaterial.AlphaMode = value; }
+    }
+
+    public bool DoubleSided
+    {
+        get => ActiveMaterial?.DoubleSided ?? false;
+        set { if (ActiveMaterial is not null) ActiveMaterial.DoubleSided = value; }
+    }
+
+    [Range(0f, 1f, 0.01f)]
+    public float AlphaCutoff
+    {
+        get => ActiveMaterial?.AlphaCutoff ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.AlphaCutoff = value; }
+    }
+
+    [ColorUsage]
+    public System.Numerics.Vector4 BaseColorFactor
+    {
+        get => ActiveMaterial?.BaseColorFactor ?? System.Numerics.Vector4.One;
+        set { if (ActiveMaterial is not null) ActiveMaterial.BaseColorFactor = value; }
+    }
+
+    [ColorUsage]
+    public System.Numerics.Vector3 EmissiveColor
+    {
+        get => ActiveMaterial?.EmissiveColor ?? System.Numerics.Vector3.Zero;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveColor = value; }
+    }
+
+    [Range(0f, 10f, 0.01f)]
+    public float EmissiveStrength
+    {
+        get => ActiveMaterial?.EmissiveStrength ?? 1f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.EmissiveStrength = value; }
+    }
+
+    [Range(0f, 1f, 0.01f)]
+    public float MetallicFactor
+    {
+        get => ActiveMaterial?.MetallicFactor ?? 0f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.MetallicFactor = value; }
+    }
+
+    [Range(0.04f, 1f, 0.01f)]
+    public float RoughnessFactor
+    {
+        get => ActiveMaterial?.RoughnessFactor ?? 0.5f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.RoughnessFactor = value; }
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string MetallicRoughnessTextureName
+    {
+        get => ActiveMaterial?.MetallicRoughnessTextureName ?? string.Empty;
+        set
+        {
+            if (ActiveMaterial is not null)
+            {
+                ActiveMaterial.MetallicRoughnessTextureName = value;
+                ActiveMaterial.MetallicRoughnessTextureData = null;
+            }
+        }
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string NormalTextureName
+    {
+        get => ActiveMaterial?.NormalTextureName ?? string.Empty;
+        set
+        {
+            if (ActiveMaterial is not null)
+            {
+                ActiveMaterial.NormalTextureName = value;
+                ActiveMaterial.NormalTextureData = null;
+            }
+        }
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string OcclusionTextureName
+    {
+        get => ActiveMaterial?.OcclusionTextureName ?? string.Empty;
+        set
+        {
+            if (ActiveMaterial is not null)
+            {
+                ActiveMaterial.OcclusionTextureName = value;
+                ActiveMaterial.OcclusionTextureData = null;
+            }
+        }
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string EmissiveTextureName
+    {
+        get => ActiveMaterial?.EmissiveTextureName ?? string.Empty;
+        set
+        {
+            if (ActiveMaterial is not null)
+            {
+                ActiveMaterial.EmissiveTextureName = value;
+                ActiveMaterial.EmissiveTextureData = null;
+            }
+        }
+    }
+
+    [Range(0f, 2f, 0.01f)]
+    public float NormalScale
+    {
+        get => ActiveMaterial?.NormalScale ?? 1f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.NormalScale = value; }
+    }
+
+    [Range(0f, 1f, 0.01f)]
+    public float OcclusionStrength
+    {
+        get => ActiveMaterial?.OcclusionStrength ?? 1f;
+        set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionStrength = value; }
     }
 
     [HideInInspector]

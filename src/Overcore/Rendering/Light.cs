@@ -1,4 +1,4 @@
-﻿using Overcore.Attributes;
+using Overcore.Attributes;
 using System.Numerics;
 
 namespace Overcore.Components;
@@ -59,7 +59,7 @@ public class Light : Component
     /// <summary>
     /// How this light casts. The default is <see cref="ShadowType.Soft"/> on every light whatever its
     /// <see cref="Type"/>, so switching a light from point to directional does not silently leave it casting nothing.
-    /// Only a directional light's value has an effect until point and spot shadows exist.
+    /// Directional lights use cascaded maps; point lights use six perspective faces; spot lights use one perspective map.
     /// </summary>
     public ShadowType Shadows { get; set; } = ShadowType.Soft;
 

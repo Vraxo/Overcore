@@ -5,7 +5,7 @@ using System.Numerics;
 namespace Overcore.Rendering.Shadows;
 
 /// <summary>
-/// Everything one frame's shadow pass needs, gathered once and handed to the renderer.
+/// Directional cascades and local point/spot shadow views gathered once and handed to the renderer.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -14,9 +14,8 @@ namespace Overcore.Rendering.Shadows;
 /// by three more parameters is the signature nobody updates consistently in both backends.
 /// </para>
 /// <para>
-/// <see cref="None"/> is a fully-formed "no shadows this frame": a backend that has not implemented the pass — the
-/// Veldrid one, today — is handed it and draws exactly what it drew before, rather than shadowing some frames and not
-/// others.
+/// <see cref="None"/> is a fully-formed "no shadows this frame": both backends can skip their depth pass and receiver
+/// work without branching on several nullable values or accidentally using a stale shadow map.
 /// </para>
 /// </remarks>
 public sealed class ShadowFrame
@@ -46,6 +45,12 @@ public sealed class ShadowFrame
     /// <summary>One per cascade: the depth range it covers, in world units of camera view depth.</summary>
     public IReadOnlyList<CascadeRange> Ranges => _ranges;
 
+    /// <summary>Point and spot shadow views, with texture-array layers local to the local-shadow target.</summary>
+    public IReadOnlyList<LocalShadowLight> LocalLights { get; private set; } = [];
+
+    /// <summary>Side length of the local-light shadow target; independent from the directional cascade target.</summary>
+    public int LocalResolution { get; private set; } = Shadows.DefaultResolution;
+
     /// <summary>The camera's eight slice corners for each cascade, world space, laid out one cascade at a time.</summary>
     /// <remarks>
     /// Computed once per frame and handed to the depth pass so it can skip a caster that no cascade can see. Culling is
@@ -58,9 +63,8 @@ public sealed class ShadowFrame
     public static ShadowFrame None { get; } = new();
 
     /// <summary>
-    /// Gathers a frame. Returns <see cref="None"/> — with nothing fitted and nothing enabled — when the scene has no
-    /// camera, no enabled directional light that casts, or a light whose <see cref="Light.Shadows"/> is
-    /// <see cref="ShadowType.None"/>.
+    /// Gathers directional cascades and local point/spot views. Returns <see cref="None"/> when there is no camera or
+    /// no enabled light configured to cast shadows.
     /// </summary>
     /// <param name="gameObjects">The scene's objects, which is where the settings and the light are found.</param>
     /// <param name="camera">The camera being drawn through.</param>
@@ -69,11 +73,16 @@ public sealed class ShadowFrame
     /// The shadow map's side. Zero or fewer means "ask the light", which is its <see cref="Light.ShadowResolution"/>
     /// spelled in texels; an explicit number overrides it.
     /// </param>
+    /// <param name="lights">
+    /// Optional ordered light list used by the color pass. Supplying it keeps local-shadow array indices aligned with
+    /// the point and spot lights actually uploaded to that pass.
+    /// </param>
     public static ShadowFrame Build(
         IEnumerable<GameObject>? gameObjects,
         Camera? camera,
         float aspect,
-        int resolution = 0)
+        int resolution = 0,
+        IEnumerable<Light>? lights = null)
     {
         if (gameObjects is null || camera is null || camera.GameObject is null)
         {
@@ -85,35 +94,30 @@ public sealed class ShadowFrame
         List<GameObject> objects = [.. gameObjects];
 
         Shadows settings = Shadows.Resolve(objects);
-        Light? light = FirstCastingLight(objects);
-
-        if (light is null || light.GameObject is null)
-        {
+        Light[] orderedLights = (lights ?? objects.SelectMany(gameObject => gameObject.GetComponents<Light>())).ToArray();
+        Light? directional = FirstCastingLight(orderedLights);
+        List<LocalShadowLight> localLights = BuildLocalLights(orderedLights, out int localResolution);
+        if (directional is null && localLights.Count == 0)
             return None;
-        }
 
-        int side = resolution > 0 ? resolution : Shadows.TexelsOf(light.ShadowResolution);
-
-        // The camera's own world matrix, built the way `Camera.GetViewMatrix` builds its view but in the other
-        // direction: the slice corners are defined in camera space and the fit needs them in the world's.
-        Matrix4x4 cameraWorld = camera.GameObject.Transform.GetModelMatrix();
-        CascadeRange[] ranges = settings.Ranges(camera.NearClipPlane);
-        Vector3 directionToLight = LightSpaceFit.DirectionToLight(light.GameObject.Transform.Rotation);
-
+        int side = directional is null
+            ? Shadows.DefaultResolution
+            : resolution > 0 ? resolution : Shadows.TexelsOf(directional.ShadowResolution);
+        CascadeRange[] ranges = directional is null ? [] : settings.Ranges(camera.NearClipPlane);
         CascadeFit[] fits = new CascadeFit[ranges.Length];
         Vector3[] corners = new Vector3[ranges.Length * 8];
+        Vector3 directionToLight = directional is null ? Vector3.UnitY : NormalizeDirection(directional.Transform.Forward);
 
-        for (int i = 0; i < ranges.Length; i++)
+        if (directional is not null)
         {
-            SliceGeometry geometry = new(aspect, camera.FieldOfViewRadians, ranges[i].Near, ranges[i].Far);
-
-            fits[i] = LightSpaceFit.Fit(geometry, cameraWorld, directionToLight, side);
-
-            Vector3[] sliceCorners = geometry.Corners();
-
-            for (int corner = 0; corner < sliceCorners.Length; corner++)
+            Matrix4x4 cameraWorld = camera.GameObject.Transform.GetModelMatrix();
+            for (int i = 0; i < ranges.Length; i++)
             {
-                corners[i * 8 + corner] = Vector3.Transform(sliceCorners[corner], cameraWorld);
+                SliceGeometry geometry = new(aspect, camera.FieldOfViewRadians, ranges[i].Near, ranges[i].Far);
+                fits[i] = LightSpaceFit.Fit(geometry, cameraWorld, directionToLight, side);
+                Vector3[] sliceCorners = geometry.Corners();
+                for (int corner = 0; corner < sliceCorners.Length; corner++)
+                    corners[i * 8 + corner] = Vector3.Transform(sliceCorners[corner], cameraWorld);
             }
         }
 
@@ -121,38 +125,95 @@ public sealed class ShadowFrame
         {
             Enabled = true,
             Settings = settings,
-            Light = light,
-            LightDirection = -directionToLight,
+            Light = directional,
+            LightDirection = directional is null ? -Vector3.UnitY : -directionToLight,
             Resolution = side,
+            LocalResolution = localResolution,
+            LocalLights = localLights,
             _fits = fits,
             _ranges = ranges,
             _corners = corners
         };
     }
 
+    private static List<LocalShadowLight> BuildLocalLights(IEnumerable<Light> lights, out int resolution)
+    {
+        const int maximumLocalLights = 4;
+        const int maximumLocalResolution = 1024;
+        List<LocalShadowLight> result = [];
+        Dictionary<LightType, int> typeIndices = new()
+        {
+            [LightType.Point] = 0,
+            [LightType.Spot] = 0
+        };
+        int nextLayer = 0;
+        resolution = Shadows.TexelsOf(ShadowResolution.Medium);
+        foreach (Light light in lights)
+        {
+            if (!light.Enabled || light.GameObject is not { ActiveInHierarchy: true })
+                continue;
+            LightType type = light.Type;
+            if (type != LightType.Point && type != LightType.Spot)
+                continue;
+
+            int lightIndex = typeIndices[type]++;
+            if (lightIndex >= 4 || light.Shadows == ShadowType.None || result.Count >= maximumLocalLights)
+                continue;
+
+            resolution = Math.Max(resolution, Math.Min(maximumLocalResolution, Shadows.TexelsOf(light.ShadowResolution)));
+            int faceCount = type == LightType.Point ? 6 : 1;
+            Matrix4x4[] matrices = CreateLocalViewProjections(light, type, faceCount);
+            result.Add(new LocalShadowLight(light, type, lightIndex, nextLayer, faceCount, matrices,
+                light.Transform.WorldPosition, NormalizeDirection(light.Transform.Forward),
+                Math.Max(light.Range, 0.02f), Math.Clamp(light.ShadowStrength, 0f, 1f),
+                Math.Max(light.ShadowBias, 0f), Math.Max(light.ShadowNormalBias, 0f), light.Shadows));
+            nextLayer += faceCount;
+        }
+        return result;
+    }
+
+    private static Matrix4x4[] CreateLocalViewProjections(Light light, LightType type, int faceCount)
+    {
+        Vector3 position = light.Transform.WorldPosition;
+        float near = Math.Clamp(light.ShadowNearPlane, 0.01f, Math.Max(0.01f, light.Range - 0.01f));
+        float far = Math.Max(light.Range, near + 0.01f);
+        Matrix4x4[] result = new Matrix4x4[faceCount];
+        if (type == LightType.Spot)
+        {
+            Vector3 forward = NormalizeDirection(light.Transform.Forward);
+            Vector3 up = MathF.Abs(Vector3.Dot(forward, Vector3.UnitY)) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
+            float fov = Math.Clamp(light.OuterConeAngle * 2f, 1f, 178f) * MathF.PI / 180f;
+            result[0] = Matrix4x4.CreateLookAt(position, position + forward, up) *
+                Matrix4x4.CreatePerspectiveFieldOfView(fov, 1f, near, far);
+            return result;
+        }
+
+        Vector3[] directions = [Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ];
+        Vector3[] upVectors = [Vector3.UnitY, Vector3.UnitY, -Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitY, Vector3.UnitY];
+        Matrix4x4 projection = Matrix4x4.CreatePerspectiveFieldOfView(MathF.PI * 0.5f, 1f, near, far);
+        for (int face = 0; face < 6; face++)
+            result[face] = Matrix4x4.CreateLookAt(position, position + directions[face], upVectors[face]) * projection;
+        return result;
+    }
+
+    private static Vector3 NormalizeDirection(Vector3 direction) =>
+        direction.LengthSquared() > 1e-10f && float.IsFinite(direction.LengthSquared())
+            ? Vector3.Normalize(direction)
+            : -Vector3.UnitZ;
+
     /// <summary>
     /// The light the frame shades from, if it casts. The first enabled directional light on an active object — the same
     /// one <c>OpenGLSceneRenderer</c> picks with <c>FirstOrDefault</c>, so a scene with two directional lights still
     /// shades and shadows from the first and the second's setting is inert rather than half-honoured.
     /// </summary>
-    private static Light? FirstCastingLight(IEnumerable<GameObject> gameObjects)
+    private static Light? FirstCastingLight(IEnumerable<Light> lights)
     {
-        foreach (GameObject gameObject in gameObjects)
+        foreach (Light light in lights)
         {
-            if (!gameObject.ActiveInHierarchy)
-            {
+            if (!light.Enabled || light.GameObject is not { ActiveInHierarchy: true } || light.Type != LightType.Directional)
                 continue;
-            }
-
-            foreach (Light light in gameObject.GetComponents<Light>())
-            {
-                if (light.Enabled && light.Type == LightType.Directional)
-                {
-                    return light.Shadows == ShadowType.None ? null : light;
-                }
-            }
+            return light.Shadows == ShadowType.None ? null : light;
         }
-
         return null;
     }
 }

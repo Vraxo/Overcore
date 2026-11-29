@@ -155,6 +155,76 @@ public static class ModelImporter
         return result;
     }
 
+    /// <summary>
+    /// Writes embedded PNG/JPEG material images as deterministic, content-addressed files and updates the imported
+    /// materials to reference those files instead of carrying base64 payloads. Pass a project-relative directory
+    /// (for example <c>Assets/Textures/Imported</c>) to keep scene references portable.
+    /// </summary>
+    /// <returns>The project-relative paths written, in ordinal order.</returns>
+    public static IReadOnlyList<string> ExtractEmbeddedImages(ImportedModel model, string outputDirectory)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentException.ThrowIfNullOrWhiteSpace(outputDirectory);
+
+        string absoluteDirectory = Path.GetFullPath(outputDirectory);
+        string relativeDirectory = Path.GetRelativePath(Environment.CurrentDirectory, absoluteDirectory)
+            .Replace(Path.DirectorySeparatorChar, '/');
+        Directory.CreateDirectory(absoluteDirectory);
+
+        HashSet<Material> materials = new(ReferenceEqualityComparer.Instance);
+        Stack<GameObject> pending = new(model.Roots.Concat(model.Orphans));
+        while (pending.Count > 0)
+        {
+            GameObject gameObject = pending.Pop();
+            foreach (Transform child in gameObject.Transform.Children)
+                pending.Push(child.GameObject);
+
+            if (gameObject.GetComponent<MeshRenderer>() is not { } renderer)
+                continue;
+            materials.Add(renderer.Material);
+            foreach (Material material in renderer.Materials)
+                materials.Add(material);
+        }
+
+        SortedSet<string> extracted = new(StringComparer.Ordinal);
+        foreach (Material material in materials)
+        {
+            Extract(material.TextureData, path => material.TextureName = path, () => material.TextureData = null);
+            Extract(material.MetallicRoughnessTextureData, path => material.MetallicRoughnessTextureName = path, () => material.MetallicRoughnessTextureData = null);
+            Extract(material.NormalTextureData, path => material.NormalTextureName = path, () => material.NormalTextureData = null);
+            Extract(material.OcclusionTextureData, path => material.OcclusionTextureName = path, () => material.OcclusionTextureData = null);
+            Extract(material.EmissiveTextureData, path => material.EmissiveTextureName = path, () => material.EmissiveTextureData = null);
+        }
+
+        return extracted.ToArray();
+
+        void Extract(byte[]? bytes, Action<string> setPath, Action clearPayload)
+        {
+            if (bytes is not { Length: > 0 })
+                return;
+
+            string extension = GetImageExtension(bytes);
+            string fileName = $"{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()}{extension}";
+            string absolutePath = Path.Combine(absoluteDirectory, fileName);
+            if (!File.Exists(absolutePath))
+                File.WriteAllBytes(absolutePath, bytes);
+
+            string relativePath = $"{relativeDirectory}/{fileName}";
+            setPath(relativePath);
+            clearPayload();
+            extracted.Add(relativePath);
+        }
+    }
+
+    private static string GetImageExtension(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length >= 8 && bytes[..8].SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+            return ".png";
+        if (bytes.Length >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff)
+            return ".jpg";
+        throw new InvalidDataException("Only embedded PNG and JPEG material images can be extracted.");
+    }
+
     /// <summary>Opens the file, from the asset bundle when there is one and from disk otherwise.</summary>
     private static ModelRoot? LoadModel(string path)
     {
@@ -354,13 +424,15 @@ public static class ModelImporter
             return;
         }
 
-        Material material = ImportMaterial(node.Mesh);
+        List<Material> materials = ImportMaterials(node.Mesh, result);
+        Material material = materials.Count > 0 ? materials[0] : new Material(null, "White");
 
         gameObject.AddComponent(new MeshRenderer
         {
             Mesh = mesh,
             MeshName = meshName,
-            Material = material
+            Material = material,
+            Materials = materials
         });
 
         // Skinning is recorded, not applied: the renderer keeps its skeleton so increment two can deform with it,
@@ -381,9 +453,12 @@ public static class ModelImporter
 
         List<Vertex> vertices = [];
         List<uint> indices = [];
+        List<MeshSubmesh> submeshes = [];
+        int primitiveIndex = 0;
 
         foreach (MeshPrimitive primitive in gltfMesh.Primitives)
         {
+            int materialIndex = primitiveIndex++;
             Accessor? positionsAccessor = primitive.GetVertexAccessor("POSITION");
 
             if (positionsAccessor is null)
@@ -395,6 +470,7 @@ public static class ModelImporter
             IList<Vector3> positions = positionsAccessor.AsVector3Array();
             IList<Vector3>? normals = primitive.GetVertexAccessor("NORMAL")?.AsVector3Array();
             IList<Vector2>? texCoords = primitive.GetVertexAccessor("TEXCOORD_0")?.AsVector2Array();
+            IList<Vector2>? texCoords1 = primitive.GetVertexAccessor("TEXCOORD_1")?.AsVector2Array();
 
             // COLOR_0 comes back as an accessor array, which exposes IReadOnlyList but not IList — the component
             // order is read through the read-only interface rather than the mutable one.
@@ -404,6 +480,7 @@ public static class ModelImporter
             IList<Vector4>? jointIndices = primitive.GetVertexAccessor("JOINTS_0")?.AsVector4Array();
 
             uint baseVertex = (uint)vertices.Count;
+            int indexStart = indices.Count;
 
             for (int vertexIndex = 0; vertexIndex < positions.Count; vertexIndex++)
             {
@@ -424,6 +501,7 @@ public static class ModelImporter
                     normals is not null && vertexIndex < normals.Count ? normals[vertexIndex] : Vector3.UnitY,
                     color,
                     texCoords is not null && vertexIndex < texCoords.Count ? texCoords[vertexIndex] : Vector2.Zero,
+                    texCoords1 is not null && vertexIndex < texCoords1.Count ? texCoords1[vertexIndex] : Vector2.Zero,
                     boneIndices,
                     boneWeights));
             }
@@ -440,9 +518,13 @@ public static class ModelImporter
                 indices.Add(baseVertex + primitiveIndices[triangle + 2]);
                 indices.Add(baseVertex + primitiveIndices[triangle + 1]);
             }
+
+            int indexCount = indices.Count - indexStart;
+            if (indexCount > 0)
+                submeshes.Add(new MeshSubmesh(indexStart, indexCount, materialIndex));
         }
 
-        return new Components.Mesh(vertices.ToArray(), indices.ToArray());
+        return new Components.Mesh(vertices.ToArray(), indices.ToArray(), submeshes);
     }
 
     /// <summary>
@@ -518,50 +600,177 @@ public static class ModelImporter
         return (resultIndices, resultWeights);
     }
 
-    /// <summary>
-    /// Builds a material from the first primitive that has one: the base colour, and the base-colour texture's name
-    /// when the file names a texture the engine can find.
-    /// </summary>
-    /// <remarks>
-    /// The engine's shading has one albedo (vertex colour times the texture) and one emissive term, so a file's base
-    /// colour rides in the emissive slot when there is no texture to carry it. That is a compromise the lighting
-    /// model will outgrow, and it is recorded as one in the animation document rather than hidden.
-    /// </remarks>
-    private static Material ImportMaterial(SharpGLTF.Schema2.Mesh gltfMesh)
+    /// <summary>Builds the ordered material table for a glTF mesh, retaining one slot per primitive.</summary>
+    private static List<Material> ImportMaterials(SharpGLTF.Schema2.Mesh gltfMesh, ImportedModel result) =>
+        gltfMesh.Primitives.Select((primitive, index) => ImportMaterial(primitive, result, gltfMesh.Name, index)).ToList();
+
+    /// <summary>Imports one primitive's glTF PBR material, or the engine's white default when it has none.</summary>
+    private static Material ImportMaterial(MeshPrimitive primitive, ImportedModel result, string meshName, int primitiveIndex)
     {
-        Material material = new(null!, "White");
+        Material material = new(null, "White");
+        if (primitive.Material is null)
+            return material;
 
-        foreach (MeshPrimitive primitive in gltfMesh.Primitives)
+        MaterialChannel? baseColor = primitive.Material.FindChannel("BaseColor")
+            ?? primitive.Material.FindChannel("Diffuse");
+        material.BaseColorFactor = baseColor?.Color ?? Vector4.One;
+        material.MetallicFactor = primitive.Material.MetallicFactor;
+        material.RoughnessFactor = primitive.Material.RoughnessFactor;
+        material.DoubleSided = primitive.Material.GetType().GetProperty("DoubleSided")?.GetValue(primitive.Material) is true;
+
+        // Parse schema enum names without binding this API to one SharpGLTF enum namespace/version.
+        object? alphaModeValue = primitive.Material.GetType().GetProperty("AlphaMode")?.GetValue(primitive.Material);
+        if (Enum.TryParse(alphaModeValue?.ToString(), ignoreCase: true, out MaterialAlphaMode alphaMode))
         {
-            if (primitive.Material is null)
+            material.AlphaMode = alphaMode;
+            if (alphaMode == MaterialAlphaMode.Mask
+                && primitive.Material.GetType().GetProperty("AlphaCutoff")?.GetValue(primitive.Material) is { } cutoffValue
+                && float.TryParse(Convert.ToString(cutoffValue, System.Globalization.CultureInfo.InvariantCulture),
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out float cutoff))
             {
-                continue;
+                material.AlphaCutoff = cutoff;
             }
+        }
 
-            MaterialChannel? baseColor = primitive.Material.FindChannel("BaseColor")
-                ?? primitive.Material.FindChannel("Diffuse");
+        material.TextureName = GetTextureName(baseColor?.Texture, material.TextureName);
+        material.TextureData = ReadEmbeddedImage(baseColor?.Texture);
+        material.TextureCoordinate = GetTextureCoordinate(baseColor);
 
-            if (baseColor is null)
+        ApplyTextureTransform(baseColor,
+            (scale, offset, rotation) =>
             {
-                continue;
-            }
+                material.TextureTiling = scale;
+                material.TextureOffset = offset;
+                material.TextureRotation = rotation;
+            });
 
-            Vector4 color = baseColor.Value.Color;
-            string? textureName = baseColor.Value.Texture?.Name;
+        MaterialChannel? metallicRoughness = primitive.Material.FindChannel("MetallicRoughness");
+        MaterialChannel? normal = primitive.Material.FindChannel("Normal");
+        MaterialChannel? occlusion = primitive.Material.FindChannel("Occlusion");
+        MaterialChannel? emissive = primitive.Material.FindChannel("Emissive");
+        material.MetallicRoughnessTextureCoordinate = GetTextureCoordinate(metallicRoughness);
+        material.NormalTextureCoordinate = GetTextureCoordinate(normal);
+        material.OcclusionTextureCoordinate = GetTextureCoordinate(occlusion);
+        material.EmissiveTextureCoordinate = GetTextureCoordinate(emissive);
+        WarnForUnsupportedTextureCoordinates(result, meshName, primitiveIndex, primitive.Material.Name, new[]
+        {
+            ("base color", material.TextureCoordinate),
+            ("metallic-roughness", material.MetallicRoughnessTextureCoordinate),
+            ("normal", material.NormalTextureCoordinate),
+            ("occlusion", material.OcclusionTextureCoordinate),
+            ("emissive", material.EmissiveTextureCoordinate)
+        });
+        ApplyTextureTransform(metallicRoughness, (scale, offset, rotation) =>
+        {
+            material.MetallicRoughnessTextureTiling = scale;
+            material.MetallicRoughnessTextureOffset = offset;
+            material.MetallicRoughnessTextureRotation = rotation;
+        });
+        ApplyTextureTransform(normal, (scale, offset, rotation) =>
+        {
+            material.NormalTextureTiling = scale;
+            material.NormalTextureOffset = offset;
+            material.NormalTextureRotation = rotation;
+        });
+        ApplyTextureTransform(occlusion, (scale, offset, rotation) =>
+        {
+            material.OcclusionTextureTiling = scale;
+            material.OcclusionTextureOffset = offset;
+            material.OcclusionTextureRotation = rotation;
+        });
+        ApplyTextureTransform(emissive, (scale, offset, rotation) =>
+        {
+            material.EmissiveTextureTiling = scale;
+            material.EmissiveTextureOffset = offset;
+            material.EmissiveTextureRotation = rotation;
+        });
 
-            if (!string.IsNullOrWhiteSpace(textureName))
-            {
-                material.TextureName = textureName;
-            }
-            else
-            {
-                material.EmissiveColor = new Vector3(color.X, color.Y, color.Z) * color.W;
-            }
-
-            break;
+        material.MetallicRoughnessTextureName = GetTextureName(metallicRoughness?.Texture, string.Empty);
+        material.NormalTextureName = GetTextureName(normal?.Texture, string.Empty);
+        material.OcclusionTextureName = GetTextureName(occlusion?.Texture, string.Empty);
+        material.EmissiveTextureName = GetTextureName(emissive?.Texture, string.Empty);
+        material.MetallicRoughnessTextureData = ReadEmbeddedImage(metallicRoughness?.Texture);
+        material.NormalTextureData = ReadEmbeddedImage(normal?.Texture);
+        material.OcclusionTextureData = ReadEmbeddedImage(occlusion?.Texture);
+        material.EmissiveTextureData = ReadEmbeddedImage(emissive?.Texture);
+        material.NormalScale = normal?.GetFactor("NormalScale") ?? 1f;
+        material.OcclusionStrength = occlusion?.GetFactor("OcclusionStrength") ?? 1f;
+        if (emissive is not null)
+        {
+            Vector4 emissiveFactor = emissive.Value.Color;
+            material.EmissiveColor = new Vector3(emissiveFactor.X, emissiveFactor.Y, emissiveFactor.Z);
+            material.EmissiveStrength = emissive.Value.GetFactor("EmissiveStrength");
         }
 
         return material;
+    }
+
+    private static string GetTextureName(SharpGLTF.Schema2.Texture? texture, string fallback)
+    {
+        string? sourcePath = texture?.PrimaryImage?.Content.SourcePath;
+        if (!string.IsNullOrWhiteSpace(sourcePath)
+            && !sourcePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+            && File.Exists(sourcePath))
+        {
+            return sourcePath;
+        }
+
+        string? textureName = texture?.Name;
+        return !string.IsNullOrWhiteSpace(textureName) ? textureName : fallback;
+    }
+
+    private static byte[]? ReadEmbeddedImage(SharpGLTF.Schema2.Texture? texture)
+    {
+        SharpGLTF.Schema2.Image? image = texture?.PrimaryImage;
+        if (image is null)
+            return null;
+
+        SharpGLTF.Memory.MemoryImage content = image.Content;
+        if (!content.IsValid || (!content.IsPng && !content.IsJpg))
+            return null;
+
+        string sourcePath = content.SourcePath ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(sourcePath)
+            && !sourcePath.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return content.Content.ToArray();
+    }
+
+    private static void WarnForUnsupportedTextureCoordinates(
+        ImportedModel result,
+        string meshName,
+        int primitiveIndex,
+        string? materialName,
+        IEnumerable<(string Channel, int Coordinate)> coordinates)
+    {
+        foreach ((string channel, int coordinate) in coordinates.Where(item => item.Coordinate > 1).Distinct())
+        {
+            string material = string.IsNullOrWhiteSpace(materialName) ? string.Empty : $" material '{materialName}'";
+            result.Warnings.Add(
+                $"Mesh '{meshName}' primitive {primitiveIndex}{material} selects TEXCOORD_{coordinate} for its {channel} map, " +
+                "but this renderer supports only TEXCOORD_0 and TEXCOORD_1; the map will use TEXCOORD_0.");
+        }
+    }
+
+    private static int GetTextureCoordinate(MaterialChannel? channel)
+    {
+        if (channel is null)
+            return 0;
+
+        MaterialChannel value = channel.Value;
+        int? textureCoordinateOverride = value.TextureTransform?.TextureCoordinateOverride;
+        return textureCoordinateOverride ?? value.TextureCoordinate;
+    }
+
+    private static void ApplyTextureTransform(MaterialChannel? channel, Action<Vector2, Vector2, float> apply)
+    {
+        if (channel?.TextureTransform is { } transform)
+            apply(transform.Scale, transform.Offset, transform.Rotation);
     }
 
     /// <summary>Turns the file's animations into clips, one per animation, addressed by node path.</summary>

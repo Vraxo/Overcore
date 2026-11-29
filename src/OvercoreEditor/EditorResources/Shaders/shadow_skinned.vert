@@ -14,16 +14,21 @@ layout (location = 0) in vec3 aPosition;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec4 aColor;
 layout (location = 3) in vec2 aTexCoord;
+layout (location = 6) in vec2 aTexCoord1;
 layout (location = 4) in vec4 aBones;
 layout (location = 5) in vec4 aWeights;
 
 uniform mat4 model;
 uniform vec2 uTiling;
+uniform vec2 uTextureOffset;
+uniform float uTextureRotation;
+uniform int uTextureCoordinate;
 uniform mat4 lightViewProjection;
 
-// The diffuse texcoord, for the cutout test in the fragment stage. Declared for every skinned caster and used by the
-// ones whose material has a cutoff.
+// Diffuse texcoord and vertex alpha for the cutout test in the fragment stage. Declared for every skinned caster and
+// used by the ones whose material has a cutoff.
 out vec2 fsin_TexCoord;
+out float fsin_VertexAlpha;
 
 // Three texels per bone, one per column of the joint matrix. RGBA32F so a column is exact.
 uniform sampler2D uBoneTexture;
@@ -69,5 +74,10 @@ void main()
     vec3 skinnedPosition = vec3(vec4(aPosition, 1.0) * SkinMatrix());
 
     gl_Position = lightViewProjection * model * vec4(skinnedPosition, 1.0);
-    fsin_TexCoord = aTexCoord * uTiling;
+    vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;
+    vec2 tiledUv = baseUv * uTiling;
+    float c = cos(uTextureRotation);
+    float s = sin(uTextureRotation);
+    fsin_TexCoord = vec2(c * tiledUv.x + s * tiledUv.y, -s * tiledUv.x + c * tiledUv.y) + uTextureOffset;
+    fsin_VertexAlpha = aColor.a;
 }

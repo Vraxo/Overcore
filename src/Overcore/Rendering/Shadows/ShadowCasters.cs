@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using System.Numerics;
 
 namespace Overcore.Rendering.Shadows;
 
@@ -52,6 +53,16 @@ public static class ShadowCasters
             return CasterRole.NotACaster;
         }
 
+        // Blended surfaces are sorted and depth-tested in the color pass, but do not write a single opaque shadow
+        // silhouette. Mask/opaque submesh slots still cast independently in the depth renderer.
+        bool onlyBlended = renderer.Mesh.Submeshes.Count > 0
+            ? renderer.Mesh.Submeshes.All(submesh => renderer.GetMaterial(submesh.MaterialIndex)?.AlphaMode == MaterialAlphaMode.Blend)
+            : renderer.Material?.AlphaMode == MaterialAlphaMode.Blend;
+        if (onlyBlended)
+        {
+            return CasterRole.NotACaster;
+        }
+
         // The sky is lit by the scene, not by the scene's shadows, and it occludes nothing.
         if (gameObject.GetComponent<Skybox>() is not null)
         {
@@ -73,15 +84,44 @@ public static class ShadowCasters
     /// Whether the colour pass draws this object. Everything except a <see cref="ShadowCastingMode.ShadowsOnly"/>
     /// caster, which is the whole point of that mode.
     /// </summary>
-    public static bool IsVisible(GameObject gameObject) => RoleOf(gameObject) != CasterRole.Caster;
+    public static bool IsVisible(GameObject gameObject) =>
+        gameObject?.GetComponent<MeshRenderer>()?.CastShadows != ShadowCastingMode.ShadowsOnly;
 
     /// <summary>
-    /// Whether the depth pass may cull back faces for this object. Only <see cref="ShadowCastingMode.TwoSided"/> turns
-    /// culling off, because a foliage card or a two-sided wall has no back face to cull to.
+    /// Whether the depth pass may cull front faces for this object. Only <see cref="ShadowCastingMode.TwoSided"/> turns
+    /// culling off, because a foliage card or a two-sided wall has no front face to cull to.
     /// </summary>
-    public static bool CullsBackFaces(GameObject gameObject)
+    public static bool CullsFrontFaces(GameObject gameObject)
     {
         return gameObject?.GetComponent<MeshRenderer>()?.CastShadows != ShadowCastingMode.TwoSided;
+    }
+
+    /// <summary>
+    /// Conservatively rejects a caster whose world-space bounds cannot overlap the camera slice for one cascade.
+    /// The box is tested against the AABB of the slice's eight world-space corners, widened by the caster's half
+    /// diagonal; this can retain false positives but cannot reject an intersecting caster.
+    /// </summary>
+    public static bool IsVisibleToCascade(GameObject gameObject, int layer, ShadowFrame frame)
+    {
+        IReadOnlyList<Vector3> corners = frame.SliceCorners;
+        if (layer < 0 || corners.Count < (layer + 1) * 8)
+            return true;
+
+        BoundingBox bounds = gameObject.GetWorldSpaceAABB();
+        Vector3 center = (bounds.Min + bounds.Max) * 0.5f;
+        float radius = (bounds.Max - bounds.Min).Length() * 0.5f;
+        int start = layer * 8;
+        Vector3 sliceMin = corners[start];
+        Vector3 sliceMax = corners[start];
+        for (int corner = start + 1; corner < start + 8; corner++)
+        {
+            sliceMin = Vector3.Min(sliceMin, corners[corner]);
+            sliceMax = Vector3.Max(sliceMax, corners[corner]);
+        }
+
+        return center.X + radius >= sliceMin.X && center.X - radius <= sliceMax.X
+            && center.Y + radius >= sliceMin.Y && center.Y - radius <= sliceMax.Y
+            && center.Z + radius >= sliceMin.Z && center.Z - radius <= sliceMax.Z;
     }
 
     /// <summary>The objects the depth pass draws, in scene order.</summary>

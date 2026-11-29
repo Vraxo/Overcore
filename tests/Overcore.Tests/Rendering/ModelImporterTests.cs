@@ -31,6 +31,20 @@ public class ModelImporterTests
         new(0f, 1f, 0f)
     ];
 
+    private static readonly Vector2[] TexCoords =
+    [
+        Vector2.Zero,
+        Vector2.UnitX,
+        Vector2.UnitY
+    ];
+
+    private static readonly Vector2[] TexCoords1 =
+    [
+        new(0.25f, 0.5f),
+        new(0.75f, 0.5f),
+        new(0.25f, 1f)
+    ];
+
     /// <summary>
     /// Bone indices per vertex, stored the way a real file stores them: four unsigned bytes, each naming a joint. The
     /// glTF specification allows only <c>UNSIGNED_BYTE</c> or <c>UNSIGNED_SHORT</c> here, never a float.
@@ -83,12 +97,112 @@ public class ModelImporterTests
     }
 
     [Fact]
+    public void Import_PreservesMaterialSlotsForEveryGltfPrimitive()
+    {
+        ImportedModel imported = ModelImporter.Import(ReadMultiPrimitiveFixture(), "multi.glb")!;
+        MeshRenderer renderer = imported.Find("Root/Body")!.Value.GameObject.GetComponent<MeshRenderer>()!;
+
+        renderer.Mesh.Submeshes.Should().HaveCount(2);
+        renderer.Mesh.Submeshes[0].Should().Be(new MeshSubmesh(0, 3, 0));
+        renderer.Mesh.Submeshes[1].Should().Be(new MeshSubmesh(3, 3, 1));
+        renderer.Materials.Should().HaveCount(2);
+        renderer.GetMaterial(1).BaseColorFactor.Should().Be(new Vector4(0.1f, 0.3f, 0.9f, 1f));
+        renderer.GetMaterial(1).DoubleSided.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Import_PreservesGltfMetallicRoughnessMaterialFactors()
+    {
+        ImportedModel imported = ModelImporter.Import(ReadFixture(), "fixture.glb")!;
+        MeshRenderer renderer = imported.Find("Root/Body")!.Value.GameObject.GetComponent<MeshRenderer>()!;
+        Overcore.Core.Material material = renderer.Material;
+
+        renderer.Materials.Should().ContainSingle();
+        renderer.Mesh.Submeshes.Should().ContainSingle(section => section.MaterialIndex == 0 && section.IndexCount == 3);
+        material.BaseColorFactor.Should().Be(new Vector4(0.8f, 0.6f, 0.4f, 0.75f));
+        material.TextureData.Should().NotBeNull();
+        material.TextureTiling.Should().Be(new Vector2(2f, 3f));
+        material.TextureOffset.Should().Be(new Vector2(0.15f, 0.25f));
+        material.TextureRotation.Should().BeApproximately(0.5f, 0.001f);
+        material.TextureCoordinate.Should().Be(1);
+        material.MetallicRoughnessTextureData.Should().NotBeNull();
+        material.MetallicRoughnessTextureTiling.Should().Be(new Vector2(1.5f, 1.75f));
+        material.MetallicRoughnessTextureOffset.Should().Be(new Vector2(0.1f, 0.2f));
+        material.MetallicRoughnessTextureRotation.Should().BeApproximately(0.25f, 0.001f);
+        material.MetallicRoughnessTextureCoordinate.Should().Be(1);
+        material.NormalTextureData.Should().NotBeNull();
+        material.NormalTextureTiling.Should().Be(new Vector2(0.75f, 0.8f));
+        material.NormalTextureOffset.Should().Be(new Vector2(0.05f, 0.1f));
+        material.NormalTextureRotation.Should().BeApproximately(-0.2f, 0.001f);
+        material.NormalTextureCoordinate.Should().Be(1);
+        material.NormalScale.Should().BeApproximately(0.7f, 0.001f);
+        material.OcclusionTextureTiling.Should().Be(new Vector2(1.25f, 1.4f));
+        material.OcclusionTextureOffset.Should().Be(new Vector2(0.12f, 0.18f));
+        material.OcclusionTextureRotation.Should().BeApproximately(0.35f, 0.001f);
+        material.OcclusionTextureCoordinate.Should().Be(1);
+        material.OcclusionStrength.Should().BeApproximately(0.4f, 0.001f);
+        material.EmissiveTextureTiling.Should().Be(new Vector2(0.6f, 0.7f));
+        material.EmissiveTextureOffset.Should().Be(new Vector2(0.22f, 0.28f));
+        material.EmissiveTextureRotation.Should().BeApproximately(-0.45f, 0.001f);
+        material.EmissiveTextureCoordinate.Should().Be(1);
+        material.EmissiveStrength.Should().BeApproximately(2.5f, 0.001f);
+        material.MetallicFactor.Should().BeApproximately(0.65f, 0.001f);
+        material.RoughnessFactor.Should().BeApproximately(0.27f, 0.001f);
+        material.AlphaMode.Should().Be(MaterialAlphaMode.Mask);
+        material.AlphaCutoff.Should().BeApproximately(0.35f, 0.001f);
+    }
+
+    [Fact]
+    public void ExtractEmbeddedImages_WritesOneContentAddressedFileAndReplacesMaterialPayloads()
+    {
+        ImportedModel imported = ModelImporter.Import(ReadFixture(), "fixture.glb")!;
+        MeshRenderer renderer = imported.Find("Root/Body")!.Value.GameObject.GetComponent<MeshRenderer>()!;
+        Material material = renderer.Material;
+        string outputDirectory = Path.Combine(Path.GetTempPath(), $"overcore-import-{Guid.NewGuid():N}");
+        try
+        {
+            IReadOnlyList<string> paths = ModelImporter.ExtractEmbeddedImages(imported, outputDirectory);
+
+            paths.Should().ContainSingle();
+            string extractedPath = Path.GetFullPath(paths[0]);
+            File.Exists(extractedPath).Should().BeTrue();
+            File.ReadAllBytes(extractedPath).Should().Equal(Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="));
+            material.TextureData.Should().BeNull();
+            material.MetallicRoughnessTextureData.Should().BeNull();
+            material.NormalTextureData.Should().BeNull();
+            material.OcclusionTextureData.Should().BeNull();
+            material.EmissiveTextureData.Should().BeNull();
+            material.TextureName.Should().Be(paths[0]);
+            material.MetallicRoughnessTextureName.Should().Be(paths[0]);
+            material.NormalTextureName.Should().Be(paths[0]);
+            material.OcclusionTextureName.Should().Be(paths[0]);
+            material.EmissiveTextureName.Should().Be(paths[0]);
+
+            ImportedModel importedAgain = ModelImporter.Import(ReadFixture(), "fixture.glb")!;
+            IReadOnlyList<string> repeatedPaths = ModelImporter.ExtractEmbeddedImages(importedAgain, outputDirectory);
+            repeatedPaths.Should().ContainSingle();
+            repeatedPaths[0].Should().Be(paths[0]);
+        }
+        finally
+        {
+            if (Directory.Exists(outputDirectory))
+                Directory.Delete(outputDirectory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Import_PutsTheMeshAndItsSkinOnTheNodeThatCarriesThem()
     {
         ImportedModel imported = ModelImporter.Import(ReadFixture(), "fixture.glb")!;
 
         imported.Meshes.Should().ContainKey("Tri");
         imported.Meshes["Tri"].Vertices.Should().HaveCount(3);
+        imported.Meshes["Tri"].Vertices[0].TexCoord.Should().Be(Vector2.Zero);
+        imported.Meshes["Tri"].Vertices[1].TexCoord.Should().Be(Vector2.UnitX);
+        imported.Meshes["Tri"].Vertices[0].TexCoord1.Should().Be(new Vector2(0.25f, 0.5f));
+        imported.Meshes["Tri"].Vertices[1].TexCoord1.Should().Be(new Vector2(0.75f, 0.5f));
+        imported.Meshes["Tri"].Vertices[2].TexCoord1.Should().Be(new Vector2(0.25f, 1f));
 
         ImportedObject body = imported.Find("Root/Body")!.Value;
 
@@ -268,12 +382,21 @@ public class ModelImporterTests
     /// </remarks>
     private static ModelRoot ReadFixture() => ModelRoot.ParseGLB(new ArraySegment<byte>(BuildGlb()));
 
+    private static ModelRoot ReadMultiPrimitiveFixture() => ModelRoot.ParseGLB(new ArraySegment<byte>(BuildGlb(includeSecondPrimitive: true)));
+
     /// <summary>
     /// Writes a valid binary glTF file: a JSON chunk describing six nodes, a mesh with one triangle, a four-joint
     /// skin, and one animation; then a binary chunk holding exactly the bytes those accessors point at.
     /// </summary>
-    private static byte[] BuildGlb()
+    private static byte[] BuildGlb(bool includeSecondPrimitive = false)
     {
+        string secondPrimitive = includeSecondPrimitive
+            ? ", { \"attributes\": { \"POSITION\": 0, \"JOINTS_0\": 1, \"WEIGHTS_0\": 2, \"TEXCOORD_0\": 7, \"TEXCOORD_1\": 8 }, \"indices\": 3, \"material\": 1 }"
+            : string.Empty;
+        string secondMaterial = includeSecondPrimitive
+            ? ", { \"doubleSided\": true, \"pbrMetallicRoughness\": { \"baseColorFactor\": [0.1, 0.3, 0.9, 1.0], \"metallicFactor\": 0.2, \"roughnessFactor\": 0.8 } }"
+            : string.Empty;
+
         // Offsets are laid out in the same order the JSON below refers to them.
         int positionOffset = 0;
         int positionLength = Positions.Length * 12;
@@ -296,8 +419,12 @@ public class ModelImporterTests
 
         int bindOffset = translationsOffset + translationsLength;
         int bindLength = 4 * 64;
+        int texCoordOffset = bindOffset + bindLength;
+        int texCoordLength = TexCoords.Length * 8;
+        int texCoord1Offset = texCoordOffset + texCoordLength;
+        int texCoord1Length = TexCoords1.Length * 8;
 
-        int binaryLength = bindOffset + bindLength;
+        int binaryLength = texCoord1Offset + texCoord1Length;
 
         byte[] binary = new byte[binaryLength];
 
@@ -311,6 +438,8 @@ public class ModelImporterTests
 
         WriteFloatArray(binary, timesOffset, Times);
         WriteVector3Array(binary, translationsOffset, Translations);
+        WriteVector2Array(binary, texCoordOffset, TexCoords);
+        WriteVector2Array(binary, texCoord1Offset, TexCoords1);
 
         // One identity inverse bind matrix per joint: the bones are at the origin in bind pose.
         for (int joint = 0; joint < 4; joint++)
@@ -321,6 +450,7 @@ public class ModelImporterTests
         string json = $$"""
         {
           "asset": { "version": "2.0" },
+          "extensionsUsed": [ "KHR_texture_transform", "KHR_materials_emissive_strength" ],
           "scene": 0,
           "scenes": [ { "nodes": [0] } ],
           "nodes": [
@@ -336,12 +466,47 @@ public class ModelImporterTests
               "name": "Tri",
               "primitives": [
                 {
-                  "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2 },
-                  "indices": 3
+                  "attributes": { "POSITION": 0, "JOINTS_0": 1, "WEIGHTS_0": 2, "TEXCOORD_0": 7, "TEXCOORD_1": 8 },
+                  "indices": 3,
+                  "material": 0
                 }
+                {{secondPrimitive}}
               ]
             }
           ],
+          "materials": [
+            { "alphaMode": "MASK", "alphaCutoff": 0.35, "pbrMetallicRoughness": {
+              "baseColorFactor": [0.8, 0.6, 0.4, 0.75],
+              "metallicFactor": 0.65,
+              "roughnessFactor": 0.27,
+              "baseColorTexture": {
+                "index": 0,
+                  "extensions": { "KHR_texture_transform": {
+                  "offset": [0.15, 0.25], "scale": [2.0, 3.0], "rotation": 0.5, "texCoord": 1
+                } }
+              },
+              "metallicRoughnessTexture": {
+                "index": 0,
+                "extensions": { "KHR_texture_transform": {
+                  "offset": [0.1, 0.2], "scale": [1.5, 1.75], "rotation": 0.25, "texCoord": 1
+                } }
+              }
+            },
+            "normalTexture": { "index": 0, "scale": 0.7,
+              "extensions": { "KHR_texture_transform": { "offset": [0.05, 0.1], "scale": [0.75, 0.8], "rotation": -0.2, "texCoord": 1 } }
+            },
+            "occlusionTexture": { "index": 0, "strength": 0.4,
+              "extensions": { "KHR_texture_transform": { "offset": [0.12, 0.18], "scale": [1.25, 1.4], "rotation": 0.35, "texCoord": 1 } }
+            },
+            "emissiveTexture": { "index": 0,
+              "extensions": { "KHR_texture_transform": { "offset": [0.22, 0.28], "scale": [0.6, 0.7], "rotation": -0.45, "texCoord": 1 } }
+            },
+            "emissiveFactor": [0.5, 0.25, 0.1],
+            "extensions": { "KHR_materials_emissive_strength": { "emissiveStrength": 2.5 } }
+          }{{secondMaterial}}
+          ],
+          "textures": [ { "source": 0 } ],
+          "images": [ { "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==" } ],
           "skins": [
             { "name": "Rig", "joints": [2, 3, 4, 5], "inverseBindMatrices": 6 }
           ],
@@ -359,7 +524,9 @@ public class ModelImporterTests
             { "bufferView": 3, "componentType": 5125, "count": 3, "type": "SCALAR" },
             { "bufferView": 4, "componentType": 5126, "count": 3, "type": "SCALAR", "min": [0], "max": [1] },
             { "bufferView": 5, "componentType": 5126, "count": 3, "type": "VEC3" },
-            { "bufferView": 6, "componentType": 5126, "count": 4, "type": "MAT4" }
+            { "bufferView": 6, "componentType": 5126, "count": 4, "type": "MAT4" },
+            { "bufferView": 7, "componentType": 5126, "count": 3, "type": "VEC2", "min": [0, 0], "max": [1, 1] },
+            { "bufferView": 8, "componentType": 5126, "count": 3, "type": "VEC2", "min": [0.25, 0.5], "max": [0.75, 1] }
           ],
           "bufferViews": [
             { "buffer": 0, "byteOffset": {{positionOffset}}, "byteLength": {{positionLength}} },
@@ -368,7 +535,9 @@ public class ModelImporterTests
             { "buffer": 0, "byteOffset": {{indicesOffset}}, "byteLength": {{indicesLength}} },
             { "buffer": 0, "byteOffset": {{timesOffset}}, "byteLength": {{timesLength}} },
             { "buffer": 0, "byteOffset": {{translationsOffset}}, "byteLength": {{translationsLength}} },
-            { "buffer": 0, "byteOffset": {{bindOffset}}, "byteLength": {{bindLength}} }
+            { "buffer": 0, "byteOffset": {{bindOffset}}, "byteLength": {{bindLength}} },
+            { "buffer": 0, "byteOffset": {{texCoordOffset}}, "byteLength": {{texCoordLength}} },
+            { "buffer": 0, "byteOffset": {{texCoord1Offset}}, "byteLength": {{texCoord1Length}} }
           ],
           "buffers": [ { "byteLength": {{binaryLength}} } ]
         }
@@ -408,6 +577,16 @@ public class ModelImporterTests
         writer.Flush();
 
         return stream.ToArray();
+    }
+
+    private static void WriteVector2Array(byte[] target, int offset, Vector2[] values)
+    {
+        foreach (Vector2 value in values)
+        {
+            WriteFloat(target, offset, value.X);
+            WriteFloat(target, offset + 4, value.Y);
+            offset += 8;
+        }
     }
 
     private static void WriteVector3Array(byte[] target, int offset, Vector3[] values)

@@ -3,19 +3,29 @@ using Veldrid;
 
 namespace Overcore.Components;
 
+/// <summary>A contiguous index range in a mesh and the material slot that shades it.</summary>
+public readonly record struct MeshSubmesh(int IndexStart, int IndexCount, int MaterialIndex = 0);
+
 public class Mesh
 {
     public Vertex[] Vertices { get; }
     public uint[] Indices { get; }
+    public IReadOnlyList<MeshSubmesh> Submeshes { get; }
     public BoundingBox AABB { get; }
+    private readonly Dictionary<MeshSubmesh, Vector3> _submeshBoundsCenters = [];
 
-    public Mesh(Vertex[] vertices, uint[] indices)
+    public Mesh(Vertex[] vertices, uint[] indices, IReadOnlyList<MeshSubmesh>? submeshes = null)
     {
         ArgumentNullException.ThrowIfNull(vertices);
         ArgumentNullException.ThrowIfNull(indices);
 
         Vertices = vertices;
         Indices = indices;
+        Submeshes = submeshes is { Count: > 0 }
+            ? submeshes.ToArray()
+            : indices.Length > 0
+                ? new[] { new MeshSubmesh(0, indices.Length) }
+                : Array.Empty<MeshSubmesh>();
         AABB = CalculateAABB();
     }
 
@@ -29,6 +39,39 @@ public class Mesh
     /// narrow path, so nothing that fits in 16 bits pays for the width.
     /// </remarks>
     public bool UsesSixteenBitIndices => Vertices.Length <= ushort.MaxValue + 1;
+
+    /// <summary>Returns a submesh's local-space bounds center for depth-sorted transparent drawing.</summary>
+    public Vector3 GetSubmeshBoundsCenter(MeshSubmesh submesh)
+    {
+        if (_submeshBoundsCenters.TryGetValue(submesh, out Vector3 cachedCenter))
+            return cachedCenter;
+        if (submesh.IndexCount == 0)
+        {
+            _submeshBoundsCenters[submesh] = Vector3.Zero;
+            return Vector3.Zero;
+        }
+        if (submesh.IndexStart < 0 || submesh.IndexCount < 0 || submesh.IndexStart > Indices.Length - submesh.IndexCount)
+            throw new ArgumentOutOfRangeException(nameof(submesh), "Submesh index range is outside the mesh index buffer.");
+
+        Vector3 min = new(float.MaxValue);
+        Vector3 max = new(float.MinValue);
+        bool found = false;
+        int end = submesh.IndexStart + submesh.IndexCount;
+        for (int i = submesh.IndexStart; i < end; i++)
+        {
+            uint index = Indices[i];
+            if (index >= (uint)Vertices.Length)
+                throw new InvalidDataException($"Mesh index {index} is outside the vertex buffer.");
+            Vector3 position = Vertices[(int)index].Position;
+            min = Vector3.Min(min, position);
+            max = Vector3.Max(max, position);
+            found = true;
+        }
+
+        Vector3 center = found ? (min + max) * 0.5f : Vector3.Zero;
+        _submeshBoundsCenters[submesh] = center;
+        return center;
+    }
 
     private BoundingBox CalculateAABB()
     {

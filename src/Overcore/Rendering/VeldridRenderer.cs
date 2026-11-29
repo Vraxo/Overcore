@@ -1,6 +1,6 @@
 using Overcore.Components;
-using Overcore.Core.Logging;
 using Overcore.Rendering;
+using Overcore.Rendering.Shadows;
 using System.Numerics;
 using Veldrid;
 namespace Overcore.Core;
@@ -10,6 +10,7 @@ public partial class VeldridRenderer : IRenderer
     private readonly VeldridGraphicsManager _graphicsManager;
     private readonly GraphicsDevice _graphicsDevice;
     private SceneRenderer _sceneRenderer;
+    private VeldridShadowRenderer _shadowRenderer;
     private SkyboxRenderer _skyboxRenderer;
     private ResolveRenderer _resolveRenderer;
     private FinalPassRenderer _finalPassRenderer;
@@ -49,6 +50,7 @@ public partial class VeldridRenderer : IRenderer
             new VertexElementDescription("Normal", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float3),
             new VertexElementDescription("Color", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
             new VertexElementDescription("TexCoord", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float2),
+            new VertexElementDescription("TexCoord1", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float2),
             new VertexElementDescription("BoneIndices", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
             new VertexElementDescription("BoneWeights", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4));
         _sampler = factory.CreateSampler(new SamplerDescription
@@ -63,6 +65,8 @@ public partial class VeldridRenderer : IRenderer
             MaximumLod = uint.MaxValue
         });
         _sceneRenderer = new SceneRenderer(_graphicsDevice, vertexLayout);
+        _shadowRenderer = new VeldridShadowRenderer(_graphicsDevice, vertexLayout,
+            _sceneRenderer.TextureLayout, _sceneRenderer.MaterialLayout);
         _skyboxRenderer = new SkyboxRenderer(_graphicsDevice, _sampler, vertexLayout);
         _resolveRenderer = new ResolveRenderer(_graphicsDevice);
         _finalPassRenderer = new FinalPassRenderer(_graphicsDevice);
@@ -70,35 +74,19 @@ public partial class VeldridRenderer : IRenderer
         _uiRenderer = new VeldridUIRenderer(_graphicsDevice, _resourceManager);
         OnWindowResized();
     }
-    /// <summary>
-    /// Set once, so a scene full of skinned meshes logs a line rather than one per object per frame.
-    /// </summary>
-    private bool _warnedAboutSkinning;
-
     private VeldridMeshRendererData GetOrCreateBackendData(MeshRenderer mr)
     {
         if (mr.BackendData is VeldridMeshRendererData data)
-        {
             return data;
-        }
 
-        // The Veldrid backend has the static pipeline only: a skinned mesh drawn here sits at its bind pose, because
-        // this path never reads a bone palette. Saying so once beats a character that quietly does not move.
-        if (!_warnedAboutSkinning && mr.GameObject?.GetComponent<SkinnedMesh>() is not null)
-        {
-            _warnedAboutSkinning = true;
-
-            Logger.Warning(
-                "[Veldrid] Skinned meshes draw at their bind pose on this backend. " +
-                "GPU skinning is implemented for the OpenGL backend; see docs/animation.md section 3.4.");
-        }
-        var newData = new VeldridMeshRendererData(_graphicsDevice, mr, _sceneRenderer.TextureLayout, _sceneRenderer.MaterialLayout, _sampler);
+        var newData = new VeldridMeshRendererData(_graphicsDevice, mr.Mesh);
         mr.BackendData = newData;
         return newData;
     }
     public void RenderFrame(Camera mainCamera, Skybox skybox, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
     {
         List<GameObject> sceneObjects = [.. gameObjects];
+        List<Light> frameLights = [.. lights];
         _uiRenderer.Prepare(sceneObjects, (int)windowWidth, (int)windowHeight);
         if (mainCamera is null)
         {
@@ -113,10 +101,14 @@ public partial class VeldridRenderer : IRenderer
             return;
         }
 
+        float aspect = windowWidth / Math.Max(1f, windowHeight);
         Matrix4x4 view = mainCamera.GetViewMatrix();
-        Matrix4x4 projection = mainCamera.GetProjectionMatrix(windowWidth / windowHeight);
+        Matrix4x4 projection = mainCamera.GetProjectionMatrix(aspect);
+        ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, mainCamera, aspect, lights: frameLights);
         CommandList cl = _graphicsManager.CommandList;
         cl.Begin();
+        TextureView? shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
+        TextureView? localShadowMap = _shadowRenderer.LocalShadowMapView;
         // Pass 1: Render scene to MSAA framebuffer
         cl.SetFramebuffer(_graphicsManager.MsaaFramebuffer);
         cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
@@ -127,7 +119,9 @@ public partial class VeldridRenderer : IRenderer
             _skyboxRenderer.Render(cl, skybox, view, projection);
         }
 
-        _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData);
+        _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
+            mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox,
+            shadowFrame, shadowMap, localShadowMap);
         if (selectedObject?.GetComponent<MeshRenderer>() is not null)
         {
             _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));
@@ -168,6 +162,7 @@ public partial class VeldridRenderer : IRenderer
     }
     public void Dispose()
     {
+        _shadowRenderer.Dispose();
         _sceneRenderer.Dispose();
         _skyboxRenderer.Dispose();
         _resolveRenderer.Dispose();

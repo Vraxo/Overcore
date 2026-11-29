@@ -121,8 +121,31 @@ public class OpenTKRenderer : IRenderer, IDisposable
         // that has been resolved four times and can be neither read nor compared.
         float aspectRatio = (float)_viewportSize.X / MathF.Max(1f, _viewportSize.Y);
         List<GameObject> sceneObjects = [.. gameObjects];
+        List<Light> frameLights = [.. lights];
 
-        ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio);
+        // A model imported directly into a scene may still carry material asset paths rather than GPU handles. Resolve
+        // base color before the depth pass so cutout shadows match the very first color frame too.
+        if (_resourceManager is not null)
+        {
+            foreach (GameObject gameObject in sceneObjects)
+            {
+                if (gameObject.GetComponent<MeshRenderer>() is not { } meshRenderer)
+                    continue;
+
+                IEnumerable<Material> materialSlots = meshRenderer.Materials.Count > 0
+                    ? meshRenderer.Materials
+                    : new[] { meshRenderer.Material };
+                foreach (Material material in materialSlots)
+                {
+                    if (material.TextureData is { Length: > 0 } embedded)
+                        material.Texture ??= _resourceManager.GetTexture(embedded, TextureColorSpace.Srgb);
+                    else if (!string.IsNullOrWhiteSpace(material.TextureName))
+                        material.Texture = _resourceManager.GetTexture(material.TextureName);
+                }
+            }
+        }
+
+        ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights);
 
         _shadowRenderer.Render(
             shadows,
@@ -158,7 +181,8 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 _gridRenderer.Render(view, projection, cameraPos);
             }
         }
-        _sceneRenderer.Render(sceneObjects, lights, view, projection, shadows, _shadowRenderer.Texture);
+        _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
+            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager);
         _particleRenderer.Render(sceneObjects, view, projection, _resourceManager);
         if (!isRuntimeMode)
         {

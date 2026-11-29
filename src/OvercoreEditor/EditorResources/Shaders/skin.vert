@@ -8,6 +8,7 @@ layout (location = 0) in vec3 aPosition;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec4 aColor;
 layout (location = 3) in vec2 aTexCoord;
+layout (location = 6) in vec2 aTexCoord1;
 layout (location = 4) in vec4 aBones;
 layout (location = 5) in vec4 aWeights;
 
@@ -15,6 +16,9 @@ uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
 uniform vec2 uTiling;
+uniform vec2 uTextureOffset;
+uniform float uTextureRotation;
+uniform int uTextureCoordinate;
 
 // Three texels per bone, one per column of the joint matrix. RGBA32F so a column is exact.
 uniform sampler2D uBoneTexture;
@@ -23,6 +27,8 @@ out vec3 FragPos;
 out vec3 Normal;
 out vec4 fsin_Color;
 out vec2 fsin_TexCoord;
+out vec2 fsin_RawTexCoord;
+out vec2 fsin_RawTexCoord1;
 
 // One bone's joint matrix, read from the palette.
 //
@@ -72,5 +78,11 @@ void main()
 
     gl_Position = projection * view * vec4(FragPos, 1.0);
     fsin_Color = aColor;
-    fsin_TexCoord = aTexCoord * uTiling;
+    vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;
+    vec2 tiledUv = baseUv * uTiling;
+    float c = cos(uTextureRotation);
+    float s = sin(uTextureRotation);
+    fsin_TexCoord = vec2(c * tiledUv.x + s * tiledUv.y, -s * tiledUv.x + c * tiledUv.y) + uTextureOffset;
+    fsin_RawTexCoord = aTexCoord;
+    fsin_RawTexCoord1 = aTexCoord1;
 }

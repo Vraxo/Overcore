@@ -52,11 +52,112 @@ public class ShadowSerializationTests
 
         public ITexture GetTexture(string name) => _texture;
 
-        public Skybox GetSkybox(string name) => throw new NotSupportedException("No shadow test loads a skybox.");
+        public Skybox GetSkybox(string name) => new(new FakeTexture(), name);
 
         public AudioClip GetAudioClip(string name) => throw new NotSupportedException("No shadow test loads audio.");
 
         public void Dispose() { }
+    }
+
+    [Fact]
+    public void PbrMaterialInputsSurviveASaveAndALoad()
+    {
+        GameObject gameObject = new("material");
+        gameObject.AddComponent(new MeshRenderer
+        {
+            Mesh = Triangle(),
+            MeshName = "triangle",
+            Material = new Material(new FakeTexture(), "Albedo.png")
+            {
+                AlphaMode = MaterialAlphaMode.Blend,
+                AlphaCutoff = 0.25f,
+                TextureOffset = new System.Numerics.Vector2(0.1f, 0.2f),
+                TextureRotation = 0.7f,
+                TextureCoordinate = 1,
+                MetallicRoughnessTextureCoordinate = 1,
+                NormalTextureCoordinate = 1,
+                TextureData = [137, 80, 78, 71],
+                MetallicRoughnessTextureData = [1, 2, 3, 4],
+                BaseColorFactor = new System.Numerics.Vector4(0.8f, 0.6f, 0.4f, 0.75f),
+                MetallicFactor = 0.65f,
+                RoughnessFactor = 0.27f,
+                MetallicRoughnessTextureName = "MetalRough.png",
+                MetallicRoughnessTextureTiling = new System.Numerics.Vector2(2f, 3f),
+                MetallicRoughnessTextureOffset = new System.Numerics.Vector2(0.2f, 0.4f),
+                MetallicRoughnessTextureRotation = 0.3f,
+                NormalTextureName = "Normal.png",
+                NormalTextureTiling = new System.Numerics.Vector2(0.5f, 0.75f),
+                NormalTextureOffset = new System.Numerics.Vector2(0.05f, 0.15f),
+                NormalTextureRotation = -0.2f,
+                NormalScale = 0.7f,
+                OcclusionTextureName = "AO.png",
+                OcclusionStrength = 0.4f,
+                EmissiveTextureName = "Emission.png",
+                EmissiveColor = new System.Numerics.Vector3(1.2f, 0.5f, 0.1f),
+                EmissiveStrength = 2.2f
+            }
+        });
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+        yaml.Should().Contain("MetallicFactor").And.Contain("RoughnessFactor").And.Contain("BaseColorFactor");
+        MeshRenderer loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<MeshRenderer>()!;
+
+        loaded.Material.AlphaMode.Should().Be(MaterialAlphaMode.Blend);
+        loaded.Material.AlphaCutoff.Should().BeApproximately(0.25f, 0.001f);
+        loaded.Material.TextureOffset.Should().Be(new System.Numerics.Vector2(0.1f, 0.2f));
+        loaded.Material.TextureRotation.Should().BeApproximately(0.7f, 0.001f);
+        loaded.Material.TextureCoordinate.Should().Be(1);
+        loaded.Material.MetallicRoughnessTextureCoordinate.Should().Be(1);
+        loaded.Material.NormalTextureCoordinate.Should().Be(1);
+        loaded.Material.TextureData.Should().Equal(new byte[] { 137, 80, 78, 71 });
+        loaded.Material.MetallicRoughnessTextureData.Should().Equal(new byte[] { 1, 2, 3, 4 });
+        loaded.Material.BaseColorFactor.Should().Be(new System.Numerics.Vector4(0.8f, 0.6f, 0.4f, 0.75f));
+        loaded.Material.MetallicFactor.Should().BeApproximately(0.65f, 0.001f);
+        loaded.Material.RoughnessFactor.Should().BeApproximately(0.27f, 0.001f);
+        loaded.Material.MetallicRoughnessTextureName.Should().Be("MetalRough.png");
+        loaded.Material.MetallicRoughnessTextureTiling.Should().Be(new System.Numerics.Vector2(2f, 3f));
+        loaded.Material.MetallicRoughnessTextureOffset.Should().Be(new System.Numerics.Vector2(0.2f, 0.4f));
+        loaded.Material.MetallicRoughnessTextureRotation.Should().BeApproximately(0.3f, 0.001f);
+        loaded.Material.NormalTextureName.Should().Be("Normal.png");
+        loaded.Material.NormalTextureTiling.Should().Be(new System.Numerics.Vector2(0.5f, 0.75f));
+        loaded.Material.NormalTextureOffset.Should().Be(new System.Numerics.Vector2(0.05f, 0.15f));
+        loaded.Material.NormalTextureRotation.Should().BeApproximately(-0.2f, 0.001f);
+        loaded.Material.NormalScale.Should().BeApproximately(0.7f, 0.001f);
+        loaded.Material.OcclusionTextureName.Should().Be("AO.png");
+        loaded.Material.OcclusionStrength.Should().BeApproximately(0.4f, 0.001f);
+        loaded.Material.EmissiveTextureName.Should().Be("Emission.png");
+        loaded.Material.EmissiveColor.Should().Be(new System.Numerics.Vector3(1.2f, 0.5f, 0.1f));
+        loaded.Material.EmissiveStrength.Should().BeApproximately(2.2f, 0.001f);
+    }
+
+    [Fact]
+    public void AdditionalSubmeshMaterialsSurviveASaveAndALoad()
+    {
+        Material first = new(new FakeTexture(), "First.png") { MetallicFactor = 0.1f };
+        Material second = new(new FakeTexture(), "Second.png")
+        {
+            BaseColorFactor = new System.Numerics.Vector4(0.2f, 0.8f, 0.3f, 1f),
+            MetallicFactor = 0.9f,
+            DoubleSided = true
+        };
+        GameObject gameObject = new("multi-material");
+        gameObject.AddComponent(new MeshRenderer
+        {
+            Mesh = Triangle(),
+            MeshName = "triangle",
+            Material = first,
+            Materials = [first, second]
+        });
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+        yaml.Should().Contain("Materials:").And.Contain("Second.png");
+        MeshRenderer loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<MeshRenderer>()!;
+
+        loaded.Materials.Should().HaveCount(2);
+        loaded.GetMaterial(0).TextureName.Should().Be("First.png");
+        loaded.GetMaterial(1).TextureName.Should().Be("Second.png");
+        loaded.GetMaterial(1).MetallicFactor.Should().BeApproximately(0.9f, 0.001f);
+        loaded.GetMaterial(1).DoubleSided.Should().BeTrue();
     }
 
     [Fact]
@@ -288,6 +389,31 @@ public class ShadowSerializationTests
         loaded.ShadowStrength.Should().Be(0.6f);
         loaded.ShadowBias.Should().Be(0.005f);
         loaded.ShadowNormalBias.Should().Be(1.5f);
+    }
+
+    [Fact]
+    public void ReflectionProbeSettingsAndCubemapSurviveASaveAndALoad()
+    {
+        GameObject probeObject = new("room probe");
+        probeObject.AddComponent(new ReflectionProbe
+        {
+            Cubemap = "Environments/Room",
+            Center = new System.Numerics.Vector3(1f, 2f, 3f),
+            Size = new System.Numerics.Vector3(8f, 6f, 4f),
+            BlendDistance = 2.5f,
+            Priority = 7
+        });
+
+        string yaml = new SceneSerializer().SerializeSceneToString([probeObject]);
+        yaml.Should().Contain("ReflectionProbe:").And.Contain("Environments/Room");
+        ReflectionProbe loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<ReflectionProbe>()!;
+
+        loaded.Cubemap.Should().Be("Environments/Room");
+        loaded.Center.Should().Be(new System.Numerics.Vector3(1f, 2f, 3f));
+        loaded.Size.Should().Be(new System.Numerics.Vector3(8f, 6f, 4f));
+        loaded.BlendDistance.Should().BeApproximately(2.5f, 0.001f);
+        loaded.Priority.Should().Be(7);
+        loaded.Environment.Should().NotBeNull();
     }
 
     /// <summary>A material with no texture, which is all a round-trip of the mesh needs.</summary>
