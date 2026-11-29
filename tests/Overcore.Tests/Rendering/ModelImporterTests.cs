@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Text;
 using Veldrid;
 using Xunit;
+using Material = Overcore.Core.Material;
 
 namespace Overcore.Tests.Rendering;
 

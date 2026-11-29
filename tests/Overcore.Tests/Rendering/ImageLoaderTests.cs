@@ -23,6 +23,6 @@ public class ImageLoaderTests
     [Fact]
     public void LoadFromMemoryReturnsNullForInvalidImageData()
     {
-        ImageLoader.LoadFromMemory([1, 2, 3, 4]).Should().BeNull();
+        ImageLoader.LoadFromMemory(new byte[] { 1, 2, 3, 4 }).Should().BeNull();
     }
 }

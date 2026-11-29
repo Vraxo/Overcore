@@ -146,7 +146,7 @@ public class ComponentPropertiesTests
         };
 
         ComponentProperties.TryApply(renderer, nameof(MeshRenderer.MaterialSlot), "1", out _).Should().BeTrue();
-        ComponentProperties.Read(renderer).Single(property => property.Name == nameof(MeshRenderer.MetallicFactor)).Value.Should().Be("0.3");
+        ComponentProperties.Read(renderer).Single(property => property.Name == nameof(MeshRenderer.MetallicFactor)).Text.Should().Be("0.3");
         ComponentProperties.TryApply(renderer, nameof(MeshRenderer.MetallicFactor), "0.85", out _).Should().BeTrue();
 
         first.MetallicFactor.Should().BeApproximately(0.1f, 0.001f);
