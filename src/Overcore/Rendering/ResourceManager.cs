@@ -1,7 +1,8 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Rendering;
 using StbImageSharp;
+using System.Runtime.InteropServices;
 using Veldrid;
 
 namespace Overcore.Core;
@@ -10,6 +11,8 @@ public class ResourceManager : IResourceManager
 {
     private readonly Dictionary<string, Mesh> _meshes = [];
     private readonly Dictionary<string, ITexture> _textures = [];
+    private readonly Dictionary<string, ITexture> _linearTextures = [];
+    private readonly Dictionary<string, ITexture> _embeddedTextures = [];
     private readonly Dictionary<string, Skybox> _skyboxes = [];
     private readonly GraphicsDevice _graphicsDevice;
 
@@ -51,22 +54,40 @@ public class ResourceManager : IResourceManager
         return imported;
     }
 
-    public ITexture GetTexture(string name)
-    {
-        if (_textures.TryGetValue(name, out var texture))
-        {
-            return texture;
-        }
+    public ITexture GetTexture(string name) => GetTexture(name, TextureColorSpace.Srgb);
 
-        var loadedTexture = TextureLoader.LoadTextureFromFile(_graphicsDevice, name);
+    public ITexture GetTexture(string name, TextureColorSpace colorSpace)
+    {
+        if (string.Equals(name, "White", StringComparison.OrdinalIgnoreCase) && _textures.TryGetValue("White", out ITexture? white))
+            return white;
+
+        Dictionary<string, ITexture> cache = colorSpace == TextureColorSpace.Linear ? _linearTextures : _textures;
+        if (cache.TryGetValue(name, out ITexture? texture))
+            return texture;
+
+        Texture? loadedTexture = TextureLoader.LoadTextureFromFile(_graphicsDevice, name, colorSpace);
         if (loadedTexture is not null)
         {
-            _textures.Add(name, loadedTexture);
+            cache.Add(name, loadedTexture);
             return loadedTexture;
         }
 
         Logger.Warning($"[ResourceManager] Texture '{name}' not found. Using default.");
         return _textures["White"];
+    }
+
+    public ITexture GetTexture(ReadOnlyMemory<byte> encodedImage, TextureColorSpace colorSpace)
+    {
+        string key = $"{colorSpace}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(encodedImage.Span))}";
+        if (_embeddedTextures.TryGetValue(key, out ITexture? texture))
+            return texture;
+
+        Texture? loadedTexture = TextureLoader.LoadTextureFromMemory(_graphicsDevice, encodedImage, colorSpace);
+        if (loadedTexture is null)
+            return _textures["White"];
+
+        _embeddedTextures.Add(key, loadedTexture);
+        return loadedTexture;
     }
 
     public Skybox? GetSkybox(string name)
@@ -94,9 +115,10 @@ public class ResourceManager : IResourceManager
         ImageResult firstImage = images[0];
         ResourceFactory factory = _graphicsDevice.ResourceFactory;
 
+        uint mipLevels = (uint)Math.Floor(Math.Log(Math.Max(firstImage.Width, firstImage.Height), 2)) + 1;
         TextureDescription textureDescription = TextureDescription.Texture2D(
-            (uint)firstImage.Width, (uint)firstImage.Height, 1, (uint)images.Length,
-            PixelFormat.R8_G8_B8_A8_UNorm, TextureUsage.Cubemap | TextureUsage.Sampled);
+            (uint)firstImage.Width, (uint)firstImage.Height, mipLevels, (uint)images.Length,
+            PixelFormat.R8_G8_B8_A8_UNorm_SRgb, TextureUsage.Cubemap | TextureUsage.Sampled | TextureUsage.GenerateMipmaps);
 
         Veldrid.Texture cubemap = factory.CreateTexture(textureDescription);
 
@@ -105,8 +127,51 @@ public class ResourceManager : IResourceManager
             _graphicsDevice.UpdateTexture(cubemap, images[i].Data, 0, 0, 0, (uint)images[i].Width, (uint)images[i].Height, 1, 0, i);
         }
 
+        CommandList mipCommands = factory.CreateCommandList();
+        mipCommands.Begin();
+        mipCommands.GenerateMipmaps(cubemap);
+        mipCommands.End();
+        _graphicsDevice.SubmitCommands(mipCommands);
+        _graphicsDevice.WaitForIdle();
+        mipCommands.Dispose();
+
+        EnvironmentMapBakeResult baked = EnvironmentMapBaker.Bake(images);
+        Texture irradiance = UploadBakedCube(baked.IrradianceFaces, baked.IrradianceSize, 1);
+        Texture prefiltered = UploadBakedCube(baked.SpecularMips, baked.SpecularSize);
         TextureView textureView = factory.CreateTextureView(new TextureViewDescription(cubemap));
-        return new Texture(cubemap, textureView);
+        return new Texture(cubemap, textureView, irradiance, prefiltered);
+    }
+
+    private Texture UploadBakedCube(Half[][] faces, int size, uint mipLevels = 1)
+    {
+        Veldrid.Texture texture = _graphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)size, (uint)size, mipLevels, 6, PixelFormat.R16_G16_B16_A16_Float,
+            TextureUsage.Cubemap | TextureUsage.Sampled));
+        for (uint face = 0; face < 6; face++)
+        {
+            byte[] bytes = MemoryMarshal.AsBytes(faces[face].AsSpan()).ToArray();
+            _graphicsDevice.UpdateTexture(texture, bytes, 0, 0, 0, (uint)size, (uint)size, 1, 0, face);
+        }
+        TextureView view = _graphicsDevice.ResourceFactory.CreateTextureView(new TextureViewDescription(texture));
+        return new Texture(texture, view);
+    }
+
+    private Texture UploadBakedCube(IReadOnlyList<Half[][]> mips, int baseSize)
+    {
+        Veldrid.Texture texture = _graphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)baseSize, (uint)baseSize, (uint)mips.Count, 6, PixelFormat.R16_G16_B16_A16_Float,
+            TextureUsage.Cubemap | TextureUsage.Sampled));
+        for (uint level = 0; level < mips.Count; level++)
+        {
+            int size = Math.Max(1, baseSize >> (int)level);
+            for (uint face = 0; face < 6; face++)
+            {
+                byte[] bytes = MemoryMarshal.AsBytes(mips[(int)level][(int)face].AsSpan()).ToArray();
+                _graphicsDevice.UpdateTexture(texture, bytes, 0, 0, 0, (uint)size, (uint)size, 1, level, face);
+            }
+        }
+        TextureView view = _graphicsDevice.ResourceFactory.CreateTextureView(new TextureViewDescription(texture));
+        return new Texture(texture, view);
     }
 
     public AudioClip? GetAudioClip(string name)
@@ -130,6 +195,16 @@ public class ResourceManager : IResourceManager
     public void Dispose()
     {
         foreach (var texture in _textures.Values)
+        {
+            texture.Dispose();
+        }
+
+        foreach (var texture in _linearTextures.Values)
+        {
+            texture.Dispose();
+        }
+
+        foreach (var texture in _embeddedTextures.Values)
         {
             texture.Dispose();
         }

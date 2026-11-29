@@ -6,8 +6,8 @@
 > The tests pin what needs no GPU — splits, the fit, the caster rules, the frame's early returns, the receivers'
 > text against each other, the inspector's list kind, and the round-trip of every new serialized property. CI also
 > compiles every shader and links all ten programs with `glslang`, which is what caught the compile error in both
-> receivers that nothing else could (§7.1); what that still cannot judge is the picture. The Veldrid backend renders
-> no shadows at all.
+> receivers that nothing else could (§7.1); what that still cannot judge is the picture. Veldrid now has a matching
+> directional cascade and local point/spot depth/receiver paths, but neither backend has been exercised in a graphics context in this workspace.
 
 Before this layer Overcore lit everything as if nothing were ever in the way. `scene.frag` sums a directional term,
 up to four point lights and up to four spot lights over an albedo, and every surface it shades is lit through every
@@ -53,8 +53,9 @@ The loop, per frame:
 4. In the receiver's fragment shader, pick the cascade the fragment's view depth falls in, project the fragment into
    that cascade's light space, and compare (§6).
 
-A directional light is the first and only light this document covers. Point and spot shadows are named in §8 as the
-increment that follows, and nothing here is written in a way that would have to be torn out to reach them.
+The matrix-fit and cascade derivation below covers directional lights. Point and spot lights now use separate local
+shadow arrays: six 90-degree perspective faces per point light and one perspective projection per spot light. The
+renderers share the local-light descriptors while keeping local map resolution independent of the cascade target.
 
 ## 2. The knobs, and where they live
 
@@ -68,12 +69,12 @@ names and the same meaning:
 
 | `Light` member | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `Shadows` | `ShadowType` | `Soft` | `None`, `Hard`, `Soft`. `Soft` is PCF (§6.2); `None` still lets the light be a receiver of other lights' shadows. The default is `Soft` on every light whatever its `Type`, so switching a light from point to directional does not silently leave it casting nothing — in this increment only a directional light's value has an effect, and a point light that says `Soft` is a promise the next increment keeps (§8). |
+| `Shadows` | `ShadowType` | `Soft` | `None`, `Hard`, `Soft`. `Soft` uses a weighted 3x3 PCF filter; `None` still lets the light be a receiver of other lights' shadows. Directional lights use cascades, point lights use six perspective faces, and spot lights use one perspective projection. Local maps support four casting local lights per frame and are capped at 1024 texels per side. |
 | `ShadowStrength` | `float` `0..1` | `1` | How dark the shadow is. `0.4` is a shadow that lets a fifth of the light through — Unity's answer to a scene with no bounce lighting. |
 | `ShadowBias` | `float` | `0.02` | Constant depth bias, in light-space units (§6.1). |
 | `ShadowNormalBias` | `float` | `0.4` | Normal offset, in shadow-map texels (§6.1). |
-| `ShadowNearPlane` | `float` | `0.2` | In front of this distance from the camera no shadow is sampled. Kills the acne that only ever appears on the near clip plane. |
-| `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels a side (§5.1). |
+| `ShadowNearPlane` | `float` | `0.2` | Directional receivers ignore shadows nearer than this camera-space depth; local point/spot projections use it as their near clip plane. |
+| `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels for directional maps; local maps currently cap at 1024 texels a side to bound array memory. |
 
 `Light.CullingMask` is deliberately **not** on this list, though it is on Unity's. The existing `Light` has no culling
 mask, nothing in either colour pass reads a light's layers, and adding one would be a change to what a light *is* rather
@@ -240,14 +241,13 @@ Transform all eight by the light's `view` matrix, take the componentwise min and
 `left/right` from `x`, `bottom/top` from `y`, and the near/far pair from `z`. The projection is
 `Matrix4x4.CreateOrthographicOffCenter(left, right, bottom, top, near, far)`.
 
-**One remap is needed, and forgetting it is invisible.** The projection maps a corner to an NDC depth in `[0, 1]` —
-`System.Numerics` follows the Direct3D convention, where the near plane is 0 — and OpenGL's viewport transform then
-writes `(ndc + 1) / 2` into the depth buffer, so the shadow map holds `[0.5, 1]`. A receiver that computed the same
-matrix and compared its `[0, 1]` value against the texture would find the stored depth greater than the fragment's for
-every fragment of every object: `step()` returns 1, the surface is fully lit, and the feature is present, compiling,
-running and doing nothing at all. The remap is therefore in the shader, `storedDepth = (projected.z + 1.0) * 0.5`, and
-it is asserted from both ends — `TheProjectionsDepthIsDirect3DConventionAndTheShaderRemapsIt` pins that this side really
-does emit `[0, 1]`, and `ShadowShaderTests` pins that both receivers remap.
+**The clip coordinates and texture coordinates need two different remaps.** `System.Numerics` emits depth in `[0, 1]`,
+but OpenGL stores `(ndc + 1) / 2`, so the depth texture holds `[0.5, 1]` and the receiver maps its depth with
+`storedDepth = (projected.z + 1.0) * 0.5`. The orthographic x/y coordinates are ordinary NDC in `[-1, 1]` and must
+map to UVs with `shadowUv = projected.xy * 0.5 + 0.5`. A previous receiver used raw x/y as UVs, silently mapping only
+half of each cascade; both OpenGL receivers now remap and `ShadowShaderTests` pins that contract. The depth convention
+is asserted from both ends — `TheProjectionsDepthIsDirect3DConventionAndTheShaderRemapsIt` pins the matrix output, and
+the receiver test pins the z remap.
 
 The alternative — baking the remap into the matrix — was rejected because it would make every test of §4's extents and
 snapping assert against OpenGL's clip convention, which is a property of the backend rather than of the fit.
@@ -430,8 +430,8 @@ default**, is the threshold below which a fragment is discarded — and it is on
 
 | Stage | Test | Effect |
 | :--- | :--- | :--- |
-| `scene.frag`, `skin.frag` | `diffuse.a * fsin_Color.a < uAlphaCutoff` | the fence has holes to look through |
-| `shadow.frag` | `texture(uDiffuse, fsin_TexCoord).a < uAlphaCutoff` | its shadow has the same holes |
+| `scene.frag`, `skin.frag` | base-color texture × material factor × vertex alpha against `uAlphaCutoff` | the fence has holes to look through |
+| `shadow.frag` | the same three alpha factors against `uAlphaCutoff` | its shadow has the same holes |
 
 Two discards on one number, because the failure this avoids is not a coarse shadow but a *disagreeing* one: a fence
 that is see-through and casts a wall reads as a bug in the shadows rather than as a missing setting.
@@ -441,9 +441,10 @@ composite is a full-screen quad and the scene target is MSAA and resolved, not b
 exactly two meanings available: draw it or do not. Sorting translucent geometry per frame is a different feature with a
 different cost, and it is not what a fence needs.
 
-The depth pass's cost is one extra varying per caster and one texture bind that it did not need before, on the unit the
-colour pass already uses — so no fourth texture unit is spent, and §8's three-unit limit is unchanged. `uAlphaCutoff`
-is uploaded per caster beside `uTiling`, so a scene can mix a cutout fence and an opaque wall in the same cascade.
+The OpenGL depth pass's cost is one extra varying per caster and one texture bind that it did not need before, on the
+unit the colour pass already uses. `uAlphaCutoff` is uploaded per caster beside the UV transform, so a scene can mix a
+cutout fence and an opaque wall in the same cascade. The Veldrid pass reads the same base-map UV transform, factors, and
+vertex alpha from its shared material and vertex buffers.
 
 A material with no cutoff sends `0`, and `alpha < 0.0` is false for every alpha a texture can hold, so the opaque case
 costs one comparison and no branch that the compiler cannot fold away. A caster with no texture at all binds unit 0 to
@@ -562,7 +563,7 @@ is a scene that is simply, uniformly lit:
 
 | Uniform | Type | Meaning |
 | :--- | :--- | :--- |
-| `uShadowMap` | `sampler2DArray` | The cascades, one layer each. Owns a texture unit of its own — the third, after the material's diffuse and the bone palette. |
+| `uShadowMap` | `sampler2DArray` | The cascades, one layer each. OpenGL reserves texture unit 2 for it, beside the material maps and bone palette. |
 | `uShadowMatrices[4]` | `mat4[4]` | `lightViewProjection` per cascade. Fixed at four, as `uPointLights` and `uSpotLights` already are. |
 | `uCascadeSplits` | `vec4` | The four `farDepth` values in view depth, `(10, 30, 70, 150)` at the defaults. |
 | `uCascadeCount` | `int` | How many of the four are real this frame. |
@@ -660,11 +661,7 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
 - **One directional light casts.** Two directional lights already shade as one, and now cast as one (§5.2). Unity
   shadows every light that says it should; matching that is a texture array per light and a second cascade set, and it
   belongs with the point/spot work rather than before it.
-- **Directional only.** Point and spot shadows are not here: a point light needs six cube faces with per-face fits, and
-  a spot light needs a perspective fit and its own radial bias problem. Neither is a small edit to any of the above, so
-  §1's model deliberately says "a directional light". The practical consequence today is that a scene lit mostly by a
-  lamp in a corner still lights through walls; the directional light is the one that matters outdoors and the one whose
-  fit is worth getting right first.
+- **Local shadow budget is bounded.** Up to four point/spot lights cast in a frame, with point lights consuming six array layers each and spot lights one. Local map resolution is capped at 1024; scenes that need many high-resolution local shadows need atlas budgeting and GPU/runtime profiling before that limit can safely rise.
 - **No occlusion culling, and no culling hierarchy.** §5.2 tests each caster's box against each cascade's slice, so an
   object is not drawn into a cascade that cannot see it — but the test is an iteration over a flat list, so it is
   `casters × cascades` box tests a frame. A BVH over the scene's objects is what removes that, and it is what a scene
@@ -680,14 +677,11 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
   which at 150 units over 4 cascades is coarse at the outer ring.
 - **No cascade shadows for an orthographic camera.** `Camera` is perspective only, and the split formula in §3 assumes a
   perspective view. An orthographic camera would need an extent-based fit, which is a different §4.
-- **The Veldrid backend renders no shadows.** It does not skin either (`animation.md` §8), and the editor runs OpenTK;
-  a scene drawn through Veldrid lights as today, and the renderer logs a warning the first time it happens rather than
-  silently differing.
-- **A third texture unit, so a fragment shader can sample at most three things.** The material's diffuse is on unit 0,
-  the bone palette on unit 1, and the cascades now on unit 2. That is fine for every material this engine has, and it is
-  the constraint that will bite the first time a normal map or an emissive map is added — which is worth writing down
-  before it is discovered as a driver limit. §5.5's cutout test deliberately spends none of it: it samples the diffuse
-  on the unit the colour pass already binds, because it is reading the same texture for a different question.
+- **Veldrid shadow parity is implemented but not runtime-validated.** It renders directional cascades and the local point/spot perspective layers, including alpha cutouts and CPU-skinned casters, and samples them with per-renderer receive control. Both backends still need a graphics-context run to verify depth conventions, face orientation, bias, filtering, culling, and resource lifetime. The editor currently runs OpenTK.
+- **OpenGL reserves eight texture units for this material path.** Base color, bone palette, cascades, metallic-roughness,
+  normal, occlusion, environment, and emissive maps occupy units 0 through 7. The Veldrid path uses descriptor sets
+  instead. Devices with fewer fragment samplers are not currently capability-checked; the desktop GL baseline has more
+  than this path needs.
 - **CI compiles the shaders but cannot draw with them.** Split arithmetic, the light-space fit, texel snapping, bias
   and the cascade choice are pure functions and are tested exactly; and since the *Validate shaders* step, every stage
   and all ten programs are compiled and linked by `glslang` against the real GLSL specification, with no GPU involved.
@@ -815,5 +809,6 @@ comma-separated list of floats, which `Splits` needed and the inspector did not 
 `Read` arm and one `TryApply` case, plus a `case` in the Photino panel's switch — and `ComponentPropertiesTests` now
 pins it reading, writing, accepting an empty field and refusing a word.
 
-The Veldrid backend needs nothing: `IRenderer.RenderFrame`'s signature is unchanged, and its `Render` takes no shadow
-frame because it has no depth pass to give one to.
+The Veldrid backend consumes the same `ShadowFrame` from `IRenderer.RenderFrame`; its depth pass renders each cascade
+into an array layer before the colour pass and binds the resulting depth array to the receiver. The pass uses the same
+material slots and CPU-deformed vertices as the colour path, so alpha-mask and skinning data stay consistent.

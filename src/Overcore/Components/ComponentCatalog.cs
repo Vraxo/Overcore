@@ -45,6 +45,7 @@ public static class ComponentCatalog
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.
         new Entry("Shadows", typeof(Shadows)),
+        new Entry("Reflection Probe", typeof(ReflectionProbe)),
         new Entry("Rigid Body", typeof(RigidBody)),
         new Entry("Character Controller", typeof(CharacterController)),
         new Entry("Box Collider", typeof(BoxCollider)),

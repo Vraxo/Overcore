@@ -67,6 +67,21 @@ public class AlphaCutoutTests
     }
 
     [Fact]
+    public void MaskModeDefaultsToHalfAlphaWhileBlendKeepsTheChosenOpacity()
+    {
+        Material mask = new(new FakeTexture(), "White") { AlphaMode = MaterialAlphaMode.Mask };
+        mask.AlphaCutoff.Should().Be(0.5f);
+
+        Material blend = new(new FakeTexture(), "White")
+        {
+            AlphaMode = MaterialAlphaMode.Blend,
+            BaseColorFactor = new System.Numerics.Vector4(1f, 1f, 1f, 0.25f)
+        };
+        blend.AlphaMode.Should().Be(MaterialAlphaMode.Blend);
+        blend.BaseColorFactor.W.Should().Be(0.25f);
+    }
+
+    [Fact]
     public void TheCutoffIsAClosedUnitRange()
     {
         // It is compared against an alpha, so a value above 1 would discard every fragment including an opaque one —
@@ -86,6 +101,22 @@ public class AlphaCutoutTests
     [Theory]
     [InlineData("scene.frag")]
     [InlineData("skin.frag")]
+    public void SceneShadersShareTheMetallicRoughnessBrdf(string shader)
+    {
+        string source = Code(shader);
+        source.Should().Contain("DistributionGGX");
+        source.Should().Contain("GeometrySmith");
+        source.Should().Contain("FresnelSchlick");
+        source.Should().Contain("uMetallicFactor");
+        source.Should().Contain("uRoughnessFactor");
+        source.Should().Contain("uMaterial.metallicRoughness");
+        source.Should().Contain("textureLod(uGlobalPrefilteredEnvironment, reflection,");
+        source.Should().Contain("textureLod(uPrefilteredEnvironment, primaryReflection,");
+    }
+
+    [Theory]
+    [InlineData("scene.frag")]
+    [InlineData("skin.frag")]
     [InlineData("shadow.frag")]
     public void EveryFragmentStageDiscardsBelowTheSameThreshold(string shader)
     {
@@ -101,11 +132,11 @@ public class AlphaCutoutTests
         // The vertex colour's alpha is the other half of a surface's opacity, and the colour pass already multiplies
         // the output alpha by it. A test that ignored it would discard by texture alone and disagree with itself at the
         // output line — which is the kind of disagreement that shows up as a rim of half-drawn pixels.
-        Code("scene.frag").Should().Contain("diffuse.a * fsin_Color.a < uAlphaCutoff");
+        Code("scene.frag").Should().Contain("uAlphaMode == 1").And.Contain("base.a < uAlphaCutoff");
+        Code("scene.frag").Should().Contain("vec4 base = texel * fsin_Color * uBaseColorFactor;");
 
-        // The depth pass has no vertex colour to weigh — it declares locations 0 and 3 only — and that is a stated
-        // gap: a caster whose opacity comes from vertex alpha rather than from its texture casts its full quad.
-        Code("shadow.frag").Should().Contain("texture(uDiffuse, fsin_TexCoord).a < uAlphaCutoff");
+        // The depth pass applies the same material base-color alpha factor as the color pass.
+        Code("shadow.frag").Should().Contain("texture(uDiffuse, fsin_TexCoord).a * uBaseColorAlpha * fsin_VertexAlpha < uAlphaCutoff");
     }
 
     [Theory]
@@ -117,14 +148,15 @@ public class AlphaCutoutTests
         // discards either all of it or none of it — a fence whose shadow is a solid quad or no shadow at all.
         string source = Code(shader);
 
-        source.Should().Contain("fsin_TexCoord = aTexCoord * uTiling;");
+        source.Should().Contain("vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;");
+        source.Should().Contain("vec2 tiledUv = baseUv * uTiling;");
         source.Should().Contain("out vec2 fsin_TexCoord;");
     }
 
     [Fact]
     public void TheStaticDepthStageDeclaresTheTexcoordAttribute()
     {
-        // It is the only attribute the static depth stage gained, and it is the one the varying is built from.
+        // The base UV attribute remains present alongside UV1; both feed the cutout UV selector.
         Code("shadow.vert").Should().Contain("layout (location = 3) in vec2 aTexCoord;");
     }
 

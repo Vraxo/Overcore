@@ -143,12 +143,24 @@ public class ShadowShaderTests
     }
 
     [Fact]
-    public void TheFragmentStageIsEmpty()
+    public void TheCutoutFragmentStageDiscardsUsingTextureBaseAndVertexAlpha()
     {
         string shader = Code("shadow.frag");
 
         shader.Should().Contain("void main()");
+        shader.Should().Contain("texture(uDiffuse, fsin_TexCoord).a * uBaseColorAlpha * fsin_VertexAlpha < uAlphaCutoff");
+        shader.Should().Contain("discard;");
         shader.Should().NotContain("gl_FragDepth", "the rasteriser's depth is the one that is wanted");
+    }
+
+    [Fact]
+    public void BothDepthVerticesPassVertexAlphaToTheCutoutStage()
+    {
+        foreach (string shader in new[] { "shadow.vert", "shadow_skinned.vert" })
+        {
+            Code(shader).Should().Contain("out float fsin_VertexAlpha;");
+            Code(shader).Should().Contain("fsin_VertexAlpha = aColor.a;");
+        }
     }
 
     // ---------------------------------------------------------------- the receiver
@@ -169,15 +181,18 @@ public class ShadowShaderTests
     [Theory]
     [InlineData("scene.frag")]
     [InlineData("skin.frag")]
-    public void TheReceiverShadowsTheDirectionalLightAndNothingElse(string shader)
+    public void TheReceiverShadowsDirectionalPointAndSpotLightsWithoutDimmingAmbient(string shader)
     {
         // The ambient is deliberately untouched: a shadow that dimmed the ambient would make a corner go black rather
-        // than shaded. Only CalcDirLight is multiplied by the shadow term.
+        // than shaded. Directional cascades and local point/spot maps attenuate only their direct-light contributions.
         string source = Code(shader);
 
-        source.Should().Contain("CalcDirLight(uDirLight, norm, viewDir, albedo) * shadow;");
-        source.Should().NotContain("CalcPointLight(uPointLights[i], norm, FragPos, viewDir, albedo) * shadow");
-        source.Should().NotContain("CalcSpotLight(uSpotLights[i], norm, FragPos, viewDir, albedo) * shadow");
+        source.Should().Contain("result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,");
+        source.Should().Contain("albedo, metallic, roughness) * shadow;");
+        source.Should().Contain("PbrLight(light.color, light.intensity * falloff, norm, viewDir,");
+        source.Should().Contain("PbrLight(light.color, light.intensity * falloff * cone, norm, viewDir,");
+        source.Should().Contain("LocalShadowFactor(0, i, FragPos");
+        source.Should().Contain("LocalShadowFactor(1, i, FragPos");
     }
 
     [Theory]
@@ -218,6 +233,17 @@ public class ShadowShaderTests
         source.Should().Contain("float storedDepth = (projected.z + 1.0) * 0.5;");
         source.Should().Contain("step(storedDepth - bias");
         source.Should().NotContain("step(projected.z - bias");
+    }
+
+    [Theory]
+    [InlineData("scene.frag")]
+    [InlineData("skin.frag")]
+    public void TheReceiverRemapsLightNdcXYIntoTextureCoordinates(string shader)
+    {
+        string source = Code(shader);
+        source.Should().Contain("vec2 shadowUv = projected.xy * 0.5 + 0.5;");
+        source.Should().Contain("vec3 coord = vec3(shadowUv, float(cascade));");
+        source.Should().NotContain("vec3 coord = vec3(projected.xy, float(cascade));");
     }
 
     [Theory]

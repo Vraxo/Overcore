@@ -45,6 +45,45 @@ public class ShadowCastersTests
     }
 
     [Fact]
+    public void FullyBlendedMaterialsCastNoShadow()
+    {
+        GameObject gameObject = Renderer();
+        gameObject.GetComponent<MeshRenderer>()!.Material = new Material(null, "White")
+        {
+            AlphaMode = MaterialAlphaMode.Blend
+        };
+
+        ShadowCasters.IsCaster(gameObject).Should().BeFalse();
+        ShadowCasters.RoleOf(gameObject).Should().Be(CasterRole.NotACaster);
+    }
+
+    [Fact]
+    public void ARendererWithOpaqueAndBlendedSlotsStillCastsItsOpaqueSlots()
+    {
+        GameObject gameObject = Renderer();
+        MeshRenderer renderer = gameObject.GetComponent<MeshRenderer>()!;
+        renderer.Mesh = new Mesh(
+            [
+                new Vertex(System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitZ, default, default),
+                new Vertex(System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitZ, default, default),
+                new Vertex(System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ, default, default),
+                new Vertex(System.Numerics.Vector3.Zero, System.Numerics.Vector3.UnitZ, default, default),
+                new Vertex(System.Numerics.Vector3.UnitX, System.Numerics.Vector3.UnitZ, default, default),
+                new Vertex(System.Numerics.Vector3.UnitY, System.Numerics.Vector3.UnitZ, default, default)
+            ],
+            [0u, 1u, 2u, 3u, 4u, 5u],
+            [new MeshSubmesh(0, 3, 0), new MeshSubmesh(3, 3, 1)]);
+        renderer.Material = new Material(null, "White") { AlphaMode = MaterialAlphaMode.Blend };
+        renderer.Materials =
+        [
+            renderer.Material,
+            new Material(null, "White") { AlphaMode = MaterialAlphaMode.Opaque }
+        ];
+
+        ShadowCasters.IsCaster(gameObject).Should().BeTrue();
+    }
+
+    [Fact]
     public void ADisabledRendererCastsNothing()
     {
         GameObject gameObject = Renderer();
@@ -78,6 +117,19 @@ public class ShadowCastersTests
         ShadowCasters.IsCaster(gameObject).Should().BeTrue();
         ShadowCasters.IsVisible(gameObject).Should().BeFalse();
         ShadowCasters.RoleOf(gameObject).Should().Be(CasterRole.Caster);
+    }
+
+    [Fact]
+    public void ShadowsOnlySuppressesColorEvenWhenBlendedMaterialsDoNotCast()
+    {
+        GameObject gameObject = Renderer(mode: ShadowCastingMode.ShadowsOnly);
+        gameObject.GetComponent<MeshRenderer>()!.Material = new Material(null, "White")
+        {
+            AlphaMode = MaterialAlphaMode.Blend
+        };
+
+        ShadowCasters.IsCaster(gameObject).Should().BeFalse();
+        ShadowCasters.IsVisible(gameObject).Should().BeFalse();
     }
 
     [Fact]
@@ -138,14 +190,14 @@ public class ShadowCastersTests
     {
         // Front-face culling moves the recorded depth behind the surface, which is the change that buys the receiver
         // the most freedom in its bias.
-        ShadowCasters.CullsBackFaces(Renderer()).Should().BeTrue();
+        ShadowCasters.CullsFrontFaces(Renderer()).Should().BeTrue();
     }
 
     [Fact]
     public void ATwoSidedCasterCullsNothing()
     {
         // A foliage card has no back face to cull to, and culling one removes the shadow entirely from one side.
-        ShadowCasters.CullsBackFaces(Renderer(mode: ShadowCastingMode.TwoSided)).Should().BeFalse();
+        ShadowCasters.CullsFrontFaces(Renderer(mode: ShadowCastingMode.TwoSided)).Should().BeFalse();
     }
 
     // ---------------------------------------------------------------- the list
@@ -160,6 +212,25 @@ public class ShadowCastersTests
         List<GameObject> casters = [.. ShadowCasters.Collect([first, hidden, second])];
 
         casters.Should().Equal(first, second);
+    }
+
+    [Fact]
+    public void CascadeCullingKeepsOverlappingBoundsAndRejectsDistantBounds()
+    {
+        GameObject cameraObject = new("camera");
+        Camera camera = cameraObject.AddComponent(new Camera());
+        GameObject lightObject = new("sun");
+        lightObject.AddComponent(new Light { Type = LightType.Directional, Shadows = ShadowType.Hard });
+        ShadowFrame frame = ShadowFrame.Build([cameraObject, lightObject], camera, 16f / 9f);
+
+        GameObject visible = Renderer("visible");
+        visible.Transform.Position = new System.Numerics.Vector3(0f, 0f, -3f);
+        GameObject outside = Renderer("outside");
+        outside.Transform.Position = new System.Numerics.Vector3(1000f, 0f, -3f);
+
+        ShadowCasters.IsVisibleToCascade(visible, 0, frame).Should().BeTrue();
+        ShadowCasters.IsVisibleToCascade(outside, 0, frame).Should().BeFalse();
+        ShadowCasters.IsVisibleToCascade(outside, -1, frame).Should().BeTrue();
     }
 
     [Fact]

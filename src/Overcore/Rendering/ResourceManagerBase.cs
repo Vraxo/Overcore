@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Rendering;
 
 namespace Overcore.Core;
@@ -37,6 +37,8 @@ public abstract class ResourceManagerBase : IResourceManager
 
     public abstract void LoadInitialAssets();
     public abstract ITexture GetTexture(string name);
+    public virtual ITexture GetTexture(string name, TextureColorSpace colorSpace) => GetTexture(name);
+    public virtual ITexture GetTexture(ReadOnlyMemory<byte> encodedImage, TextureColorSpace colorSpace) => GetTexture("White");
     public abstract Skybox GetSkybox(string name);
     public abstract AudioClip GetAudioClip(string name);
     public abstract void Dispose();

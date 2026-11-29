@@ -45,13 +45,66 @@ public class ShadowFrameTests
     [Fact]
     public void NoCastingLightIsNoFrame()
     {
-        // A scene lit by point lights only. It still draws; it just has nothing to project.
+        // A point light explicitly configured not to cast still contributes direct light, but needs no shadow pass.
         GameObject gameObject = new("lamp");
-        gameObject.AddComponent(new Light { Type = LightType.Point });
+        gameObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.None });
 
         ShadowFrame frame = ShadowFrame.Build([gameObject], Camera(), 16f / 9f);
 
         frame.Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void PointLightBuildsSixPerspectiveShadowViewsWithoutDirectionalCascades()
+    {
+        GameObject pointObject = new("point");
+        pointObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.Hard });
+
+        ShadowFrame frame = ShadowFrame.Build([pointObject], Camera(), 16f / 9f);
+
+        frame.Enabled.Should().BeTrue();
+        frame.Cascades.Should().BeEmpty();
+        frame.LocalLights.Should().ContainSingle();
+        frame.LocalLights[0].FaceCount.Should().Be(6);
+        frame.LocalLights[0].ViewProjections.Should().HaveCount(6);
+        frame.LocalLights[0].Type.Should().Be(LightType.Point);
+        frame.LocalLights[0].ViewProjections.SelectMany(matrix => new[]
+        {
+            matrix.M11, matrix.M12, matrix.M13, matrix.M14, matrix.M21, matrix.M22, matrix.M23, matrix.M24,
+            matrix.M31, matrix.M32, matrix.M33, matrix.M34, matrix.M41, matrix.M42, matrix.M43, matrix.M44
+        }).Should().OnlyContain(value => float.IsFinite(value));
+    }
+
+    [Fact]
+    public void SpotLightBuildsOnePerspectiveShadowViewAndHonorsShadowOff()
+    {
+        GameObject spotObject = new("spot");
+        Light spot = spotObject.AddComponent(new Light { Type = LightType.Spot, Shadows = ShadowType.Soft, Range = 30f });
+
+        ShadowFrame frame = ShadowFrame.Build([spotObject], Camera(), 1f);
+
+        frame.LocalLights.Should().ContainSingle();
+        frame.LocalLights[0].FaceCount.Should().Be(1);
+        frame.LocalLights[0].Range.Should().Be(30f);
+        frame.LocalLights[0].ViewProjections.Should().ContainSingle();
+        spot.Shadows = ShadowType.None;
+        ShadowFrame.Build([spotObject], Camera(), 1f).Enabled.Should().BeFalse();
+    }
+
+    [Fact]
+    public void LocalShadowIndicesFollowTheSameExplicitLightOrderUsedByColorPass()
+    {
+        GameObject unshadowedObject = new("unshadowed");
+        Light unshadowed = unshadowedObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.None });
+        GameObject castingObject = new("casting");
+        Light casting = castingObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.Hard });
+
+        ShadowFrame frame = ShadowFrame.Build([unshadowedObject, castingObject], Camera(), 1f,
+            lights: [casting, unshadowed]);
+
+        frame.LocalLights.Should().ContainSingle();
+        frame.LocalLights[0].Light.Should().BeSameAs(casting);
+        frame.LocalLights[0].LightIndex.Should().Be(0);
     }
 
     [Fact]

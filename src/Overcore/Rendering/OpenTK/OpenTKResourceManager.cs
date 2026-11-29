@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using OpenTK.Graphics.OpenGL4;
@@ -8,6 +8,8 @@ namespace Overcore.Rendering.OpenTK;
 public class OpenTKResourceManager : ResourceManagerBase
 {
     private readonly Dictionary<string, ITexture> _textures = [];
+    private readonly Dictionary<string, ITexture> _linearTextures = [];
+    private readonly Dictionary<string, ITexture> _embeddedTextures = [];
     private readonly Dictionary<string, Skybox> _skyboxes = [];
     private readonly Dictionary<string, AudioClip> _audioClips = [];
 
@@ -29,9 +31,12 @@ public class OpenTKResourceManager : ResourceManagerBase
         return new OpenTKTexture(handle);
     }
 
-    public override ITexture GetTexture(string name)
+    public override ITexture GetTexture(string name) => GetTexture(name, TextureColorSpace.Srgb);
+
+    public override ITexture GetTexture(string name, TextureColorSpace colorSpace)
     {
-        if (_textures.TryGetValue(name, out var texture))
+        Dictionary<string, ITexture> cache = colorSpace == TextureColorSpace.Linear ? _linearTextures : _textures;
+        if (cache.TryGetValue(name, out var texture))
         {
             return texture;
         }
@@ -44,14 +49,42 @@ public class OpenTKResourceManager : ResourceManagerBase
 
         int handle = GL.GenTexture();
         GL.BindTexture(TextureTarget.Texture2D, handle);
-        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Srgb8Alpha8,
+        PixelInternalFormat internalFormat = colorSpace == TextureColorSpace.Srgb
+            ? PixelInternalFormat.Srgb8Alpha8
+            : PixelInternalFormat.Rgba8;
+        GL.TexImage2D(TextureTarget.Texture2D, 0, internalFormat,
             imageData.Value.Width, imageData.Value.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, imageData.Value.Data);
         GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
         SetTextureParameters(TextureTarget.Texture2D);
 
         var newTexture = new OpenTKTexture(handle);
-        _textures.Add(name, newTexture);
+        cache.Add(name, newTexture);
         return newTexture;
+    }
+
+    public override ITexture GetTexture(ReadOnlyMemory<byte> encodedImage, TextureColorSpace colorSpace)
+    {
+        string key = $"{colorSpace}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(encodedImage.Span))}";
+        if (_embeddedTextures.TryGetValue(key, out ITexture? cached))
+            return cached;
+
+        ImageData? imageData = ImageLoader.LoadFromMemory(encodedImage);
+        if (imageData is null)
+            return _textures["White"];
+
+        int handle = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, handle);
+        PixelInternalFormat internalFormat = colorSpace == TextureColorSpace.Srgb
+            ? PixelInternalFormat.Srgb8Alpha8
+            : PixelInternalFormat.Rgba8;
+        GL.TexImage2D(TextureTarget.Texture2D, 0, internalFormat,
+            imageData.Value.Width, imageData.Value.Height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, imageData.Value.Data);
+        GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
+        SetTextureParameters(TextureTarget.Texture2D);
+
+        ITexture texture = new OpenTKTexture(handle);
+        _embeddedTextures.Add(key, texture);
+        return texture;
     }
 
     private static void SetTextureParameters(TextureTarget target)
@@ -99,8 +132,17 @@ public class OpenTKResourceManager : ResourceManagerBase
         }
 
         SetTextureParameters(TextureTarget.TextureCubeMap);
+        // Keep the source map's conventional mip chain for background sampling. Reflections use the separately baked
+        // GGX-prefiltered map attached below.
+        GL.GenerateMipmap(GenerateMipmapTarget.TextureCubeMap);
+        GL.TexParameter(TextureTarget.TextureCubeMap, TextureParameterName.TextureMinFilter,
+            (int)TextureMinFilter.LinearMipmapLinear);
 
-        var newTexture = new OpenTKTexture(handle, TextureTarget.TextureCubeMap);
+        EnvironmentMapBakeResult baked = EnvironmentMapBaker.Bake(faceImages);
+        OpenTKTexture irradiance = EnvironmentMapUploader.Upload(baked.IrradianceFaces, baked.IrradianceSize, mipmapped: false);
+        OpenTKTexture prefiltered = EnvironmentMapUploader.Upload(baked.SpecularMips, baked.SpecularSize);
+        float maxMipLevel = MathF.Floor(MathF.Log2(Math.Max(faceImages[0].Width, faceImages[0].Height)));
+        var newTexture = new OpenTKTexture(handle, TextureTarget.TextureCubeMap, maxMipLevel, irradiance, prefiltered);
         var newSkybox = new Skybox(newTexture, name);
         _skyboxes.Add(name, newSkybox);
         return newSkybox;
@@ -125,6 +167,16 @@ public class OpenTKResourceManager : ResourceManagerBase
     public override void Dispose()
     {
         foreach (var texture in _textures.Values)
+        {
+            texture.Dispose();
+        }
+
+        foreach (var texture in _linearTextures.Values)
+        {
+            texture.Dispose();
+        }
+
+        foreach (var texture in _embeddedTextures.Values)
         {
             texture.Dispose();
         }

@@ -33,6 +33,7 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("Slider", CreateAndPopulateComponent<Slider>);
         sceneLoader.RegisterComponentFactory("InputField", CreateAndPopulateComponent<InputField>);
         sceneLoader.RegisterComponentFactory("Skybox", props => CreateSkyboxComponent(props, resourceManager));
+        sceneLoader.RegisterComponentFactory("ReflectionProbe", props => CreateReflectionProbeComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("Light", CreateAndPopulateComponent<Light>);
 
         // Registered rather than left to a root-level block in the scene file: SceneLoader parses the document as
@@ -70,11 +71,21 @@ public static class ComponentDeserializer
         }
 
         Material material = CreateMaterialFromProperties(propsDict, resourceManager);
+        List<Material> materialSlots = [material];
+        if (propsDict.TryGetValue("Materials", out object? materialsObject) && materialsObject is List<object> materialList)
+        {
+            foreach (object materialProperties in materialList)
+            {
+                if (materialProperties is Dictionary<object, object> materialDictionary)
+                    materialSlots.Add(CreateMaterialFromProperties(materialDictionary, resourceManager));
+            }
+        }
 
         MeshRenderer renderer = new()
         {
             Mesh = mesh,
             Material = material,
+            Materials = materialSlots,
             MeshName = meshName
         };
 
@@ -161,16 +172,74 @@ public static class ComponentDeserializer
 
         _ = matProps.TryGetValue("Texture", out var textureNameObj);
         var textureName = textureNameObj as string ?? "White";
-        var texture = resourceManager.GetTexture(textureName);
+        byte[]? baseColorData = GetByteArray(matProps, "TextureData");
+        var texture = baseColorData is { Length: > 0 }
+            ? resourceManager.GetTexture(baseColorData, TextureColorSpace.Srgb)
+            : resourceManager.GetTexture(textureName);
 
         var material = new Material(texture, textureName)
         {
+            AlphaMode = GetEnum(matProps, "AlphaMode", MaterialAlphaMode.Opaque),
+            DoubleSided = GetBool(matProps, "DoubleSided", false),
             TextureTiling = GetVector2(matProps, "TextureTiling", Vector2.One),
+            TextureOffset = GetVector2(matProps, "TextureOffset", Vector2.Zero),
+            TextureRotation = GetFloat(matProps, "TextureRotation", 0f),
+            TextureCoordinate = GetInt(matProps, "TextureCoordinate", 0),
+            TextureData = GetByteArray(matProps, "TextureData"),
+            MetallicRoughnessTextureData = GetByteArray(matProps, "MetallicRoughnessTextureData"),
+            NormalTextureData = GetByteArray(matProps, "NormalTextureData"),
+            OcclusionTextureData = GetByteArray(matProps, "OcclusionTextureData"),
+            EmissiveTextureData = GetByteArray(matProps, "EmissiveTextureData"),
+            MetallicRoughnessTextureTiling = GetVector2(matProps, "MetallicRoughnessTextureTiling", Vector2.One),
+            MetallicRoughnessTextureOffset = GetVector2(matProps, "MetallicRoughnessTextureOffset", Vector2.Zero),
+            MetallicRoughnessTextureRotation = GetFloat(matProps, "MetallicRoughnessTextureRotation", 0f),
+            MetallicRoughnessTextureCoordinate = GetInt(matProps, "MetallicRoughnessTextureCoordinate", 0),
+            NormalTextureTiling = GetVector2(matProps, "NormalTextureTiling", Vector2.One),
+            NormalTextureOffset = GetVector2(matProps, "NormalTextureOffset", Vector2.Zero),
+            NormalTextureRotation = GetFloat(matProps, "NormalTextureRotation", 0f),
+            NormalTextureCoordinate = GetInt(matProps, "NormalTextureCoordinate", 0),
+            OcclusionTextureTiling = GetVector2(matProps, "OcclusionTextureTiling", Vector2.One),
+            OcclusionTextureOffset = GetVector2(matProps, "OcclusionTextureOffset", Vector2.Zero),
+            OcclusionTextureRotation = GetFloat(matProps, "OcclusionTextureRotation", 0f),
+            OcclusionTextureCoordinate = GetInt(matProps, "OcclusionTextureCoordinate", 0),
+            EmissiveTextureTiling = GetVector2(matProps, "EmissiveTextureTiling", Vector2.One),
+            EmissiveTextureOffset = GetVector2(matProps, "EmissiveTextureOffset", Vector2.Zero),
+            EmissiveTextureRotation = GetFloat(matProps, "EmissiveTextureRotation", 0f),
+            EmissiveTextureCoordinate = GetInt(matProps, "EmissiveTextureCoordinate", 0),
+            BaseColorFactor = GetVector4(matProps, "BaseColorFactor", Vector4.One),
+            MetallicFactor = GetFloat(matProps, "MetallicFactor", 0f),
+            RoughnessFactor = GetFloat(matProps, "RoughnessFactor", 0.5f),
+            MetallicRoughnessTextureName = GetString(matProps, "MetallicRoughnessTexture", string.Empty),
+            NormalTextureName = GetString(matProps, "NormalTexture", string.Empty),
+            OcclusionTextureName = GetString(matProps, "OcclusionTexture", string.Empty),
+            EmissiveTextureName = GetString(matProps, "EmissiveTexture", string.Empty),
+            NormalScale = GetFloat(matProps, "NormalScale", 1f),
+            OcclusionStrength = GetFloat(matProps, "OcclusionStrength", 1f),
             EmissiveColor = GetVector3(matProps, "EmissiveColor", Vector3.Zero),
+            EmissiveStrength = GetFloat(matProps, "EmissiveStrength", 1f),
             SpecularIntensity = GetFloat(matProps, "SpecularIntensity", 0.5f),
-            Shininess = GetFloat(matProps, "Shininess", 32.0f),
-            AlphaCutoff = GetFloat(matProps, "AlphaCutoff", 0f)
+            Shininess = GetFloat(matProps, "Shininess", 32.0f)
         };
+
+        if (matProps.ContainsKey("AlphaCutoff"))
+            material.AlphaCutoff = GetFloat(matProps, "AlphaCutoff", material.AlphaCutoff);
+
+        if (material.MetallicRoughnessTextureData is { Length: > 0 } metallicRoughnessData)
+            material.MetallicRoughnessTexture = resourceManager.GetTexture(metallicRoughnessData, TextureColorSpace.Linear);
+        else if (!string.IsNullOrWhiteSpace(material.MetallicRoughnessTextureName))
+            material.MetallicRoughnessTexture = resourceManager.GetTexture(material.MetallicRoughnessTextureName, TextureColorSpace.Linear);
+        if (material.NormalTextureData is { Length: > 0 } normalData)
+            material.NormalTexture = resourceManager.GetTexture(normalData, TextureColorSpace.Linear);
+        else if (!string.IsNullOrWhiteSpace(material.NormalTextureName))
+            material.NormalTexture = resourceManager.GetTexture(material.NormalTextureName, TextureColorSpace.Linear);
+        if (material.OcclusionTextureData is { Length: > 0 } occlusionData)
+            material.OcclusionTexture = resourceManager.GetTexture(occlusionData, TextureColorSpace.Linear);
+        else if (!string.IsNullOrWhiteSpace(material.OcclusionTextureName))
+            material.OcclusionTexture = resourceManager.GetTexture(material.OcclusionTextureName, TextureColorSpace.Linear);
+        if (material.EmissiveTextureData is { Length: > 0 } emissiveData)
+            material.EmissiveTexture = resourceManager.GetTexture(emissiveData, TextureColorSpace.Srgb);
+        else if (!string.IsNullOrWhiteSpace(material.EmissiveTextureName))
+            material.EmissiveTexture = resourceManager.GetTexture(material.EmissiveTextureName, TextureColorSpace.Srgb);
 
         return material;
     }
@@ -182,6 +251,14 @@ public static class ComponentDeserializer
             cubemapNameObj is string cubemapName
             ? resourceManager.GetSkybox(cubemapName)
             : null;
+    }
+
+    private static ReflectionProbe? CreateReflectionProbeComponent(object properties, IResourceManager resourceManager)
+    {
+        ReflectionProbe probe = CreateAndPopulateComponent<ReflectionProbe>(properties);
+        if (!string.IsNullOrWhiteSpace(probe.Cubemap))
+            probe.SetEnvironment(resourceManager.GetSkybox(probe.Cubemap)?.CubeMapTexture);
+        return probe;
     }
 
     public static T CreateAndPopulateComponent<T>(object properties) where T : Component, new()
@@ -329,6 +406,49 @@ public static class ComponentDeserializer
         return false;
     }
 
+    private static TEnum GetEnum<TEnum>(IReadOnlyDictionary<object, object> props, string key, TEnum defaultValue)
+        where TEnum : struct, Enum
+    {
+        return props.TryGetValue(key, out var value)
+            && value is string text
+            && Enum.TryParse(text, ignoreCase: true, out TEnum parsed)
+            && Enum.IsDefined(parsed)
+                ? parsed
+                : defaultValue;
+    }
+
+    private static string GetString(IReadOnlyDictionary<object, object> props, string key, string defaultValue)
+    {
+        return props.TryGetValue(key, out var value) && value is string text ? text : defaultValue;
+    }
+
+    private static byte[]? GetByteArray(IReadOnlyDictionary<object, object> props, string key)
+    {
+        if (!props.TryGetValue(key, out object? value) || value is not string encoded || encoded.Length == 0)
+            return null;
+        try { return Convert.FromBase64String(encoded); }
+        catch (FormatException) { return null; }
+    }
+
+    private static bool GetBool(IReadOnlyDictionary<object, object> props, string key, bool defaultValue)
+    {
+        if (!props.TryGetValue(key, out object? value))
+            return defaultValue;
+        if (value is bool boolean)
+            return boolean;
+        return value is string text && bool.TryParse(text, out bool parsed) ? parsed : defaultValue;
+    }
+
+    private static Vector4 GetVector4(IReadOnlyDictionary<object, object> props, string key, Vector4 defaultValue)
+    {
+        if (props.TryGetValue(key, out var value) && value is List<object> list && list.Count == 4)
+        {
+            try { return new Vector4(ToSingle(list[0]), ToSingle(list[1]), ToSingle(list[2]), ToSingle(list[3])); }
+            catch { }
+        }
+        return defaultValue;
+    }
+
     private static Vector2 GetVector2(IReadOnlyDictionary<object, object> props, string key, Vector2 defaultValue)
     {
         if (props.TryGetValue(key, out var value) && value is List<object> list && list.Count == 2)
@@ -347,6 +467,14 @@ public static class ComponentDeserializer
             catch { }
         }
         return defaultValue;
+    }
+
+    private static int GetInt(IReadOnlyDictionary<object, object> props, string key, int defaultValue)
+    {
+        if (!props.TryGetValue(key, out object? value))
+            return defaultValue;
+        try { return Convert.ToInt32(value, CultureInfo.InvariantCulture); }
+        catch { return defaultValue; }
     }
 
     private static float GetFloat(IReadOnlyDictionary<object, object> props, string key, float defaultValue)

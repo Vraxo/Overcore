@@ -4,13 +4,17 @@
 
 in vec4 fsin_Color;
 in vec2 fsin_TexCoord;
+in vec2 fsin_RawTexCoord;
+in vec2 fsin_RawTexCoord1;
 in vec3 FragPos;
 in vec3 Normal;
 
 struct Material {
     sampler2D texture_diffuse;
-    float shininess;
-    float specularIntensity;
+    sampler2D metallicRoughness;
+    sampler2D normalMap;
+    sampler2D occlusionMap;
+    sampler2D emissiveMap;
 };
 
 struct DirLight {
@@ -58,17 +62,70 @@ uniform float uShadowBlendBand;
 uniform vec4 uShadowTexelSize;
 uniform int uReceiveShadows;
 uniform vec3 uCameraForward;
+uniform sampler2DArray uLocalShadowMap;
+uniform mat4 uLocalShadowMatrices[24];
+uniform vec4 uLocalShadowInfo[4];
+uniform vec4 uLocalShadowParameters[4];
+uniform vec4 uLocalShadowMeta;
+
 
 
 // --- Uniforms ---
 uniform vec3 uViewPos;
 uniform vec3 uEmissive;
+uniform float uEmissiveStrength;
+uniform vec4 uBaseColorFactor;
+uniform float uMetallicFactor;
+uniform float uRoughnessFactor;
+uniform samplerCube uIrradianceMap;
+uniform samplerCube uPrefilteredEnvironment;
+uniform samplerCube uSecondaryIrradianceMap;
+uniform samplerCube uSecondaryPrefilteredEnvironment;
+uniform samplerCube uGlobalIrradianceMap;
+uniform samplerCube uGlobalPrefilteredEnvironment;
+uniform int uHasEnvironment;
+uniform float uPrefilteredMaxLod;
+uniform float uLocalProbeWeight;
+uniform float uSecondaryProbeWeight;
+uniform float uGlobalPrefilteredMaxLod;
+uniform float uSecondaryPrefilteredMaxLod;
+uniform vec3 uProbeCenter;
+uniform vec4 uProbeBoxMin;
+uniform vec4 uProbeBoxMax;
+uniform vec3 uSecondaryProbeCenter;
+uniform vec4 uSecondaryProbeBoxMin;
+uniform vec4 uSecondaryProbeBoxMax;
+uniform sampler2D uBrdfLut;
+uniform int uHasMetallicRoughnessMap;
+uniform int uHasNormalMap;
+uniform int uHasOcclusionMap;
+uniform int uHasEmissiveMap;
+uniform float uNormalScale;
+uniform float uOcclusionStrength;
+uniform vec2 uMetallicRoughnessTiling;
+uniform vec2 uMetallicRoughnessOffset;
+uniform float uMetallicRoughnessRotation;
+uniform int uMetallicRoughnessCoordinate;
+uniform vec2 uNormalTiling;
+uniform vec2 uNormalOffset;
+uniform float uNormalRotation;
+uniform int uNormalCoordinate;
+uniform vec2 uOcclusionTiling;
+uniform vec2 uOcclusionOffset;
+uniform float uOcclusionRotation;
+uniform int uOcclusionCoordinate;
+uniform vec2 uEmissiveTiling;
+uniform vec2 uEmissiveOffset;
+uniform float uEmissiveRotation;
+uniform int uEmissiveCoordinate;
 
 uniform Material uMaterial;
 
 // The cutout test's threshold, beside the rest of the material's uniforms rather than in the shadow block: it belongs
 // to the surface, and the depth pass reads the same value for the same material.
 uniform float uAlphaCutoff;
+uniform int uAlphaMode;
+uniform int uDoubleSided;
 
 uniform DirLight uDirLight;
 uniform bool uHasDirLight;
@@ -79,11 +136,6 @@ uniform int uNumPointLights;
 uniform SpotLight uSpotLights[MAX_SPOT_LIGHTS];
 uniform int uNumSpotLights;
 
-
-// --- Function Declarations ---
-vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir, vec3 albedo);
-vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 albedo);
-vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 albedo);
 
 // How much of the directional light reaches this fragment: 1 is fully lit, 0 is fully shadowed.
 //
@@ -105,9 +157,11 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
     // meaningful — they assert the box's extents and the snapping, not OpenGL's clip convention.
     float storedDepth = (projected.z + 1.0) * 0.5;
 
-    // Outside the box in x or y: nothing was drawn here, so nothing occludes. z above 1 is past the light's far plane,
-    // where likewise nothing was drawn.
-    if (projected.x < 0.0 || projected.x > 1.0 || projected.y < 0.0 || projected.y > 1.0 || storedDepth > 1.0)
+    // Orthographic x/y are in NDC [-1, 1], unlike the depth buffer's [0, 1] range. Convert them to the texture's
+    // [0, 1] coordinates before both bounds testing and sampling; using raw NDC silently loses half of each cascade.
+    vec2 shadowUv = projected.xy * 0.5 + 0.5;
+    if (shadowUv.x < 0.0 || shadowUv.x > 1.0 || shadowUv.y < 0.0 || shadowUv.y > 1.0 ||
+        projected.z < 0.0 || storedDepth > 1.0)
     {
         return 1.0;
     }
@@ -117,7 +171,7 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
     float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
     float bias = uShadowBias * max(slope, 0.2);
 
-    vec3 coord = vec3(projected.xy, float(cascade));
+    vec3 coord = vec3(shadowUv, float(cascade));
     float texel = uShadowSoftness;
 
     if (texel <= 0.0)
@@ -150,6 +204,73 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
 
 // Which cascade a fragment belongs to, by view depth. Not by gl_FragCoord.z: clip-space depth is non-linear in a
 // perspective projection, so comparing it against an orthographic shadow map's linear depth is meaningless.
+float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
+                        vec3 lightPosition, float lightRange, float ndotl)
+{
+    if (uReceiveShadows == 0 || uLocalShadowMeta.x < 0.5)
+        return 1.0;
+
+    for (int i = 0; i < int(uLocalShadowMeta.x); ++i)
+    {
+        vec4 info = uLocalShadowInfo[i];
+        if (int(info.x + 0.5) != type || int(info.y + 0.5) != lightIndex)
+            continue;
+
+        int face = 0;
+        if (type == 0)
+        {
+            vec3 direction = worldPos - lightPosition;
+            vec3 absoluteDirection = abs(direction);
+            if (absoluteDirection.x >= absoluteDirection.y && absoluteDirection.x >= absoluteDirection.z)
+                face = direction.x >= 0.0 ? 0 : 1;
+            else if (absoluteDirection.y >= absoluteDirection.x && absoluteDirection.y >= absoluteDirection.z)
+                face = direction.y >= 0.0 ? 2 : 3;
+            else
+                face = direction.z >= 0.0 ? 4 : 5;
+        }
+
+        int layer = int(info.z + 0.5) + face;
+        vec4 parameters = uLocalShadowParameters[i];
+        vec3 biasedPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
+        vec4 clip = uLocalShadowMatrices[layer] * vec4(biasedPosition, 1.0);
+        if (clip.w <= 0.0)
+            return 1.0;
+        vec3 projected = clip.xyz / clip.w;
+        vec2 uv = projected.xy * 0.5 + 0.5;
+        float storedDepth = (projected.z + 1.0) * 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
+            projected.z < 0.0 || projected.z > 1.0 || storedDepth > 1.0)
+            return 1.0;
+
+        float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
+        float bias = (parameters.y / max(lightRange, 0.01)) * max(slope, 0.2);
+        vec3 coordinate = vec3(uv, float(layer));
+        float visibility = 1.0;
+        if (parameters.w > 0.5)
+        {
+            vec2 texel = vec2(uLocalShadowMeta.y);
+            float sum = 0.0;
+            float total = 0.0;
+            for (int y = -1; y <= 1; ++y)
+            for (int x = -1; x <= 1; ++x)
+            {
+                float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
+                float depth = texture(uLocalShadowMap,
+                    coordinate + vec3(vec2(x, y) * texel, 0.0)).r;
+                sum += weight * step(storedDepth - bias, depth);
+                total += weight;
+            }
+            visibility = sum / total;
+        }
+        else
+        {
+            visibility = step(storedDepth - bias, texture(uLocalShadowMap, coordinate).r);
+        }
+        return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
+    }
+    return 1.0;
+}
+
 float ShadowFactor(vec3 worldPos, vec3 normal)
 {
     if (uReceiveShadows == 0 || uCascadeCount == 0)
@@ -209,126 +330,255 @@ float ShadowFactor(vec3 worldPos, vec3 normal)
 }
 
 
+const float PI = 3.14159265359;
+
+vec3 FresnelSchlick(float cosTheta, vec3 f0)
+{
+    return f0 + (1.0 - f0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+float DistributionGGX(vec3 n, vec3 h, float roughness)
+{
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float nDotH = max(dot(n, h), 0.0);
+    float nDotH2 = nDotH * nDotH;
+    float denominator = nDotH2 * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denominator * denominator, 0.000001);
+}
+
+float GeometrySchlickGGX(float nDotV, float roughness)
+{
+    float r = roughness + 1.0;
+    float k = (r * r) / 8.0;
+    return nDotV / max(nDotV * (1.0 - k) + k, 0.000001);
+}
+
+float GeometrySmith(vec3 n, vec3 v, vec3 l, float roughness)
+{
+    return GeometrySchlickGGX(max(dot(n, v), 0.0), roughness)
+         * GeometrySchlickGGX(max(dot(n, l), 0.0), roughness);
+}
+
+vec3 PbrLight(vec3 lightColor, float intensity, vec3 n, vec3 v, vec3 l,
+              vec3 albedo, float metallic, float roughness)
+{
+    vec3 h = normalize(v + l);
+    float nDotL = max(dot(n, l), 0.0);
+    float nDotV = max(dot(n, v), 0.0);
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+    vec3 f = FresnelSchlick(max(dot(h, v), 0.0), f0);
+    float d = DistributionGGX(n, h, roughness);
+    float g = GeometrySmith(n, v, l, roughness);
+    vec3 specular = (d * g * f) / max(4.0 * nDotV * nDotL, 0.001);
+    vec3 diffuseWeight = (vec3(1.0) - f) * (1.0 - metallic);
+    vec3 radiance = lightColor * intensity;
+    return (diffuseWeight * albedo / PI + specular) * radiance * nDotL;
+}
+
+vec2 SelectMaterialUv(int coordinateSet)
+{
+    return coordinateSet == 1 ? fsin_RawTexCoord1 : fsin_RawTexCoord;
+}
+
+vec2 TransformMaterialUv(vec2 uv, vec2 tiling, vec2 offset, float rotation)
+{
+    vec2 scaled = uv * tiling;
+    float c = cos(rotation);
+    float s = sin(rotation);
+    return vec2(c * scaled.x + s * scaled.y, -s * scaled.x + c * scaled.y) + offset;
+}
+
+vec3 SurfaceNormal(vec3 geometricNormal, vec2 uv)
+{
+    vec3 normal = normalize(geometricNormal);
+    if (uHasNormalMap == 0)
+        return normal;
+
+    // Derivative-built tangent frame: imported glTF meshes need not carry tangents, but their UVs and positions
+    // provide a frame for normal mapping without changing the shared vertex format. A degenerate UV island has no
+    // tangent basis, so preserve its geometric normal instead of normalizing a zero vector into NaNs.
+    vec3 dp1 = dFdx(FragPos);
+    vec3 dp2 = dFdy(FragPos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    float determinant = duv1.x * duv2.y - duv1.y * duv2.x;
+    if (abs(determinant) < 1e-8)
+        return normal;
+
+    vec3 tangent = (dp1 * duv2.y - dp2 * duv1.y) / determinant;
+    tangent -= normal * dot(normal, tangent);
+    float tangentLengthSquared = dot(tangent, tangent);
+    if (tangentLengthSquared < 1e-12)
+        return normal;
+    tangent *= inversesqrt(tangentLengthSquared);
+
+    // The determinant's sign preserves the green channel's orientation on mirrored UV islands.
+    float handedness = determinant < 0.0 ? -1.0 : 1.0;
+    vec3 bitangent = normalize(cross(normal, tangent)) * handedness;
+    vec3 mapNormal = texture(uMaterial.normalMap, uv).xyz * 2.0 - 1.0;
+    mapNormal.xy *= uNormalScale;
+    return normalize(mat3(tangent, bitangent, normal) * mapNormal);
+}
+
 void main()
 {
-    vec4 diffuse = texture(uMaterial.texture_diffuse, fsin_TexCoord);
+    vec4 texel = texture(uMaterial.texture_diffuse, fsin_TexCoord);
+    vec4 base = texel * fsin_Color * uBaseColorFactor;
 
-    // The material's alpha cutoff, the same value the depth pass tests: a fence that is cut out here and solid in its
-    // shadow is worse than one that is solid in both, because it looks like a bug rather than like missing coverage.
-    // 0 disables the test, and `alpha < 0.0` is false for every alpha a texture can hold.
-    if (diffuse.a * fsin_Color.a < uAlphaCutoff)
-    {
+    if ((uAlphaMode == 1 || (uAlphaMode == 0 && uAlphaCutoff > 0.0)) && base.a < uAlphaCutoff)
         discard;
+
+    float metallic = clamp(uMetallicFactor, 0.0, 1.0);
+    float roughness = clamp(uRoughnessFactor, 0.04, 1.0);
+    if (uHasMetallicRoughnessMap != 0)
+    {
+        vec2 metallicRoughnessUv = TransformMaterialUv(SelectMaterialUv(uMetallicRoughnessCoordinate), uMetallicRoughnessTiling, uMetallicRoughnessOffset, uMetallicRoughnessRotation);
+        vec4 mr = texture(uMaterial.metallicRoughness, metallicRoughnessUv);
+        roughness = clamp(roughness * mr.g, 0.04, 1.0);
+        metallic = clamp(metallic * mr.b, 0.0, 1.0);
     }
 
-    vec3 albedo = diffuse.rgb * fsin_Color.rgb;
-    vec3 norm = normalize(Normal);
+    vec3 albedo = base.rgb;
+    vec3 geometricNormal = normalize(Normal);
+    if (uDoubleSided != 0 && !gl_FrontFacing)
+        geometricNormal = -geometricNormal;
+    vec2 normalUv = TransformMaterialUv(SelectMaterialUv(uNormalCoordinate), uNormalTiling, uNormalOffset, uNormalRotation);
+    vec3 norm = SurfaceNormal(geometricNormal, normalUv);
     vec3 viewDir = normalize(uViewPos - FragPos);
-
-    // Once, before the light loops: the shadow is the directional light's, and computing it inside the loop would be
-    // the same nine texture fetches per light per fragment.
     float shadow = ShadowFactor(FragPos, norm);
+    vec2 occlusionUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate), uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
+    float aoSample = uHasOcclusionMap != 0
+        ? texture(uMaterial.occlusionMap, occlusionUv).r
+        : 1.0;
+    float ao = mix(1.0, aoSample, clamp(uOcclusionStrength, 0.0, 1.0));
 
-    // Start with the ambient term, which acts as a base light level. It is deliberately not shadowed: a shadow that
-    // dimmed the ambient too would make a corner go black instead of merely shaded.
-    vec3 finalColor = vec3(0.0);
-    if(uHasDirLight) {
-        finalColor = uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity * albedo;
+    // Diffuse irradiance and GGX specular prefilter maps are convolved once when the skybox is loaded. The BRDF LUT
+    // supplies the view/roughness integration term for the specular split sum.
+    vec3 result = vec3(0.0);
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+    if (uHasEnvironment != 0)
+    {
+        vec3 environmentFresnel = FresnelSchlick(max(dot(norm, viewDir), 0.0), f0);
+        vec3 diffuseWeight = (vec3(1.0) - environmentFresnel) * (1.0 - metallic);
+        float primaryRaw = 0.0;
+        float secondaryRaw = 0.0;
+        if (uLocalProbeWeight > 0.5)
+        {
+            vec3 outsideDistance = max(max(uProbeBoxMin.xyz - FragPos, FragPos - uProbeBoxMax.xyz), vec3(0.0));
+            float distanceOutside = length(outsideDistance);
+            primaryRaw = uProbeBoxMax.w > 1e-5
+                ? clamp(1.0 - distanceOutside / uProbeBoxMax.w, 0.0, 1.0)
+                : distanceOutside <= 1e-5 ? 1.0 : 0.0;
+        }
+        if (uSecondaryProbeWeight > 0.5)
+        {
+            vec3 outsideDistance = max(max(uSecondaryProbeBoxMin.xyz - FragPos,
+                FragPos - uSecondaryProbeBoxMax.xyz), vec3(0.0));
+            float distanceOutside = length(outsideDistance);
+            secondaryRaw = uSecondaryProbeBoxMax.w > 1e-5
+                ? clamp(1.0 - distanceOutside / uSecondaryProbeBoxMax.w, 0.0, 1.0)
+                : distanceOutside <= 1e-5 ? 1.0 : 0.0;
+        }
+        float rawTotal = primaryRaw + secondaryRaw;
+        float localTotal = uProbeBoxMin.w > 0.5 ? min(rawTotal, 1.0) : (rawTotal > 1e-5 ? 1.0 : 0.0);
+        float primaryWeight = rawTotal > 1e-5 ? localTotal * primaryRaw / rawTotal : 0.0;
+        float secondaryWeight = rawTotal > 1e-5 ? localTotal * secondaryRaw / rawTotal : 0.0;
+        float globalWeight = uProbeBoxMin.w > 0.5 ? 1.0 - localTotal : 0.0;
+        vec3 irradiance = texture(uGlobalIrradianceMap, norm).rgb * globalWeight
+                        + texture(uIrradianceMap, norm).rgb * primaryWeight
+                        + texture(uSecondaryIrradianceMap, norm).rgb * secondaryWeight;
+        vec3 reflection = reflect(-viewDir, norm);
+        vec3 primaryReflection = reflection;
+        vec3 secondaryReflection = reflection;
+        bool insidePrimary = all(greaterThanEqual(FragPos, uProbeBoxMin.xyz)) &&
+                             all(lessThanEqual(FragPos, uProbeBoxMax.xyz));
+        bool insideSecondary = all(greaterThanEqual(FragPos, uSecondaryProbeBoxMin.xyz)) &&
+                               all(lessThanEqual(FragPos, uSecondaryProbeBoxMax.xyz));
+        if (primaryWeight > 0.0 && insidePrimary)
+        {
+            float safeX = abs(reflection.x) < 1e-5 ? (reflection.x < 0.0 ? -1e-5 : 1e-5) : reflection.x;
+            float safeY = abs(reflection.y) < 1e-5 ? (reflection.y < 0.0 ? -1e-5 : 1e-5) : reflection.y;
+            float safeZ = abs(reflection.z) < 1e-5 ? (reflection.z < 0.0 ? -1e-5 : 1e-5) : reflection.z;
+            vec3 safeReflection = vec3(safeX, safeY, safeZ);
+            vec3 boundary = vec3(reflection.x >= 0.0 ? uProbeBoxMax.x : uProbeBoxMin.x,
+                                 reflection.y >= 0.0 ? uProbeBoxMax.y : uProbeBoxMin.y,
+                                 reflection.z >= 0.0 ? uProbeBoxMax.z : uProbeBoxMin.z);
+            vec3 hitDistance = (boundary - FragPos) / safeReflection;
+            float boxDistance = min(hitDistance.x, min(hitDistance.y, hitDistance.z));
+            if (boxDistance > 0.0)
+                primaryReflection = normalize(FragPos + reflection * boxDistance - uProbeCenter);
+        }
+        if (secondaryWeight > 0.0 && insideSecondary)
+        {
+            float safeX = abs(reflection.x) < 1e-5 ? (reflection.x < 0.0 ? -1e-5 : 1e-5) : reflection.x;
+            float safeY = abs(reflection.y) < 1e-5 ? (reflection.y < 0.0 ? -1e-5 : 1e-5) : reflection.y;
+            float safeZ = abs(reflection.z) < 1e-5 ? (reflection.z < 0.0 ? -1e-5 : 1e-5) : reflection.z;
+            vec3 safeReflection = vec3(safeX, safeY, safeZ);
+            vec3 boundary = vec3(reflection.x >= 0.0 ? uSecondaryProbeBoxMax.x : uSecondaryProbeBoxMin.x,
+                                 reflection.y >= 0.0 ? uSecondaryProbeBoxMax.y : uSecondaryProbeBoxMin.y,
+                                 reflection.z >= 0.0 ? uSecondaryProbeBoxMax.z : uSecondaryProbeBoxMin.z);
+            vec3 hitDistance = (boundary - FragPos) / safeReflection;
+            float boxDistance = min(hitDistance.x, min(hitDistance.y, hitDistance.z));
+            if (boxDistance > 0.0)
+                secondaryReflection = normalize(FragPos + reflection * boxDistance - uSecondaryProbeCenter);
+        }
+        vec3 prefiltered = textureLod(uGlobalPrefilteredEnvironment, reflection,
+                                      roughness * uGlobalPrefilteredMaxLod).rgb * globalWeight
+                         + textureLod(uPrefilteredEnvironment, primaryReflection,
+                                      roughness * uPrefilteredMaxLod).rgb * primaryWeight
+                         + textureLod(uSecondaryPrefilteredEnvironment, secondaryReflection,
+                                      roughness * uSecondaryPrefilteredMaxLod).rgb * secondaryWeight;
+        vec2 brdf = texture(uBrdfLut, vec2(max(dot(norm, viewDir), 0.0), roughness)).rg;
+        vec3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y);
+        result += (diffuseWeight * irradiance * albedo + specularIbl) * ao;
     }
 
-    // Additively blend the diffuse and specular contributions of each light. Only the directional one is shadowed;
-    // point and spot lights do not cast yet, which docs/shadows.md §8 says rather than pretends.
-    if(uHasDirLight) {
-        finalColor += CalcDirLight(uDirLight, norm, viewDir, albedo) * shadow;
+    if (uHasDirLight)
+    {
+        if (uHasEnvironment == 0)
+            result += uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity * albedo
+                    * (1.0 - metallic) * ao;
+        vec3 l = normalize(uDirLight.direction);
+        result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,
+                           albedo, metallic, roughness) * shadow;
     }
 
-    for(int i = 0; i < uNumPointLights; i++) {
-        finalColor += CalcPointLight(uPointLights[i], norm, FragPos, viewDir, albedo);
+    for (int i = 0; i < uNumPointLights; i++)
+    {
+        PointLight light = uPointLights[i];
+        vec3 delta = light.position - FragPos;
+        float distanceToLight = length(delta);
+        float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
+        float localShadow = LocalShadowFactor(0, i, FragPos, norm, light.position, light.range,
+                                              max(dot(norm, normalize(delta)), 0.0));
+        result += PbrLight(light.color, light.intensity * falloff, norm, viewDir,
+                           normalize(delta), albedo, metallic, roughness) * localShadow;
     }
 
-    for(int i = 0; i < uNumSpotLights; i++) {
-        finalColor += CalcSpotLight(uSpotLights[i], norm, FragPos, viewDir, albedo);
+    for (int i = 0; i < uNumSpotLights; i++)
+    {
+        SpotLight light = uSpotLights[i];
+        vec3 delta = light.position - FragPos;
+        float distanceToLight = length(delta);
+        vec3 l = normalize(delta);
+        float theta = dot(l, normalize(-light.direction));
+        float cone = clamp((theta - light.outerCutOff)
+                         / max(light.innerCutOff - light.outerCutOff, 0.0001), 0.0, 1.0);
+        float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
+        float localShadow = LocalShadowFactor(1, i, FragPos, norm, light.position, light.range,
+                                              max(dot(norm, l), 0.0));
+        result += PbrLight(light.color, light.intensity * falloff * cone, norm, viewDir,
+                           l, albedo, metallic, roughness) * localShadow;
     }
 
-    // If there are no lights at all, render with the base texture color.
-    if (!uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0) {
-        finalColor = albedo;
-    }
+    if (uHasEnvironment == 0 && !uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0)
+        result = albedo;
 
-    // Finally, add any emissive color.
-    finalColor += uEmissive;
-
-    FragColor = vec4(finalColor, texture(uMaterial.texture_diffuse, fsin_TexCoord).a * fsin_Color.a);
-}
-
-// Calculates only the diffuse and specular parts of a directional light.
-vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir, vec3 albedo) {
-    vec3 lightDir = normalize(light.direction);
-    
-    // Diffuse
-    float diff = max(dot(normal, lightDir), 0.0);
-    vec3 diffuse = diff * light.color * light.intensity;
-
-    // Specular
-    vec3 halfwayDir = normalize(lightDir + viewDir);
-    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
-    vec3 specular = uMaterial.specularIntensity * spec * light.color * light.intensity;
-
-    return (diffuse * albedo) + specular;
-}
-
-// Calculates the diffuse and specular parts of a point light, including attenuation.
-vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 albedo) {
-    vec3 lightDir = normalize(light.position - fragPos);
-
-    // Diffuse
-    float diff = max(dot(normal, lightDir), 0.0);
-    vec3 diffuse = diff * light.color;
-
-    // Specular
-    vec3 halfwayDir = normalize(lightDir + viewDir);
-    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
-    vec3 specular = uMaterial.specularIntensity * spec * light.color;
-
-    // Attenuation based on range
-    float distance = length(light.position - fragPos);
-    // Use a squared falloff for a more natural look (bright center, fades quickly at the edge)
-    float falloff = pow(clamp(1.0 - (distance / light.range), 0.0, 1.0), 2.0);
-    
-    vec3 lightContribution = (diffuse * albedo + specular) * light.intensity * falloff;
-
-    return lightContribution;
-}
-
-// Calculates the diffuse and specular parts of a spot light.
-vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir, vec3 albedo) {
-    vec3 lightDir = normalize(light.position - fragPos);
-
-    // Spotlight intensity (cone)
-    float theta = dot(lightDir, normalize(-light.direction));
-    float epsilon = light.innerCutOff - light.outerCutOff;
-    float spotIntensity = clamp((theta - light.outerCutOff) / epsilon, 0.0, 1.0);
-    if (spotIntensity <= 0.0) {
-        return vec3(0.0);
-    }
-
-    // Attenuation (range)
-    float distance = length(light.position - fragPos);
-    float falloff = pow(clamp(1.0 - (distance / light.range), 0.0, 1.0), 2.0);
-    if (falloff <= 0.0) {
-        return vec3(0.0);
-    }
-
-    // Diffuse
-    float diff = max(dot(normal, lightDir), 0.0);
-    vec3 diffuse = diff * light.color;
-
-    // Specular
-    vec3 halfwayDir = normalize(lightDir + viewDir);
-    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
-    vec3 specular = uMaterial.specularIntensity * spec * light.color;
-
-    vec3 lightContribution = (diffuse * albedo + specular) * light.intensity * falloff * spotIntensity;
-
-    return lightContribution;
+    vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
+    vec3 emissiveSample = uHasEmissiveMap != 0
+        ? texture(uMaterial.emissiveMap, emissiveUv).rgb
+        : vec3(1.0);
+    result += uEmissive * emissiveSample * uEmissiveStrength;
+    FragColor = vec4(result, base.a);
 }

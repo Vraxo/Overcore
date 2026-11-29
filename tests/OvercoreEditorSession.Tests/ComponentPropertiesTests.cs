@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Overcore.Components;
+using Overcore.Core;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using Xunit;
@@ -105,6 +106,51 @@ public class ComponentPropertiesTests
         HorizontalLayoutGroup layout = new();
         ComponentProperties.TryApply(layout, nameof(HorizontalLayoutGroup.Spacing), "12", out _).Should().BeTrue();
         layout.Spacing.Should().Be(12f);
+    }
+
+    [Fact]
+    public void MeshRendererExposesPbrMaterialControlsThroughInspectorProxies()
+    {
+        MeshRenderer renderer = new()
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = "Cube",
+            Material = new Material(null, "White")
+        };
+
+        IReadOnlyList<PropertySnapshot> properties = ComponentProperties.Read(renderer);
+        properties.Single(property => property.Name == nameof(MeshRenderer.BaseColorFactor)).IsColor.Should().BeTrue();
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.BaseColorTextureName));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.TextureRotation));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.MaterialSlot));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.AlphaMode));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.EmissiveStrength));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.MetallicFactor));
+        properties.Select(property => property.Name).Should().Contain(nameof(MeshRenderer.RoughnessFactor));
+
+        ComponentProperties.TryApply(renderer, nameof(MeshRenderer.MetallicFactor), "0.8", out _).Should().BeTrue();
+        renderer.Material.MetallicFactor.Should().BeApproximately(0.8f, 0.001f);
+    }
+
+    [Fact]
+    public void MeshRendererInspectorSelectsAndEditsAnImportedMaterialSlot()
+    {
+        Material first = new(null, "First") { MetallicFactor = 0.1f };
+        Material second = new(null, "Second") { MetallicFactor = 0.3f };
+        MeshRenderer renderer = new()
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = "Cube",
+            Material = first,
+            Materials = [first, second]
+        };
+
+        ComponentProperties.TryApply(renderer, nameof(MeshRenderer.MaterialSlot), "1", out _).Should().BeTrue();
+        ComponentProperties.Read(renderer).Single(property => property.Name == nameof(MeshRenderer.MetallicFactor)).Text.Should().Be("0.3");
+        ComponentProperties.TryApply(renderer, nameof(MeshRenderer.MetallicFactor), "0.85", out _).Should().BeTrue();
+
+        first.MetallicFactor.Should().BeApproximately(0.1f, 0.001f);
+        second.MetallicFactor.Should().BeApproximately(0.85f, 0.001f);
     }
 
     [Fact]

@@ -2,8 +2,8 @@
 
 > **Status: all four increments are implemented.** The importer, the skeleton data model, clip data, the 32-bit index
 > path, sampling into a pose, blending, wrap arithmetic, event dispatch, the `Animator` state machine, and GPU skinning
-> on the OpenGL backend all exist. §8 says exactly what is and is not there — root motion, the `.controller` asset and
-> the Veldrid skinning path are the three things left — and the rest of this document is the contract those follow: the
+> on the OpenGL backend all exist. Veldrid also deforms skinned vertices on the CPU. §8 says exactly what is and is not
+> there — root motion and the `.controller` asset remain — and the rest of this document is the contract those follow: the
 > semantics, the file formats and the API shape, so that the code and its tests have one ground truth to agree on, the
 > way [`prefabs.md`](prefabs.md) and [`physics.md`](physics.md) do for the layers that already exist.
 
@@ -517,9 +517,9 @@ that would drive it (§5). The `.controller` file is still only a contract (§6)
 
 Three things this increment does **not** do, named so they are not mistaken for done:
 
-- **The Veldrid backend does not skin.** The editor runs OpenTK (`Program.cs`), and the Veldrid path is the alternate
-  one; a skinned mesh drawn there sits at its bind pose, and the first time it happens the renderer logs a warning
-  saying so rather than leaving a character quietly still.
+- **Veldrid skinning is CPU-deformed and unvalidated at runtime.** It uses the shared skeleton matrices and updates the
+  dynamic vertex buffer; OpenGL continues to use the GPU palette. A graphics-context run is still needed to check pose,
+  normal, and shadow behavior on that backend.
 - **There is no frustum culling**, so `UpdateWhenOffscreen` is still ignored (§3.3).
 - **The shaders are the part CI cannot run.** Everything the shader depends on — the stride, the column order, the
   translation surviving the round trip, bind pose producing the identity — is asserted against the shader source and
@@ -549,9 +549,9 @@ Three things this increment does **not** do, named so they are not mistaken for 
 - **Packed assets** (`Assets.pak`) can carry `.anim`/`.controller`, but a model imported from a pack gets no sibling
   files written — clips for a packed model must be packed alongside it, authored separately.
 - **No frustum culling**, so `UpdateWhenOffscreen` has nothing to skip (§3.3). When culling arrives, it belongs here.
-- **Skinning is OpenGL only.** The Veldrid backend has the static pipeline, so a skinned mesh drawn through it sits at
-  its bind pose. The editor runs OpenTK, and the renderer logs a warning the first time it happens rather than leaving a
-  character quietly still (§3.4).
+- **Veldrid skinning is CPU-deformed.** It uses the shared skeleton joint matrices and updates the dynamic vertex buffer,
+  while OpenGL uses the GPU bone palette. Both paths need a real graphics-context run to validate deformation, normals,
+  and animated shadows; source tests alone do not prove the result (§3.4).
 - **The shaders are never executed by the tests.** The stride, the column order, the translation and the bind-pose
   identity are all asserted against the packing code and the shader source, but a draw needs a context. That is the one
   part of this layer a green CI run does not prove.

@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using OpenTK.Graphics.OpenGL4;
 
 namespace Overcore.Rendering.OpenTK;
@@ -50,17 +50,22 @@ internal class OpenGLMeshRendererData : IDisposable
         GL.EnableVertexAttribArray(3);
         GL.VertexAttribPointer(3, 2, VertexAttribPointerType.Float, false, (int)Vertex.SizeInBytes, posBytes + normalBytes + colorBytes);
 
+        // TEXCOORD_1 (location = 6), for materials selecting the second glTF coordinate set.
+        GL.EnableVertexAttribArray(6);
+        GL.VertexAttribPointer(6, 2, VertexAttribPointerType.Float, false, (int)Vertex.SizeInBytes,
+            posBytes + normalBytes + colorBytes + texCoordBytes);
+
         // Bone indices and weights (locations 4 and 5). The scene shader does not declare them, so they cost the
         // static pipeline nothing, and the skinning shader reads them where they are.
         GL.EnableVertexAttribArray(4);
         GL.VertexAttribPointer(
             4, 4, VertexAttribPointerType.Float, false, (int)Vertex.SizeInBytes,
-            posBytes + normalBytes + colorBytes + texCoordBytes);
+            posBytes + normalBytes + colorBytes + (2 * texCoordBytes));
 
         GL.EnableVertexAttribArray(5);
         GL.VertexAttribPointer(
             5, 4, VertexAttribPointerType.Float, false, (int)Vertex.SizeInBytes,
-            posBytes + normalBytes + colorBytes + texCoordBytes + boneIndicesBytes);
+            posBytes + normalBytes + colorBytes + (2 * texCoordBytes) + boneIndicesBytes);
 
         GL.BindVertexArray(0);
     }

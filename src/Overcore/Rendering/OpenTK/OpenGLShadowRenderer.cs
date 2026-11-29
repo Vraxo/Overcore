@@ -50,13 +50,22 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     private readonly int _skinnedBoneTexture;
 
     private readonly int _staticTiling;
+    private readonly int _staticTextureOffset;
+    private readonly int _staticTextureRotation;
+    private readonly int _staticTextureCoordinate;
     private readonly int _staticDiffuse;
     private readonly int _staticAlphaCutoff;
+    private readonly int _staticBaseColorAlpha;
     private readonly int _skinnedTiling;
+    private readonly int _skinnedTextureOffset;
+    private readonly int _skinnedTextureRotation;
+    private readonly int _skinnedTextureCoordinate;
     private readonly int _skinnedDiffuse;
     private readonly int _skinnedAlphaCutoff;
+    private readonly int _skinnedBaseColorAlpha;
 
     private ShadowDepthTarget? _target;
+    private ShadowDepthTarget? _localTarget;
     private bool _disposed;
 
     public OpenGLShadowRenderer()
@@ -76,15 +85,24 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         _skinnedBoneTexture = _skinned.GetUniformLocation("uBoneTexture");
 
         _staticTiling = _static.GetUniformLocation("uTiling");
+        _staticTextureOffset = _static.GetUniformLocation("uTextureOffset");
+        _staticTextureRotation = _static.GetUniformLocation("uTextureRotation");
+        _staticTextureCoordinate = _static.GetUniformLocation("uTextureCoordinate");
         _staticDiffuse = _static.GetUniformLocation("uDiffuse");
         _staticAlphaCutoff = _static.GetUniformLocation("uAlphaCutoff");
+        _staticBaseColorAlpha = _static.GetUniformLocation("uBaseColorAlpha");
         _skinnedTiling = _skinned.GetUniformLocation("uTiling");
+        _skinnedTextureOffset = _skinned.GetUniformLocation("uTextureOffset");
+        _skinnedTextureRotation = _skinned.GetUniformLocation("uTextureRotation");
+        _skinnedTextureCoordinate = _skinned.GetUniformLocation("uTextureCoordinate");
         _skinnedDiffuse = _skinned.GetUniformLocation("uDiffuse");
         _skinnedAlphaCutoff = _skinned.GetUniformLocation("uAlphaCutoff");
+        _skinnedBaseColorAlpha = _skinned.GetUniformLocation("uBaseColorAlpha");
     }
 
     /// <summary>The texture the receiver samples, or zero when nothing has been rendered.</summary>
     public int Texture => _target?.Texture ?? 0;
+    public int LocalTexture => _localTarget?.Texture ?? 0;
 
     /// <summary>How many layers of <see cref="Texture"/> are real this frame.</summary>
     public int LayerCount => _target?.Layers ?? 0;
@@ -106,25 +124,42 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(gameObjects);
 
-        if (!frame.Enabled || frame.Cascades.Count == 0)
-        {
+        if (!frame.Enabled || (frame.Cascades.Count == 0 && frame.LocalLights.Count == 0))
             return;
+
+        if (frame.Cascades.Count > 0)
+            EnsureTarget(frame.Resolution, frame.Cascades.Count);
+        else
+        {
+            _target?.Dispose();
+            _target = null;
         }
+        int localLayers = frame.LocalLights.Sum(light => light.FaceCount);
+        if (localLayers > 0)
+            EnsureLocalTarget(frame.LocalResolution, localLayers);
 
-        EnsureTarget(frame.Resolution, frame.Cascades.Count);
-
-        List<GameObject> casters = [.. ShadowCasters.Collect(gameObjects)];
+        List<GameObject> casters = [.. ShadowCasters.Collect(gameObjects)
+            .Where(gameObject => gameObject.GetComponent<MeshRenderer>() is { } renderer
+                && renderer.Mesh.Submeshes.Any(submesh =>
+                    renderer.GetMaterial(submesh.MaterialIndex).AlphaMode != MaterialAlphaMode.Blend))];
 
         if (casters.Count == 0)
         {
             // Nothing to draw, but the texture still has to be cleared: a cascade holding the previous frame's depths
             // is an entire level's worth of shadows from a frame ago. Cleared to the far plane, so a receiver sampling
             // it finds nothing occluded rather than everything.
-            for (int layer = 0; layer < _target!.Layers; layer++)
-            {
-                _target.BindLayer(layer);
-                _target.Clear();
-            }
+            if (_target is not null)
+                for (int layer = 0; layer < _target.Layers; layer++)
+                {
+                    _target.BindLayer(layer);
+                    _target.Clear();
+                }
+            if (_localTarget is not null)
+                for (int layer = 0; layer < _localTarget.Layers; layer++)
+                {
+                    _localTarget.BindLayer(layer);
+                    _localTarget.Clear();
+                }
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 
@@ -158,7 +193,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             // The static pass set a per-object cull state that the last static caster chose, so it is reset before the
             // skinned pass reasons about its own casters. Without this a two-sided caster drawn last leaves culling
             // off for every character in the scene.
-            SetBackFaceCulling(true);
+            SetShadowFaceCulling(true);
 
             _skinned.Use();
             GL.UniformMatrix4(_skinnedLightMatrix, false, ref lightMatrix);
@@ -166,6 +201,26 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
 
             DrawSkinned(casters, layer, frame, skinnedData);
+        }
+
+        foreach (LocalShadowLight light in frame.LocalLights)
+        for (int face = 0; face < light.FaceCount; face++)
+        {
+            int layer = light.FirstLayer + face;
+            _localTarget!.BindLayer(layer);
+            _localTarget.Clear();
+            Matrix4 lightMatrix = ToOpenTKMatrix(light.ViewProjections[face]);
+            GL.CullFace(CullFaceMode.Front);
+            _static.Use();
+            GL.UniformMatrix4(_staticLightMatrix, false, ref lightMatrix);
+            GL.Uniform1(_staticDiffuse, (int)DiffuseTextureUnit);
+            DrawStatic(casters, null, frame, rendererData);
+            SetShadowFaceCulling(true);
+            _skinned.Use();
+            GL.UniformMatrix4(_skinnedLightMatrix, false, ref lightMatrix);
+            GL.Uniform1(_skinnedBoneTexture, (int)BoneTextureUnit);
+            GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
+            DrawSkinned(casters, null, frame, skinnedData);
         }
 
         // The colour pass sets its own culling and viewport, so this restores the engine-wide state rather than a
@@ -176,13 +231,13 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
     private void DrawStatic(
         List<GameObject> casters,
-        int layer,
+        int? layer,
         ShadowFrame frame,
         Func<MeshRenderer, OpenGLMeshRendererData> rendererData)
     {
         foreach (GameObject gameObject in casters)
         {
-            if (!IsVisibleTo(gameObject, layer, frame))
+            if (layer.HasValue && !ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame))
             {
                 continue;
             }
@@ -197,15 +252,24 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
             // Front faces out, so the depth map records the far side of the surface. A two-sided caster has no far
             // side to record, so it draws both.
-            SetBackFaceCulling(ShadowCasters.CullsBackFaces(gameObject));
+            SetShadowFaceCulling(ShadowCasters.CullsFrontFaces(gameObject));
 
             OpenGLMeshRendererData data = rendererData(renderer);
             Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
 
             GL.UniformMatrix4(_staticModel, false, ref model);
-            UploadMaterial(renderer, _staticTiling, _staticAlphaCutoff);
             GL.BindVertexArray(data.VaoHandle);
-            GL.DrawElements(PrimitiveType.Triangles, data.IndexCount, DrawElementsType.UnsignedInt, 0);
+            foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+            {
+                Material material = renderer.GetMaterial(submesh.MaterialIndex);
+                if (material.AlphaMode == MaterialAlphaMode.Blend)
+                    continue;
+
+                SetShadowFaceCulling(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject));
+                UploadMaterial(material, _staticTiling, _staticTextureOffset, _staticTextureRotation, _staticTextureCoordinate, _staticAlphaCutoff, _staticBaseColorAlpha);
+                IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+                GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            }
         }
 
         GL.BindVertexArray(0);
@@ -213,13 +277,13 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
     private void DrawSkinned(
         List<GameObject> casters,
-        int layer,
+        int? layer,
         ShadowFrame frame,
         Func<MeshRenderer, Skeleton, OpenGLSkinnedMeshData> skinnedData)
     {
         foreach (GameObject gameObject in casters)
         {
-            if (!IsVisibleTo(gameObject, layer, frame))
+            if (layer.HasValue && !ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame))
             {
                 continue;
             }
@@ -230,7 +294,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
                 continue;
             }
 
-            SetBackFaceCulling(ShadowCasters.CullsBackFaces(gameObject));
+            SetShadowFaceCulling(ShadowCasters.CullsFrontFaces(gameObject));
 
             OpenGLSkinnedMeshData data = skinnedData(renderer, skeleton);
 
@@ -242,54 +306,25 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
 
             GL.UniformMatrix4(_skinnedModel, false, ref model);
-            UploadMaterial(renderer, _skinnedTiling, _skinnedAlphaCutoff);
             GL.BindVertexArray(data.VaoHandle);
-            GL.DrawElements(PrimitiveType.Triangles, data.IndexCount, DrawElementsType.UnsignedInt, 0);
+            foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+            {
+                Material material = renderer.GetMaterial(submesh.MaterialIndex);
+                if (material.AlphaMode == MaterialAlphaMode.Blend)
+                    continue;
+
+                SetShadowFaceCulling(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject));
+                UploadMaterial(material, _skinnedTiling, _skinnedTextureOffset, _skinnedTextureRotation, _skinnedTextureCoordinate, _skinnedAlphaCutoff, _skinnedBaseColorAlpha);
+                IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+                GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            }
         }
 
         GL.BindVertexArray(0);
     }
 
     /// <summary>
-    /// Whether cascade <paramref name="layer"/> can see this object at all: its world AABB against the slice's eight
-    /// corners, conservatively.
-    /// </summary>
-    /// <remarks>
-    /// The test is the object's box against the slice's <em>corner</em> set, widened by the box's own half diagonal —
-    /// cheap, and never culls something the slice could have seen. A caster smaller than the padding is drawn in every
-    /// cascade, which is the direction a conservative test has to fail in.
-    /// </remarks>
-    private static bool IsVisibleTo(GameObject gameObject, int layer, ShadowFrame frame)
-    {
-        IReadOnlyList<Vector3> corners = frame.SliceCorners;
-
-        if (corners.Count < (layer + 1) * 8)
-        {
-            return true;
-        }
-
-        BoundingBox bounds = gameObject.GetWorldSpaceAABB();
-
-        Vector3 centre = (bounds.Min + bounds.Max) * 0.5f;
-        float radius = (bounds.Max - bounds.Min).Length() * 0.5f;
-
-        int start = layer * 8;
-        Vector3 sliceMin = corners[start];
-        Vector3 sliceMax = corners[start];
-
-        for (int corner = start + 1; corner < start + 8; corner++)
-        {
-            sliceMin = Vector3.Min(sliceMin, corners[corner]);
-            sliceMax = Vector3.Max(sliceMax, corners[corner]);
-        }
-
-        return centre.X + radius >= sliceMin.X && centre.X - radius <= sliceMax.X
-            && centre.Y + radius >= sliceMin.Y && centre.Y - radius <= sliceMax.Y
-            && centre.Z + radius >= sliceMin.Z && centre.Z - radius <= sliceMax.Z;
-    }
-
-    /// <summary>
-    /// Binds one caster's diffuse and uploads what the cutout test needs: its tiling and its threshold.
+    /// Binds one caster's diffuse and uploads the cutout inputs shared with the color pass: tiling, cutoff, and base-color alpha.
     /// </summary>
     /// <remarks>
     /// A material with no texture still gets a bind — to zero — because the sampler is bound to unit 0 for the whole
@@ -297,35 +332,35 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     /// nothing bound, OpenGL returns (0, 0, 0, 1): alpha 1, so the test passes and the caster is opaque, which is the
     /// right answer for a material with no texture.
     /// </remarks>
-    private static void UploadMaterial(MeshRenderer renderer, int tilingLocation, int cutoffLocation)
+    private static void UploadMaterial(Material material, int tilingLocation, int textureOffsetLocation, int textureRotationLocation, int textureCoordinateLocation, int cutoffLocation, int baseColorAlphaLocation)
     {
-        // A renderer built in code rather than loaded from a scene may not have a material yet. The colour pass
-        // already depends on it and would fail on the same renderer, so this is not a guard for a case that renders;
-        // it is what keeps the depth pass from being the first thing to throw.
-        Material? material = renderer.Material;
-
-        if (material?.Texture is OpenTKTexture texture)
+        if (material.Texture is OpenTKTexture texture)
         {
             texture.Bind(DiffuseTextureUnit);
         }
         else
         {
+            GL.ActiveTexture(DiffuseTextureUnit);
             GL.BindTexture(TextureTarget.Texture2D, 0);
         }
 
         GL.Uniform2(
             tilingLocation,
-            material?.TextureTiling.X ?? 1f,
-            material?.TextureTiling.Y ?? 1f);
+            material.TextureTiling.X,
+            material.TextureTiling.Y);
 
-        GL.Uniform1(cutoffLocation, material?.AlphaCutoff ?? 0f);
+        GL.Uniform2(textureOffsetLocation, material.TextureOffset.X, material.TextureOffset.Y);
+        GL.Uniform1(textureRotationLocation, material.TextureRotation);
+        GL.Uniform1(textureCoordinateLocation, material.TextureCoordinate);
+        GL.Uniform1(cutoffLocation, material.AlphaCutoff);
+        GL.Uniform1(baseColorAlphaLocation, material.BaseColorFactor.W);
     }
 
     /// <summary>
     /// Culls the sliver of the mesh facing the light, which is the face the eye would call the back one — so the depth
     /// map stores the surface the light actually fails to reach.
     /// </summary>
-    private static void SetBackFaceCulling(bool enabled)
+    private static void SetShadowFaceCulling(bool enabled)
     {
         if (!enabled)
         {
@@ -351,6 +386,15 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         _target = new ShadowDepthTarget(side, layers);
     }
 
+    private void EnsureLocalTarget(int resolution, int layers)
+    {
+        int side = Math.Max(1, resolution);
+        if (_localTarget is not null && _localTarget.Resolution == side && _localTarget.Layers == layers)
+            return;
+        _localTarget?.Dispose();
+        _localTarget = new ShadowDepthTarget(side, layers);
+    }
+
     private static Matrix4 ToOpenTKMatrix(System.Numerics.Matrix4x4 m)
     {
         return new Matrix4(
@@ -370,6 +414,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         _static.Dispose();
         _skinned.Dispose();
         _target?.Dispose();
+        _localTarget?.Dispose();
         _disposed = true;
     }
 }

@@ -78,7 +78,7 @@ public static partial class NavMeshBuilder
         for (int i = 0; i < scaled.Length; i++)
         {
             Vertex v = cube.Vertices[i];
-            scaled[i] = new Vertex(v.Position * size, v.Normal, v.Color, v.TexCoord);
+            scaled[i] = new Vertex(v.Position * size, v.Normal, v.Color, v.TexCoord, v.TexCoord1, v.BoneIndices, v.BoneWeights);
         }
 
         return new Mesh(scaled, cube.Indices);

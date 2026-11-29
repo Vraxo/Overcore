@@ -287,51 +287,107 @@ public class SceneSerializer
     private static Dictionary<string, object> SerializeMeshRenderer(MeshRenderer mr)
     {
         Dictionary<string, object> meshRendererData = new() { ["Mesh"] = mr.MeshName };
-        Dictionary<string, object> materialData = new() { ["Texture"] = mr.Material.TextureName };
+        meshRendererData["Material"] = SerializeMaterial(mr.Material);
 
-        if (mr.Material.TextureTiling != Vector2.One)
+        // The first slot stays under the original key for old scenes; subsequent slots are appended in primitive order.
+        if (mr.Materials.Count > 1)
         {
-            materialData["TextureTiling"] = mr.Material.TextureTiling;
+            List<Dictionary<string, object>> additionalMaterials = mr.Materials.Skip(1)
+                .Select(SerializeMaterial)
+                .ToList();
+            meshRendererData["Materials"] = additionalMaterials;
         }
 
-        if (mr.Material.EmissiveColor != Vector3.Zero)
-        {
-            materialData["EmissiveColor"] = mr.Material.EmissiveColor;
-        }
-
-        if (Math.Abs(mr.Material.SpecularIntensity - 0.5f) > 0.001f)
-        {
-            materialData["SpecularIntensity"] = mr.Material.SpecularIntensity;
-        }
-
-        if (Math.Abs(mr.Material.Shininess - 32.0f) > 0.001f)
-        {
-            materialData["Shininess"] = mr.Material.Shininess;
-        }
-
-        // Written only when set, like every other property here. A material with no cutoff is the common case, and
-        // `AlphaCutoff: 0` in every block of every scene would read like a decision to be opaque rather than like the
-        // absence of one.
-        if (mr.Material.AlphaCutoff > 0f)
-        {
-            materialData["AlphaCutoff"] = mr.Material.AlphaCutoff;
-        }
-
-        meshRendererData["Material"] = materialData;
-
-        // Written only when not the default, like every other property here. A renderer that casts and receives is
-        // the common case, and saying so in every line of every scene is noise in a file people read by hand.
         if (mr.CastShadows != ShadowCastingMode.On)
-        {
             meshRendererData["CastShadows"] = mr.CastShadows;
-        }
 
         if (!mr.ReceiveShadows)
-        {
             meshRendererData["ReceiveShadows"] = false;
-        }
 
         return meshRendererData;
+    }
+
+    private static Dictionary<string, object> SerializeMaterial(Material material)
+    {
+        Dictionary<string, object> data = new() { ["Texture"] = material.TextureName };
+
+        AddEncodedImage(data, "TextureData", material.TextureData);
+        AddEncodedImage(data, "MetallicRoughnessTextureData", material.MetallicRoughnessTextureData);
+        AddEncodedImage(data, "NormalTextureData", material.NormalTextureData);
+        AddEncodedImage(data, "OcclusionTextureData", material.OcclusionTextureData);
+        AddEncodedImage(data, "EmissiveTextureData", material.EmissiveTextureData);
+
+        if (material.AlphaMode != MaterialAlphaMode.Opaque)
+            data["AlphaMode"] = material.AlphaMode;
+        if (material.DoubleSided)
+            data["DoubleSided"] = true;
+        if (material.BaseColorFactor != Vector4.One)
+            data["BaseColorFactor"] = material.BaseColorFactor;
+        if (Math.Abs(material.MetallicFactor) > 0.001f)
+            data["MetallicFactor"] = material.MetallicFactor;
+        if (Math.Abs(material.RoughnessFactor - 0.5f) > 0.001f)
+            data["RoughnessFactor"] = material.RoughnessFactor;
+        if (!string.IsNullOrWhiteSpace(material.MetallicRoughnessTextureName))
+            data["MetallicRoughnessTexture"] = material.MetallicRoughnessTextureName;
+        if (!string.IsNullOrWhiteSpace(material.NormalTextureName))
+            data["NormalTexture"] = material.NormalTextureName;
+        if (!string.IsNullOrWhiteSpace(material.OcclusionTextureName))
+            data["OcclusionTexture"] = material.OcclusionTextureName;
+        if (!string.IsNullOrWhiteSpace(material.EmissiveTextureName))
+            data["EmissiveTexture"] = material.EmissiveTextureName;
+        if (Math.Abs(material.NormalScale - 1f) > 0.001f)
+            data["NormalScale"] = material.NormalScale;
+        if (Math.Abs(material.OcclusionStrength - 1f) > 0.001f)
+            data["OcclusionStrength"] = material.OcclusionStrength;
+        if (material.TextureTiling != Vector2.One)
+            data["TextureTiling"] = material.TextureTiling;
+        if (material.TextureOffset != Vector2.Zero)
+            data["TextureOffset"] = material.TextureOffset;
+        if (Math.Abs(material.TextureRotation) > 0.001f)
+            data["TextureRotation"] = material.TextureRotation;
+        if (material.TextureCoordinate != 0)
+            data["TextureCoordinate"] = material.TextureCoordinate;
+        AddTextureTransform(data, "MetallicRoughnessTexture", material.MetallicRoughnessTextureTiling,
+            material.MetallicRoughnessTextureOffset, material.MetallicRoughnessTextureRotation, material.MetallicRoughnessTextureCoordinate);
+        AddTextureTransform(data, "NormalTexture", material.NormalTextureTiling,
+            material.NormalTextureOffset, material.NormalTextureRotation, material.NormalTextureCoordinate);
+        AddTextureTransform(data, "OcclusionTexture", material.OcclusionTextureTiling,
+            material.OcclusionTextureOffset, material.OcclusionTextureRotation, material.OcclusionTextureCoordinate);
+        AddTextureTransform(data, "EmissiveTexture", material.EmissiveTextureTiling,
+            material.EmissiveTextureOffset, material.EmissiveTextureRotation, material.EmissiveTextureCoordinate);
+        if (material.EmissiveColor != Vector3.Zero)
+            data["EmissiveColor"] = material.EmissiveColor;
+        if (Math.Abs(material.EmissiveStrength - 1f) > 0.001f)
+            data["EmissiveStrength"] = material.EmissiveStrength;
+        if (Math.Abs(material.SpecularIntensity - 0.5f) > 0.001f)
+            data["SpecularIntensity"] = material.SpecularIntensity;
+        if (Math.Abs(material.Shininess - 32.0f) > 0.001f)
+            data["Shininess"] = material.Shininess;
+
+        // Retain an explicit zero for Mask mode: on reload it is a deliberate choice, not an absent value that should
+        // receive Mask's 0.5 default.
+        if (material.AlphaCutoff > 0f || material.AlphaMode == MaterialAlphaMode.Mask)
+            data["AlphaCutoff"] = material.AlphaCutoff;
+
+        return data;
+    }
+
+    private static void AddEncodedImage(Dictionary<string, object> data, string key, byte[]? image)
+    {
+        if (image is { Length: > 0 })
+            data[key] = Convert.ToBase64String(image);
+    }
+
+    private static void AddTextureTransform(Dictionary<string, object> data, string prefix, Vector2 tiling, Vector2 offset, float rotation, int textureCoordinate)
+    {
+        if (tiling != Vector2.One)
+            data[$"{prefix}Tiling"] = tiling;
+        if (offset != Vector2.Zero)
+            data[$"{prefix}Offset"] = offset;
+        if (Math.Abs(rotation) > 0.001f)
+            data[$"{prefix}Rotation"] = rotation;
+        if (textureCoordinate != 0)
+            data[$"{prefix}Coordinate"] = textureCoordinate;
     }
 
     private static void GetHierarchy(GameObject go, List<GameObject> list)
