@@ -853,7 +853,7 @@ internal class OpenGLSceneRenderer : IDisposable
         Vector3 cameraForward,
         IResourceManager? resourceManager)
     {
-        OpenTK.Mathematics.Vector3 cameraPosition = view.Inverted().Row3.Xyz;
+        global::OpenTK.Mathematics.Vector3 cameraPosition = view.Inverted().Row3.Xyz;
         System.Numerics.Vector3 forward = System.Numerics.Vector3.Normalize(new System.Numerics.Vector3(
             cameraForward.X, cameraForward.Y, cameraForward.Z));
         List<TransparentDraw> transparent = [];

@@ -613,9 +613,10 @@ public static class ModelImporter
 
         MaterialChannel? baseColor = primitive.Material.FindChannel("BaseColor")
             ?? primitive.Material.FindChannel("Diffuse");
+        MaterialChannel? metallicRoughness = primitive.Material.FindChannel("MetallicRoughness");
         material.BaseColorFactor = baseColor?.Color ?? Vector4.One;
-        material.MetallicFactor = primitive.Material.MetallicFactor;
-        material.RoughnessFactor = primitive.Material.RoughnessFactor;
+        material.MetallicFactor = metallicRoughness?.GetFactor("MetallicFactor") ?? 1f;
+        material.RoughnessFactor = metallicRoughness?.GetFactor("RoughnessFactor") ?? 1f;
         material.DoubleSided = primitive.Material.GetType().GetProperty("DoubleSided")?.GetValue(primitive.Material) is true;
 
         // Parse schema enum names without binding this API to one SharpGLTF enum namespace/version.
@@ -646,7 +647,6 @@ public static class ModelImporter
                 material.TextureRotation = rotation;
             });
 
-        MaterialChannel? metallicRoughness = primitive.Material.FindChannel("MetallicRoughness");
         MaterialChannel? normal = primitive.Material.FindChannel("Normal");
         MaterialChannel? occlusion = primitive.Material.FindChannel("Occlusion");
         MaterialChannel? emissive = primitive.Material.FindChannel("Emissive");
