@@ -212,19 +212,19 @@ public sealed class VeldridMeshRendererData : IDisposable
             data[0] = material.BaseColorFactor;
             data[1] = new Vector4(material.MetallicFactor, material.RoughnessFactor, material.NormalScale, material.OcclusionStrength);
             data[2] = new Vector4(material.EmissiveColor, material.EmissiveStrength);
-            data[3] = new Vector4(material.TextureTiling, material.TextureOffset);
+            data[3] = PackUvTransform(material.TextureTiling, material.TextureOffset);
             data[4] = new Vector4(material.TextureRotation, material.TextureCoordinate, material.AlphaCutoff, (float)material.AlphaMode);
-            data[5] = new Vector4(material.MetallicRoughnessTextureTiling, material.MetallicRoughnessTextureOffset);
+            data[5] = PackUvTransform(material.MetallicRoughnessTextureTiling, material.MetallicRoughnessTextureOffset);
             data[6] = new Vector4(material.MetallicRoughnessTextureRotation, material.MetallicRoughnessTextureCoordinate,
                 hasMetallicRoughness ? 1f : 0f,
                 material.DoubleSided ? 1f : 0f);
-            data[7] = new Vector4(material.NormalTextureTiling, material.NormalTextureOffset);
+            data[7] = PackUvTransform(material.NormalTextureTiling, material.NormalTextureOffset);
             data[8] = new Vector4(material.NormalTextureRotation, material.NormalTextureCoordinate,
                 hasNormal ? 1f : 0f, 0f);
-            data[9] = new Vector4(material.OcclusionTextureTiling, material.OcclusionTextureOffset);
+            data[9] = PackUvTransform(material.OcclusionTextureTiling, material.OcclusionTextureOffset);
             data[10] = new Vector4(material.OcclusionTextureRotation, material.OcclusionTextureCoordinate,
                 hasOcclusion ? 1f : 0f, 0f);
-            data[11] = new Vector4(material.EmissiveTextureTiling, material.EmissiveTextureOffset);
+            data[11] = PackUvTransform(material.EmissiveTextureTiling, material.EmissiveTextureOffset);
             data[12] = new Vector4(material.EmissiveTextureRotation, material.EmissiveTextureCoordinate,
                 hasEmissive ? 1f : 0f, 0f);
             data[13] = new Vector4(material.AlphaMode == MaterialAlphaMode.Blend ? 1f : 0f, receiveShadows ? 1f : 0f, 0f, 0f);
@@ -239,6 +239,9 @@ public sealed class VeldridMeshRendererData : IDisposable
             data[22] = environment.SecondaryProbeLod;
             return data;
         }
+
+        private static Vector4 PackUvTransform(Vector2 tiling, Vector2 offset) =>
+            new(tiling.X, tiling.Y, offset.X, offset.Y);
 
         public void Dispose()
         {
