@@ -63,7 +63,7 @@ public class VeldridPbrSourceTests
     {
         string shadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridShadowRenderer.cs"));
         shadow.Should().Contain("ShadowCasters.Collect(gameObjects)");
-        shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer, frame)");
+        shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade.Value, frame)");
         shadow.Should().Contain("Texture2D((uint)side, (uint)side, 1, (uint)layers");
         shadow.Should().Contain("frame.Cascades[layer].LightViewProjection");
         shadow.Should().Contain("data.UpdateSkinning(commandList");

@@ -110,7 +110,8 @@ public class AlphaCutoutTests
         source.Should().Contain("uMetallicFactor");
         source.Should().Contain("uRoughnessFactor");
         source.Should().Contain("uMaterial.metallicRoughness");
-        source.Should().Contain("textureLod(uEnvironment, reflection, roughness * uEnvironmentMaxLod)");
+        source.Should().Contain("textureLod(uGlobalPrefilteredEnvironment, reflection,");
+        source.Should().Contain("textureLod(uPrefilteredEnvironment, primaryReflection,");
     }
 
     [Theory]
@@ -135,7 +136,7 @@ public class AlphaCutoutTests
         Code("scene.frag").Should().Contain("vec4 base = texel * fsin_Color * uBaseColorFactor;");
 
         // The depth pass applies the same material base-color alpha factor as the color pass.
-        Code("shadow.frag").Should().Contain("texture(uDiffuse, fsin_TexCoord).a * uBaseColorAlpha < uAlphaCutoff");
+        Code("shadow.frag").Should().Contain("texture(uDiffuse, fsin_TexCoord).a * uBaseColorAlpha * fsin_VertexAlpha < uAlphaCutoff");
     }
 
     [Theory]

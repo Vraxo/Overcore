@@ -103,7 +103,7 @@ public class PbrShaderTests
             source.Should().Contain($"u{channel}Rotation");
         }
         source.Should().Contain("in vec2 fsin_RawTexCoord;");
-        source.Should().Contain("TransformMaterialUv(fsin_RawTexCoord");
+        source.Should().Contain("TransformMaterialUv(SelectMaterialUv(");
     }
 
     [Theory]

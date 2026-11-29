@@ -92,9 +92,9 @@ public class SkinningShaderTests
     [Fact]
     public void TheVertexStrideCoversTheFourAttributesAndTwoBoneVectors()
     {
-        // The GL attribute pointers offset into the vertex by these sizes. If the struct grew and this constant did
-        // not, the bone attributes would read the wrong bytes.
-        Vertex.SizeInBytes.Should().Be((12 + 12 + 16 + 8) + (16 + 16));
+        // The GL attribute pointers offset into the vertex by these sizes, including the second UV set added for glTF.
+        // If the struct grew and this constant did not, the bone attributes would read the wrong bytes.
+        Vertex.SizeInBytes.Should().Be((12 + 12 + 16 + 8 + 8) + (16 + 16));
     }
 
     [Fact]

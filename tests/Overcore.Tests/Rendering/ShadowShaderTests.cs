@@ -181,16 +181,18 @@ public class ShadowShaderTests
     [Theory]
     [InlineData("scene.frag")]
     [InlineData("skin.frag")]
-    public void TheReceiverShadowsTheDirectionalLightAndNothingElse(string shader)
+    public void TheReceiverShadowsDirectionalPointAndSpotLightsWithoutDimmingAmbient(string shader)
     {
         // The ambient is deliberately untouched: a shadow that dimmed the ambient would make a corner go black rather
-        // than shaded. Only the directional PBR contribution is shadowed; point and spot lights do not cast yet.
+        // than shaded. Directional cascades and local point/spot maps attenuate only their direct-light contributions.
         string source = Code(shader);
 
         source.Should().Contain("result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,");
         source.Should().Contain("albedo, metallic, roughness) * shadow;");
         source.Should().Contain("PbrLight(light.color, light.intensity * falloff, norm, viewDir,");
         source.Should().Contain("PbrLight(light.color, light.intensity * falloff * cone, norm, viewDir,");
+        source.Should().Contain("LocalShadowFactor(0, i, FragPos");
+        source.Should().Contain("LocalShadowFactor(1, i, FragPos");
     }
 
     [Theory]

@@ -620,7 +620,8 @@ public static class ModelImporter
         material.DoubleSided = primitive.Material.GetType().GetProperty("DoubleSided")?.GetValue(primitive.Material) is true;
 
         // Parse schema enum names without binding this API to one SharpGLTF enum namespace/version.
-        object? alphaModeValue = primitive.Material.GetType().GetProperty("AlphaMode")?.GetValue(primitive.Material);
+        object? alphaModeValue = primitive.Material.GetType().GetProperty("Alpha")?.GetValue(primitive.Material)
+            ?? primitive.Material.GetType().GetProperty("AlphaMode")?.GetValue(primitive.Material);
         if (Enum.TryParse(alphaModeValue?.ToString(), ignoreCase: true, out MaterialAlphaMode alphaMode))
         {
             material.AlphaMode = alphaMode;
