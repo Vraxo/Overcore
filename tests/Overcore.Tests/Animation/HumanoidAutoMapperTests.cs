@@ -103,7 +103,8 @@ public class HumanoidAutoMapperTests
 
         HumanDescription description = HumanoidAutoMapper.Propose(rows);
 
-        description.Human.Should().NotContain(bone => bone.HumanName is HumanBodyBones.LeftUpperArm or HumanBodyBones.RightUpperArm);
+        description.Human.Should().NotContain(bone =>
+            bone.HumanName == HumanBodyBones.LeftUpperArm || bone.HumanName == HumanBodyBones.RightUpperArm);
     }
 
     [Fact]
