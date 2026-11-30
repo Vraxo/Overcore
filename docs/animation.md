@@ -534,7 +534,7 @@ Three things this increment does **not** do, named so they are not mistaken for 
 
 - **Humanoid retargeting lives in its own layer.** A humanoid clip authored for one skeleton does not fit another,
   so the `Avatar`/muscle-space machinery is contracted in [`avatar.md`](avatar.md) — the description, trait tables,
-  muscle space, retargeting, masks, `.avatar` assets, auto-mapping and root motion have landed; IK has not.
+  muscle space, retargeting, masks, `.avatar` assets, auto-mapping, root motion and the IK pass have landed.
 - **Root motion's edges are honest** ([`avatar.md`](avatar.md) §9): a loop wrap where the root curve resets shows a
   one-frame backward delta, and the deltas assume the root bone hangs under the animator's object.
 - **Four influences per vertex.** Extra weights are dropped and re-normalized (§3.2).
