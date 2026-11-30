@@ -15,9 +15,27 @@ using Material = Overcore.Core.Material;
 
 namespace Overcore.Rendering;
 
+/// <summary>
+/// The humanoid reading of one imported skeleton (docs/avatar.md §6): the T-pose rows the auto-mapper saw —
+/// every joint named by its node path, posed by its imported local transform — and the human description it
+/// proposed from the names. A proposal is a starting point; the inspector's mapping editor corrects it.
+/// </summary>
+/// <param name="SkeletonName">The skin's skeleton this reading is for.</param>
+/// <param name="TPose">The joints as T-pose rows, named by node path.</param>
+/// <param name="Description">The mapping <see cref="HumanoidAutoMapper"/> proposed from the names.</param>
+public sealed record ImportedHumanoid(
+    string SkeletonName,
+    IReadOnlyList<SkeletonBone> TPose,
+    HumanDescription Description)
+{
+    /// <summary>Builds the avatar this proposal describes — the mapping editor's corrections included.</summary>
+    public AvatarBuildResult BuildAvatar(string name) => Avatar.BuildHumanAvatar(Description, name);
+}
+
 /// <summary>One imported object: the handle a caller needs to place, and to link, what the file described.</summary>
 /// <param name="GameObject">The object built for a glTF node.</param>
 /// <param name="Node">Its array index in the file's <c>nodes</c>, for diagnostics.</param>
+
 public readonly record struct ImportedObject(GameObject GameObject, int Node);
 
 /// <summary>
@@ -53,6 +71,12 @@ public sealed class ImportedModel
 
     /// <summary>Objects built but not reachable from a root — a skin joint the file's scene never lists.</summary>
     public List<GameObject> Orphans { get; } = [];
+
+    /// <summary>
+    /// The humanoid auto-mapping proposed for each skinned skeleton, in the file's skin order (docs/avatar.md
+    /// §6): what the joints' names said, ready for the inspector's mapping editor to correct.
+    /// </summary>
+    public List<ImportedHumanoid> HumanoidProposals { get; } = [];
 
     /// <summary>Why parts of the file were skipped, one readable line each. Empty when the import was complete.</summary>
     public List<string> Warnings { get; } = [];
@@ -152,7 +176,48 @@ public static class ModelImporter
 
         ImportClips(model, result);
 
+        ProposeHumanoids(result);
+
         return result;
+    }
+
+    /// <summary>
+    /// Auto-maps every skinned skeleton to a human description from its joints' names (docs/avatar.md §6). The
+    /// proposal lands on the result whether or not it validates, so the inspector's mapping editor always has a
+    /// starting point to correct — Unity's Configure step, minus the ceremony.
+    /// </summary>
+    private static void ProposeHumanoids(ImportedModel result)
+    {
+        Dictionary<GameObject, string> paths = [];
+
+        foreach ((string path, ImportedObject imported) in result.ObjectsByPath)
+        {
+            paths[imported.GameObject] = path;
+        }
+
+        foreach ((string name, Skeleton skeleton) in result.Skeletons)
+        {
+            if (skeleton.BoneCount == 0)
+            {
+                continue;
+            }
+
+            // The rows are named by node path — that is the addressing the avatar resolves bones by — and posed
+            // by the imported local transforms, which is the rig's T-pose as the file exported it.
+            List<SkeletonBone> rows = new(skeleton.BoneCount);
+
+            foreach (GameObject bone in skeleton.Bones)
+            {
+                rows.Add(new SkeletonBone
+                {
+                    Name = paths.TryGetValue(bone, out string? path) ? path : bone.Name,
+                    Position = bone.Transform.Position,
+                    Rotation = bone.Transform.Rotation,
+                });
+            }
+
+            result.HumanoidProposals.Add(new ImportedHumanoid(name, rows, HumanoidAutoMapper.Propose(rows)));
+        }
     }
 
     /// <summary>
