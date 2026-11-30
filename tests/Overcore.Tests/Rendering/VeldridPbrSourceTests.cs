@@ -47,15 +47,20 @@ public class VeldridPbrSourceTests
     }
 
     [Fact]
-    public void VeldridBackendDeformsSkinnedMeshesAndRestoresBindPoseWhenUnbound()
+    public void VeldridBackendPacksTheJointPaletteAndRestoresBindPoseWhenUnbound()
     {
+        // GPU skinning now: the palette goes up as BonePalette-packed texels and the shader moves the vertices.
+        // The one CPU deformation left is the blend shapes, and a mesh that loses its morphs must get its bind
+        // pose back rather than keep drawing the last deformed buffer.
         string source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridMeshRendererData.cs"));
-        source.Should().Contain("skeleton.FillJointMatrices(rendererWorld, _skinMatrices)");
-        source.Should().Contain("Vector3.Transform(source.Position, joint)");
-        source.Should().Contain("commandList.UpdateBuffer(VertexBuffer, 0, _skinnedVertices)");
+        source.Should().Contain("skeleton.FillJointMatrices(rendererWorld, jointMatrices)");
+        source.Should().Contain("BonePalette.Pack(jointMatrices, _palette)");
+        source.Should().Contain("BlendShapes.MorphPosition(source.Position, _mesh.MorphTargets");
+        source.Should().Contain("commandList.UpdateBuffer(VertexBuffer, 0, _drawnVertices)");
         source.Should().Contain("commandList.UpdateBuffer(VertexBuffer, 0, _sourceVertices)");
         string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
-        scene.Should().Contain("data.UpdateSkinning(commandList, gameObject.GetComponent<SkinnedMesh>()");
+        scene.Should().Contain("data.UpdateBlendShapes(commandList, skinnedMesh)");
+        scene.Should().Contain("data.UpdatePalette(skinnedMesh!.Skeleton!");
     }
 
     [Fact]
@@ -66,7 +71,8 @@ public class VeldridPbrSourceTests
         shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade.Value, frame)");
         shadow.Should().Contain("Texture2D((uint)side, (uint)side, 1, (uint)layers");
         shadow.Should().Contain("frame.Cascades[layer].LightViewProjection");
-        shadow.Should().Contain("data.UpdateSkinning(commandList");
+        shadow.Should().Contain("data.UpdateBlendShapes(commandList");
+        shadow.Should().Contain("data.UpdatePalette(");
         shadow.Should().Contain("if (material.AlphaMode == MaterialAlphaMode.Blend)");
         shadow.Should().Contain("base.a < BaseUvSettings.z");
         shadow.Should().Contain("ShadowCasters.CullsFrontFaces(gameObject)");

@@ -233,6 +233,15 @@ for a fetch it never makes; `skin.vert` is the stage that reads locations four a
 takes the identity rather than a zero matrix, so a mesh with no bone data draws where it was modelled instead of
 collapsing to a point.
 
+The Veldrid backend runs the same contract on its own stages: `VeldridSkinShaders` holds the scene, shadow and
+outline skinning shaders in GLSL 450, all sharing one `SkinMatrix`, and the tests assert that function is still
+literally `skin.vert`'s. The palette is the same `RGBA32F` texture — `VeldridMeshRendererData.UpdatePalette` packs
+with `BonePalette` and uploads only when a joint moved, mirroring `OpenGLSkinnedMeshData.UpdatePalette` — bound at
+the last resource slot of each skinned pipeline (5 for the scene pass, 3 for shadows, 1 for the outline). Skinning
+has to reach the shadow and outline stages too: the shadow pass draws the same buffer, and a skinned-only shadow
+shader would throw animated shadows back to the bind pose. The bones live at locations 5 and 6 on this backend's
+vertex layout, one past the two UV sets.
+
 ### 3.5 Morph targets and blend shapes
 
 A glTF mesh's `targets` become `Mesh.MorphTargets`: one named list of per-vertex POSITION deltas each, in weight
@@ -242,10 +251,11 @@ bones (a morph-only mesh is a `SkinnedMesh` with a null `Skeleton`), as **0..1 f
 demand, and every change bumps `BlendShapeVersion`, the same guard the joint matrices have.
 
 The deformation is one function — `BlendShapes.Apply`, `base + Σ weight × delta`, weights honored exactly as
-written — shared by every backend and pinned by tests without a graphics context. The Veldrid backend runs it in
-its CPU skinning path, morphs first and bones after: a blend shape moves the modelled vertex, and the bones move
-what it became. The OpenGL path still uploads bind-pose vertices, so a morphed mesh animates on Veldrid and waits
-for the GL buffer update (§9).
+written — shared by every backend and pinned by tests without a graphics context. Morph targets stay the one CPU
+deformation on both backends — `VeldridMeshRendererData.UpdateBlendShapes` writes the morphed bind pose into the
+vertex buffer, guarded by `BlendShapeVersion`, and the GPU skinning shader then moves what it became (§3.4). The
+OpenGL path still uploads bind-pose vertices for the GPU palette to move, so a morphed mesh waits for the GL buffer
+update (§9).
 
 A clip animates weights through `blendShape` curves — `AnimationCurve.Target` names the morph — the pose carries
 the weights through its blend-shape channel exactly like its transforms (sampling, blending, masks and copying
@@ -618,12 +628,11 @@ Three things this increment does **not** do, named so they are not mistaken for 
   code on entry or exit; a script hears about transitions only by polling.
 - **No animation curves on arbitrary properties.** `localPosition`, `localRotation`, `localScale` and morph weights.
   Unity animates any serialized field; we animate transforms and blend shapes.
-- **Blend shapes are CPU-side, and only the Veldrid backend draws them.** `BlendShapes.Apply` is the shared seam
-  (§3.5); the Veldrid path runs it before skinning, while the OpenGL path still uploads bind-pose vertices — a
-  morphed mesh animates on Veldrid and waits for the GL buffer update. `NORMAL`/`TANGENT` morph deltas are not
-  carried: a target that has them imports with a warning and its position deltas alone.
-- **Clips are in memory only.** An import produces them, `ModelAssets` holds them by file and name, and nothing writes
-  them to `.anim` yet (§6).
+- **Blend shapes are CPU-side on both backends, but only the Veldrid path draws them.** `BlendShapes.Apply` is the
+  shared seam (§3.5); `VeldridMeshRendererData.UpdateBlendShapes` writes the morphed bind pose before the GPU
+  skinning moves it (§3.4), while the OpenGL path still uploads bind-pose vertices — a morphed mesh waits for the GL
+  buffer update. `NORMAL`/`TANGENT` morph deltas are not carried: a target that has them imports with a warning and
+  its position deltas alone.
 - **A material's base colour has nowhere to go without a texture.** The engine's albedo is vertex colour × texture, so a
   file's base colour is carried in the emissive slot when no texture names one. That is a compromise the lighting model
   will outgrow.
@@ -631,9 +640,10 @@ Three things this increment does **not** do, named so they are not mistaken for 
 - **Packed assets** (`Assets.pak`) can carry `.anim`/`.controller`, but a model imported from a pack gets no sibling
   files written — clips for a packed model must be packed alongside it, authored separately.
 - **No frustum culling**, so `UpdateWhenOffscreen` has nothing to skip (§3.3). When culling arrives, it belongs here.
-- **Veldrid skinning is CPU-deformed.** It uses the shared skeleton joint matrices and updates the dynamic vertex buffer,
-  while OpenGL uses the GPU bone palette. Both paths need a real graphics-context run to validate deformation, normals,
-  and animated shadows; source tests alone do not prove the result (§3.4).
+- **Veldrid skinning is GPU-deformed now** (`VeldridSkinShaders`, the palette texture — §3.4): scene, shadow and
+  outline stages share one `SkinMatrix`, pinned to `skin.vert`'s math by the tests. Both backends still need a real
+  graphics-context run to validate deformation, normals, and animated shadows; source tests alone do not prove the
+  result (§3.4).
 - **The shaders are never executed by the tests.** The stride, the column order, the translation and the bind-pose
   identity are all asserted against the packing code and the shader source, but a draw needs a context. That is the one
   part of this layer a green CI run does not prove.
@@ -704,6 +714,9 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ A clip's blend-shape curve round-trips its `Target` and drives the pose channel | §2, §6 |
 | ✔ The importer reads `targets`, `weights` and `extras.targetNames`, and animates `weights` channels | §3.5 |
 | ✔ A morph-only mesh imports as a `SkinnedMesh` with no skeleton and its initial weights | §3.5 |
+| ✔ The Veldrid skinning stages share one `SkinMatrix`, and it is still `skin.vert`'s math | the one implementation (§3.4) |
+| ✔ The Veldrid stages read `bone * 3`, reassemble the columns, and reconstruct `(0, 0, 0, 1)` | the CPU/GPU contract on the Veldrid side (§3.4) |
+| ✔ The bones sit at Veldrid locations 5 and 6, one past the two UV sets | the Veldrid vertex layout (§3.4) |
 
 ## 11. Where the code lives
 
@@ -729,6 +742,8 @@ today (`✔`) and what the remaining increments add (`…`):
 | … Controller asset (YAML) | `src/Overcore/Scenes/SceneSerializer.cs`, `SceneLoader.cs` |
 | ✔ The palette packing — texel stride, column order, identity fill | `src/Overcore/Animation/BonePalette.cs` |
 | ✔ The bone texture and its upload | `src/Overcore/Rendering/OpenTK/OpenGLBoneTexture.cs` |
+| ✔ The Veldrid skinning stages (scene, shadow, outline) | `src/Overcore/Rendering/VeldridSkinShaders.cs` |
+| ✔ The Veldrid palette texture, the morphed-vertex upload, the bone resource set | `src/Overcore/Rendering/VeldridMeshRendererData.cs` |
 | ✔ Skinned draw state, palette rebuilt only when the pose moved | `src/Overcore/Rendering/OpenTK/OpenGLSkinnedMeshData.cs` |
 | ✔ The skinning shaders | `src/OvercoreEditor/EditorResources/Shaders/skin.vert`, `skin.frag` |
 | ✔ The static-then-skinned passes | `src/Overcore/Rendering/OpenTK/OpenGLSceneRenderer.cs` |

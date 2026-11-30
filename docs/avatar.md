@@ -312,9 +312,10 @@ translation becomes the straight line to the target, prorated over the window, l
 
 ## 9. Honest gaps
 
-- **Increments 1–10 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
+- **Increments 1–11 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
   auto-mapping, root motion, the IK pass, the importer/editor wiring, the `.controller`/`.anim`/`.skeletons.yaml`
-  files, the scene-side asset links, and morph targets/blend shapes.** §8 is a status now, not just a contract.
+  files, the scene-side asset links, morph targets/blend shapes, and Veldrid GPU skinning (scene, shadow and
+  outline stages over the shared palette texture).** §8 is a status now, not just a contract.
 - **Muscle values are Overcore's quarter-turn unit**, not Mecanim's internal muscle normalization — deliberate:
   the mapping is documented and invertible where Mecanim's is opaque. A clip muscle-mapped on one machine means
   the same angles on another.
@@ -424,12 +425,14 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ The `.controller`, `.anim` and `.skeletons.yaml` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `SkeletonAsset.cs`, `SkeletonData.cs`, `src/Overcore/Rendering/ModelImporter.cs` (`WriteAssets`) |
 | ✔ Scene-side asset links — clips/controllers/avatars by guid, skeleton bones by object id | `src/Overcore/Scenes/ObjectReferenceResolver.cs`, `SceneLoader.cs`, `ComponentDeserializer.cs` |
 | ✔ Morph targets and blend shapes — data, weights, animation, the CPU seam | `src/Overcore/Rendering/MorphTarget.cs`, `BlendShapes.cs`, `src/Overcore/Components/SkinnedMesh.cs`, `src/Overcore/Animation/AnimationPose.cs` |
+| ✔ Veldrid GPU skinning — the palette texture and the skinned scene/shadow/outline stages | `src/Overcore/Rendering/VeldridSkinShaders.cs`, `VeldridMeshRendererData.cs`, `SceneRenderer.cs`, `VeldridShadowRenderer.cs` |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
 | ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
 | ✔ Root motion and the delta channel | `tests/Overcore.Tests/Animation/RootMotionTests.cs`, `MuscleSpaceTests.cs` |
 | ✔ The IK pass: goals, planting, twist, spacing, warping | `tests/Overcore.Tests/Animation/IKTests.cs`, `TwoBoneIKTests.cs`, `TwistDistributionTests.cs` |
 | ✔ Import auto-mapping and the mapping editor | `tests/Overcore.Tests/Rendering/ModelImporterHumanoidTests.cs`, `tests/OvercoreEditor.Tests/Editor/AvatarMappingEditorTests.cs` |
+| ✔ The Veldrid skinning shader/packing contract | `tests/Overcore.Tests/Rendering/VeldridSkinningShaderTests.cs` |
 | ✔ The `.anim`/`.controller` files: round-trips and the documented shape | `tests/Overcore.Tests/Animation/AnimationAssetTests.cs` |
 | ✔ The skeletons export, path binding, and re-import keeping guids | `tests/Overcore.Tests/Animation/SkeletonAssetTests.cs`, `tests/Overcore.Tests/Rendering/ModelImporterAssetTests.cs` |
 | ✔ The scene-side links: round-trips by guid and object id, guids kept on re-save, missing files | `tests/Overcore.Tests/Scenes/AnimationAssetReferenceTests.cs` |

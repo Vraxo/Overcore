@@ -47,13 +47,27 @@ public class SceneRenderer : IDisposable
     private readonly Shader _outlineFragmentShader;
     private Pipeline _outlinePipeline;
 
+    // Skinned variants: the same states with the joint palette bound at the last slot. Four material pipelines,
+    // an outline, and their shaders — the static ones stay exactly as they are.
+    private readonly Shader _skinnedVertexShader;
+    private readonly Shader _skinnedFragmentShader;
+    private readonly Shader _skinnedOutlineVertexShader;
+    private readonly Shader _skinnedOutlineFragmentShader;
+    private readonly ResourceLayout _boneLayout;
+    private Pipeline _skinnedPipeline;
+    private Pipeline _skinnedDoubleSidedPipeline;
+    private Pipeline _skinnedTransparentPipeline;
+    private Pipeline _skinnedTransparentDoubleSidedPipeline;
+    private Pipeline _skinnedOutlinePipeline;
+
     private readonly record struct TransparentDraw(
         float ViewDepth,
         GameObject GameObject,
         MeshSubmesh Submesh,
         Material Material,
         VeldridMeshRendererData BackendData,
-        EnvironmentProbeBinding Environment);
+        EnvironmentProbeBinding Environment,
+        bool Skinned);
 
     public ResourceLayout TextureLayout { get; }
     public ResourceLayout MaterialLayout { get; }
@@ -134,8 +148,12 @@ public class SceneRenderer : IDisposable
         _mvpResourceSet = factory.CreateResourceSet(new ResourceSetDescription(_mvpLayout,
             _mvpBuffer, _lightingBuffer, _shadowPropertiesBuffer, _localShadowPropertiesBuffer));
 
-        (_vertexShader, _fragmentShader) = LoadShaders(factory);
-        (_outlineVertexShader, _outlineFragmentShader) = LoadOutlineShaders(factory);
+        _boneLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
+            new ResourceLayoutElementDescription("BoneTexture", ResourceKind.TextureReadOnly, ShaderStages.Vertex),
+            new ResourceLayoutElementDescription("BoneSampler", ResourceKind.Sampler, ShaderStages.Vertex)));
+
+        (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = LoadShaders(factory);
+        (_outlineVertexShader, _outlineFragmentShader, _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader) = LoadOutlineShaders(factory);
     }
 
     public void SetFramebuffer(Framebuffer framebuffer)
@@ -144,7 +162,12 @@ public class SceneRenderer : IDisposable
         _doubleSidedPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _transparentDoubleSidedPipeline?.Dispose();
+        _skinnedPipeline?.Dispose();
+        _skinnedDoubleSidedPipeline?.Dispose();
+        _skinnedTransparentPipeline?.Dispose();
+        _skinnedTransparentDoubleSidedPipeline?.Dispose();
         _outlinePipeline?.Dispose();
+        _skinnedOutlinePipeline?.Dispose();
 
         ResourceFactory factory = _graphicsDevice.ResourceFactory;
 
@@ -184,14 +207,17 @@ public class SceneRenderer : IDisposable
             alphaFunction: BlendFunction.Add));
 
         GraphicsPipelineDescription MakeMaterialPipeline(DepthStencilStateDescription depthState,
-            BlendStateDescription blendState, FaceCullMode cullMode) => new()
+            BlendStateDescription blendState, FaceCullMode cullMode, bool skinned = false) => new()
         {
             BlendState = blendState,
             DepthStencilState = depthState,
             RasterizerState = new RasterizerStateDescription(cullMode, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
             PrimitiveTopology = PrimitiveTopology.TriangleList,
-            ResourceLayouts = new[] { _mvpLayout, TextureLayout, MaterialLayout, _environmentLayout, _shadowLayout },
-            ShaderSet = new ShaderSetDescription(new[] { _vertexLayout }, new[] { _vertexShader, _fragmentShader }),
+            ResourceLayouts = skinned
+                ? new[] { _mvpLayout, TextureLayout, MaterialLayout, _environmentLayout, _shadowLayout, _boneLayout }
+                : new[] { _mvpLayout, TextureLayout, MaterialLayout, _environmentLayout, _shadowLayout },
+            ShaderSet = new ShaderSetDescription(new[] { _vertexLayout },
+                skinned ? new[] { _skinnedVertexShader, _skinnedFragmentShader } : new[] { _vertexShader, _fragmentShader }),
             Outputs = framebuffer.OutputDescription
         };
 
@@ -203,6 +229,14 @@ public class SceneRenderer : IDisposable
             transparentDepthStencilState, transparentBlend, FaceCullMode.Back));
         _transparentDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
             transparentDepthStencilState, transparentBlend, FaceCullMode.None));
+        _skinnedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+            mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.Back, skinned: true));
+        _skinnedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+            mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.None, skinned: true));
+        _skinnedTransparentPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+            transparentDepthStencilState, transparentBlend, FaceCullMode.Back, skinned: true));
+        _skinnedTransparentDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+            transparentDepthStencilState, transparentBlend, FaceCullMode.None, skinned: true));
 
         // Pipeline for outlines: tests against the stencil buffer.
         var outlineDepthStencilState = new DepthStencilStateDescription(
@@ -228,6 +262,16 @@ public class SceneRenderer : IDisposable
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ResourceLayouts = new[] { _mvpLayout },
             ShaderSet = new ShaderSetDescription(new[] { _vertexLayout }, new[] { _outlineVertexShader, _outlineFragmentShader }),
+            Outputs = framebuffer.OutputDescription
+        });
+        _skinnedOutlinePipeline = factory.CreateGraphicsPipeline(new GraphicsPipelineDescription
+        {
+            BlendState = BlendStateDescription.SingleOverrideBlend,
+            DepthStencilState = outlineDepthStencilState,
+            RasterizerState = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ResourceLayouts = new[] { _mvpLayout, _boneLayout },
+            ShaderSet = new ShaderSetDescription(new[] { _vertexLayout }, new[] { _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader }),
             Outputs = framebuffer.OutputDescription
         });
     }
@@ -412,7 +456,11 @@ public class SceneRenderer : IDisposable
                 continue;
 
             VeldridMeshRendererData data = backendDataProvider(meshRenderer);
-            data.UpdateSkinning(commandList, gameObject.GetComponent<SkinnedMesh>(), gameObject.Transform.GetModelMatrix());
+            SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
+            bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
+            data.UpdateBlendShapes(commandList, skinnedMesh);
+            if (skinned)
+                data.UpdatePalette(skinnedMesh!.Skeleton!, gameObject.Transform.GetModelMatrix(), _graphicsDevice);
             foreach (MeshSubmesh submesh in meshRenderer.Mesh.Submeshes)
             {
                 Material material = meshRenderer.GetMaterial(submesh.MaterialIndex);
@@ -422,18 +470,18 @@ public class SceneRenderer : IDisposable
                 if (material.AlphaMode == MaterialAlphaMode.Blend)
                 {
                     float viewDepth = Vector3.Dot(worldCenter - cameraPosition, Vector3.Normalize(cameraForward));
-                    transparentDraws.Add(new TransparentDraw(viewDepth, gameObject, submesh, material, data, environment));
+                    transparentDraws.Add(new TransparentDraw(viewDepth, gameObject, submesh, material, data, environment, skinned));
                 }
                 else
                 {
-                    DrawMaterial(commandList, view, projection, gameObject, submesh, material, data, resources, sampler, environment: environment);
+                    DrawMaterial(commandList, view, projection, gameObject, submesh, material, data, resources, sampler, environment: environment, skinned: skinned);
                 }
             }
         }
 
         foreach (TransparentDraw draw in transparentDraws.OrderByDescending(draw => draw.ViewDepth))
             DrawMaterial(commandList, view, projection, draw.GameObject, draw.Submesh, draw.Material, draw.BackendData, resources, sampler,
-                transparent: true, environment: draw.Environment);
+                transparent: true, environment: draw.Environment, skinned: draw.Skinned);
     }
 
     private void DrawMaterial(
@@ -447,14 +495,21 @@ public class SceneRenderer : IDisposable
         IResourceManager resources,
         Sampler sampler,
         bool transparent = false,
-        EnvironmentProbeBinding environment = default)
+        EnvironmentProbeBinding environment = default,
+        bool skinned = false)
     {
         commandList.SetPipeline(transparent
-            ? material.DoubleSided ? _transparentDoubleSidedPipeline : _transparentPipeline
-            : material.DoubleSided ? _doubleSidedPipeline : _pipeline);
+            ? material.DoubleSided
+                ? skinned ? _skinnedTransparentDoubleSidedPipeline : _transparentDoubleSidedPipeline
+                : skinned ? _skinnedTransparentPipeline : _transparentPipeline
+            : material.DoubleSided
+                ? skinned ? _skinnedDoubleSidedPipeline : _doubleSidedPipeline
+                : skinned ? _skinnedPipeline : _pipeline);
         EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
         commandList.SetGraphicsResourceSet(3, _environmentSet!);
         commandList.SetGraphicsResourceSet(4, _shadowSet!);
+        if (skinned)
+            commandList.SetGraphicsResourceSet(5, data.GetBoneSet(_graphicsDevice.ResourceFactory, _boneLayout));
         Matrix4x4 model = gameObject.Transform.GetModelMatrix();
         commandList.UpdateBuffer(_mvpBuffer, 0, new[] { model * view * projection, model });
         commandList.SetVertexBuffer(0, data.VertexBuffer);
@@ -515,6 +570,21 @@ public class SceneRenderer : IDisposable
         Matrix4x4 mvp = outlineModelMatrix * view * projection;
         commandList.UpdateBuffer(_mvpBuffer, 0, ref mvp);
 
+        // A skinned mesh's buffer carries the bind pose now that the skinning runs on the GPU, so the outline
+        // takes the skinned stage too — otherwise the selection silhouette stands in the bind pose.
+        SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
+        if (skinnedMesh?.Skeleton is { BoneCount: > 0 } skeleton && backendData is VeldridMeshRendererData typed)
+        {
+            typed.UpdatePalette(skeleton, gameObject.Transform.GetModelMatrix(), _graphicsDevice);
+            commandList.SetPipeline(_skinnedOutlinePipeline);
+            commandList.SetVertexBuffer(0, typed.VertexBuffer);
+            commandList.SetIndexBuffer(typed.IndexBuffer, IndexFormat.UInt32);
+            commandList.SetGraphicsResourceSet(0, _mvpResourceSet);
+            commandList.SetGraphicsResourceSet(1, typed.GetBoneSet(_graphicsDevice.ResourceFactory, _boneLayout));
+            commandList.DrawIndexed(typed.IndexCount, 1, 0, 0, 0);
+            return;
+        }
+
         commandList.SetPipeline(_outlinePipeline);
         commandList.SetVertexBuffer(0, backendData.VertexBuffer);
         commandList.SetIndexBuffer(backendData.IndexBuffer, IndexFormat.UInt32);
@@ -522,7 +592,7 @@ public class SceneRenderer : IDisposable
         commandList.DrawIndexed(backendData.IndexCount, 1, 0, 0, 0);
     }
 
-    private (Shader, Shader) LoadShaders(ResourceFactory factory)
+    private (Shader, Shader, Shader, Shader) LoadShaders(ResourceFactory factory)
     {
         const string vertexCode = @"
                 #version 450
@@ -954,10 +1024,15 @@ public class SceneRenderer : IDisposable
         ShaderDescription vertexShaderDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(vertexCode), "main");
         ShaderDescription fragmentShaderDesc = new(ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragmentCode), "main");
         Shader[] shaders = factory.CreateFromSpirv(vertexShaderDesc, fragmentShaderDesc);
-        return (shaders[0], shaders[1]);
+
+        // The skinned twin: the same fragment over VeldridSkinShaders' scene stage, which applies the joint
+        // palette before the model matrix.
+        ShaderDescription skinnedVertexDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(VeldridSkinShaders.SceneVertex), "main");
+        Shader[] skinned = factory.CreateFromSpirv(skinnedVertexDesc, fragmentShaderDesc);
+        return (shaders[0], shaders[1], skinned[0], skinned[1]);
     }
 
-    private (Shader, Shader) LoadOutlineShaders(ResourceFactory factory)
+    private (Shader, Shader, Shader, Shader) LoadOutlineShaders(ResourceFactory factory)
     {
         const string vertexCode = @"
                 #version 450
@@ -987,7 +1062,10 @@ public class SceneRenderer : IDisposable
             ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragmentCode), "main");
 
         Shader[] shaders = factory.CreateFromSpirv(vertexShaderDesc, fragmentShaderDesc);
-        return (shaders[0], shaders[1]);
+        ShaderDescription skinnedVertexDesc = new ShaderDescription(
+            ShaderStages.Vertex, Encoding.UTF8.GetBytes(VeldridSkinShaders.OutlineVertex), "main");
+        Shader[] skinned = factory.CreateFromSpirv(skinnedVertexDesc, fragmentShaderDesc);
+        return (shaders[0], shaders[1], skinned[0], skinned[1]);
     }
 
     public void Dispose()
@@ -996,11 +1074,20 @@ public class SceneRenderer : IDisposable
         _doubleSidedPipeline?.Dispose();
         _transparentPipeline?.Dispose();
         _transparentDoubleSidedPipeline?.Dispose();
+        _skinnedPipeline?.Dispose();
+        _skinnedDoubleSidedPipeline?.Dispose();
+        _skinnedTransparentPipeline?.Dispose();
+        _skinnedTransparentDoubleSidedPipeline?.Dispose();
         _outlinePipeline?.Dispose();
+        _skinnedOutlinePipeline?.Dispose();
         _vertexShader.Dispose();
         _fragmentShader.Dispose();
+        _skinnedVertexShader.Dispose();
+        _skinnedFragmentShader.Dispose();
         _outlineVertexShader.Dispose();
         _outlineFragmentShader.Dispose();
+        _skinnedOutlineVertexShader.Dispose();
+        _skinnedOutlineFragmentShader.Dispose();
         foreach (ResourceSet environmentSet in _environmentSets.Values)
             environmentSet.Dispose();
         _environmentSets.Clear();
@@ -1021,6 +1108,7 @@ public class SceneRenderer : IDisposable
         TextureLayout.Dispose();
         MaterialLayout.Dispose();
         _mvpLayout.Dispose();
+        _boneLayout.Dispose();
         _mvpResourceSet.Dispose();
         _mvpBuffer.Dispose();
         _lightingBuffer.Dispose();

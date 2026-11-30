@@ -17,13 +17,18 @@ public sealed class VeldridShadowRenderer : IDisposable
     private readonly ResourceLayout _textureLayout;
     private readonly ResourceLayout _materialLayout;
     private readonly ResourceLayout _mvpLayout;
+    private readonly ResourceLayout _boneLayout;
     private readonly DeviceBuffer _mvpBuffer;
     private readonly ResourceSet _mvpSet;
     private readonly Shader _vertexShader;
     private readonly Shader _fragmentShader;
+    private readonly Shader _skinnedVertexShader;
+    private readonly Shader _skinnedFragmentShader;
     private readonly Sampler _sampler;
     private Pipeline? _pipeline;
     private Pipeline? _twoSidedPipeline;
+    private Pipeline? _skinnedPipeline;
+    private Pipeline? _skinnedTwoSidedPipeline;
     private Veldrid.Texture? _depthTexture;
     private TextureView? _depthView;
     private Framebuffer[] _layerFramebuffers = [];
@@ -53,7 +58,10 @@ public sealed class VeldridShadowRenderer : IDisposable
         _mvpLayout = device.ResourceFactory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("ShadowMvp", ResourceKind.UniformBuffer, ShaderStages.Vertex)));
         _mvpSet = device.ResourceFactory.CreateResourceSet(new ResourceSetDescription(_mvpLayout, _mvpBuffer));
-        (_vertexShader, _fragmentShader) = CreateShaders(device.ResourceFactory);
+        _boneLayout = device.ResourceFactory.CreateResourceLayout(new ResourceLayoutDescription(
+            new ResourceLayoutElementDescription("BoneTexture", ResourceKind.TextureReadOnly, ShaderStages.Vertex),
+            new ResourceLayoutElementDescription("BoneSampler", ResourceKind.Sampler, ShaderStages.Vertex)));
+        (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = CreateShaders(device.ResourceFactory);
     }
 
     public TextureView? Render(CommandList commandList, ShadowFrame frame, IEnumerable<GameObject> gameObjects,
@@ -108,7 +116,11 @@ public sealed class VeldridShadowRenderer : IDisposable
 
             VeldridMeshRendererData data = rendererData(renderer);
             Matrix4x4 model = gameObject.Transform.GetModelMatrix();
-            data.UpdateSkinning(commandList, gameObject.GetComponent<SkinnedMesh>(), model);
+            SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
+            bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
+            data.UpdateBlendShapes(commandList, skinnedMesh);
+            if (skinned)
+                data.UpdatePalette(skinnedMesh!.Skeleton!, model, _device);
             commandList.UpdateBuffer(_mvpBuffer, 0, ref lightViewProjection);
             commandList.UpdateBuffer(_mvpBuffer, 64, ref model);
             commandList.SetVertexBuffer(0, data.VertexBuffer);
@@ -120,12 +132,16 @@ public sealed class VeldridShadowRenderer : IDisposable
                 if (material.AlphaMode == MaterialAlphaMode.Blend)
                     continue;
 
-                commandList.SetPipeline(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject)
-                    ? _pipeline! : _twoSidedPipeline!);
+                bool cullFront = !material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject);
+                commandList.SetPipeline(cullFront
+                    ? (skinned ? _skinnedPipeline! : _pipeline!)
+                    : (skinned ? _skinnedTwoSidedPipeline! : _twoSidedPipeline!));
                 VeldridMeshRendererData.MaterialSlot slot = data.GetMaterialSlot(_device, commandList,
                     submesh.MaterialIndex, material, _textureLayout, _materialLayout, _sampler, resources);
                 commandList.SetGraphicsResourceSet(1, slot.TextureSet);
                 commandList.SetGraphicsResourceSet(2, slot.PropertiesSet);
+                if (skinned)
+                    commandList.SetGraphicsResourceSet(3, data.GetBoneSet(Factory, _boneLayout));
                 commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
             }
         }
@@ -190,9 +206,19 @@ public sealed class VeldridShadowRenderer : IDisposable
         _pipeline = Factory.CreateGraphicsPipeline(description);
         description.RasterizerState = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.Clockwise, true, false);
         _twoSidedPipeline = Factory.CreateGraphicsPipeline(description);
+
+        // The skinned twins: the shadow pass draws the same buffer the scene pass does, so without these an
+        // animated character's shadow falls in the bind pose.
+        GraphicsPipelineDescription skinned = description;
+        skinned.ResourceLayouts = [_mvpLayout, _textureLayout, _materialLayout, _boneLayout];
+        skinned.ShaderSet = new ShaderSetDescription([_vertexLayout], [_skinnedVertexShader, _skinnedFragmentShader]);
+        skinned.RasterizerState = new RasterizerStateDescription(FaceCullMode.Front, PolygonFillMode.Solid, FrontFace.Clockwise, true, false);
+        _skinnedPipeline = Factory.CreateGraphicsPipeline(skinned);
+        skinned.RasterizerState = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.Clockwise, true, false);
+        _skinnedTwoSidedPipeline = Factory.CreateGraphicsPipeline(skinned);
     }
 
-    private static (Shader Vertex, Shader Fragment) CreateShaders(ResourceFactory factory)
+    private static (Shader Vertex, Shader Fragment, Shader SkinnedVertex, Shader SkinnedFragment) CreateShaders(ResourceFactory factory)
     {
         const string vertex = @"
             #version 450
@@ -245,7 +271,10 @@ public sealed class VeldridShadowRenderer : IDisposable
         Shader[] shaders = factory.CreateFromSpirv(
             new ShaderDescription(ShaderStages.Vertex, Encoding.UTF8.GetBytes(vertex), "main"),
             new ShaderDescription(ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragment), "main"));
-        return (shaders[0], shaders[1]);
+        Shader[] skinned = factory.CreateFromSpirv(
+            new ShaderDescription(ShaderStages.Vertex, Encoding.UTF8.GetBytes(VeldridSkinShaders.ShadowVertex), "main"),
+            new ShaderDescription(ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragment), "main"));
+        return (shaders[0], shaders[1], skinned[0], skinned[1]);
     }
 
     private void DisposeTarget()
@@ -274,10 +303,15 @@ public sealed class VeldridShadowRenderer : IDisposable
     {
         _pipeline?.Dispose();
         _twoSidedPipeline?.Dispose();
+        _skinnedPipeline?.Dispose();
+        _skinnedTwoSidedPipeline?.Dispose();
         _vertexShader.Dispose();
         _fragmentShader.Dispose();
+        _skinnedVertexShader.Dispose();
+        _skinnedFragmentShader.Dispose();
         _mvpSet.Dispose();
         _mvpLayout.Dispose();
+        _boneLayout.Dispose();
         _mvpBuffer.Dispose();
         _sampler.Dispose();
         DisposeTarget();

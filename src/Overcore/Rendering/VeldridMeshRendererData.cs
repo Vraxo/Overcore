@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Rendering;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using Veldrid;
 
 namespace Overcore.Core;
@@ -12,11 +13,20 @@ public sealed class VeldridMeshRendererData : IDisposable
     private readonly Dictionary<int, MaterialSlot> _materialSlots = [];
     private readonly Components.Mesh _mesh;
     private readonly Vertex[] _sourceVertices;
-    private readonly Vertex[] _skinnedVertices;
-    private Matrix4x4[] _skinMatrices = [];
-    private Matrix4x4[] _lastSkinMatrices = [];
-    private int _lastMorphVersion = -1;
-    private bool _wasSkinned;
+    private readonly Vertex[] _drawnVertices;
+    private int _lastMorphVersion = int.MinValue;
+    private bool _bufferHoldsDrawn;
+
+    // The joint palette: BonePalette's packing on a texture the skinning shaders fetch, uploaded only when a
+    // joint actually moved — the same guard OpenGLSkinnedMeshData has.
+    private Veldrid.Texture? _boneTexture;
+    private TextureView? _boneView;
+    private ResourceSet? _boneSet;
+    private Sampler? _boneSampler;
+    private float[] _palette = [];
+    private Matrix4x4[] _lastUploadedPalette = [];
+    private int _paletteBones;
+
     public readonly DeviceBuffer VertexBuffer;
     public readonly DeviceBuffer IndexBuffer;
     public readonly uint IndexCount;
@@ -25,7 +35,7 @@ public sealed class VeldridMeshRendererData : IDisposable
     {
         _mesh = mesh;
         _sourceVertices = mesh.Vertices;
-        _skinnedVertices = mesh.Vertices.ToArray();
+        _drawnVertices = mesh.Vertices.ToArray();
         ResourceFactory factory = gd.ResourceFactory;
         VertexBuffer = factory.CreateBuffer(new BufferDescription((uint)(Vertex.SizeInBytes * mesh.Vertices.Length), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
         gd.UpdateBuffer(VertexBuffer, 0, _sourceVertices);
@@ -35,109 +45,121 @@ public sealed class VeldridMeshRendererData : IDisposable
     }
 
     /// <summary>
-    /// Deforms vertices on the CPU so skinned renderers also animate on the Veldrid backend. Morph targets are
-    /// applied first — a blend shape moves the modelled vertex — and the bones move what it became.
+    /// The one CPU deformation left: blend shapes. A morph target moves the modelled vertex on the CPU; the
+    /// bones then move what it became on the GPU, so the buffer carries the morphed bind pose and the skinning
+    /// shader does the rest. The upload is guarded by <see cref="SkinnedMesh.BlendShapeVersion"/> — a frame with
+    /// unchanged weights does not touch the buffer.
     /// </summary>
-    public void UpdateSkinning(CommandList commandList, SkinnedMesh? skinnedMesh, Matrix4x4 rendererWorld)
+    public void UpdateBlendShapes(CommandList commandList, SkinnedMesh? skinnedMesh)
     {
-        Skeleton? skeleton = skinnedMesh?.Skeleton;
-        bool hasSkeleton = skeleton is not null && skeleton.BoneCount > 0;
         bool hasMorphs = _mesh.MorphTargets.Count > 0 && skinnedMesh is { BlendShapeCount: > 0 };
-        int morphVersion = skinnedMesh?.BlendShapeVersion ?? -1;
+        int morphVersion = skinnedMesh?.BlendShapeVersion ?? int.MinValue;
 
-        if (!hasSkeleton && !hasMorphs)
+        if (!hasMorphs)
         {
-            if (_wasSkinned)
+            if (_bufferHoldsDrawn)
             {
                 commandList.UpdateBuffer(VertexBuffer, 0, _sourceVertices);
-                _wasSkinned = false;
-                _lastSkinMatrices = [];
-                _lastMorphVersion = -1;
+                _bufferHoldsDrawn = false;
+                _lastMorphVersion = int.MinValue;
             }
+
             return;
         }
 
-        if (hasSkeleton && skeleton is not null)
-        {
-            if (_skinMatrices.Length != skeleton.BoneCount)
-            {
-                _skinMatrices = new Matrix4x4[skeleton.BoneCount];
-                _lastSkinMatrices = new Matrix4x4[skeleton.BoneCount];
-                _wasSkinned = false;
-            }
-            skeleton.FillJointMatrices(rendererWorld, _skinMatrices);
-        }
-
-        if (_wasSkinned
-            && (!hasSkeleton || _skinMatrices.AsSpan().SequenceEqual(_lastSkinMatrices))
-            && morphVersion == _lastMorphVersion)
+        if (_bufferHoldsDrawn && morphVersion == _lastMorphVersion)
             return;
 
         for (int i = 0; i < _sourceVertices.Length; i++)
         {
             Vertex source = _sourceVertices[i];
-
-            if (hasMorphs && skinnedMesh is not null)
-            {
-                source.Position = BlendShapes.MorphPosition(
-                    source.Position, _mesh.MorphTargets, skinnedMesh.BlendShapeWeights, i);
-            }
-
-            if (!hasSkeleton)
-            {
-                _skinnedVertices[i] = source;
-                continue;
-            }
-
-            float totalWeight = 0f;
-            for (int influence = 0; influence < Vertex.MaxBoneInfluences; influence++)
-            {
-                int bone = (int)Component(source.BoneIndices, influence);
-                float weight = Component(source.BoneWeights, influence);
-                if (weight > 0f && bone >= 0 && bone < _skinMatrices.Length)
-                    totalWeight += weight;
-            }
-            if (totalWeight <= 1e-8f)
-            {
-                _skinnedVertices[i] = source;
-                continue;
-            }
-
-            Vector3 position = Vector3.Zero;
-            Vector3 normal = Vector3.Zero;
-            for (int influence = 0; influence < Vertex.MaxBoneInfluences; influence++)
-            {
-                float weight = Component(source.BoneWeights, influence);
-                int bone = (int)Component(source.BoneIndices, influence);
-                if (weight <= 0f || bone < 0 || bone >= _skinMatrices.Length)
-                    continue;
-
-                Matrix4x4 joint = _skinMatrices[bone];
-                position += Vector3.Transform(source.Position, joint) * weight;
-                normal += Vector3.TransformNormal(source.Normal, joint) * weight;
-            }
-
-            position /= totalWeight;
-            normal = normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : source.Normal;
-            source.Position = position;
-            source.Normal = normal;
-            _skinnedVertices[i] = source;
+            source.Position = BlendShapes.MorphPosition(source.Position, _mesh.MorphTargets, skinnedMesh!.BlendShapeWeights, i);
+            _drawnVertices[i] = source;
         }
 
-        commandList.UpdateBuffer(VertexBuffer, 0, _skinnedVertices);
-        if (hasSkeleton)
-            Array.Copy(_skinMatrices, _lastSkinMatrices, _skinMatrices.Length);
+        commandList.UpdateBuffer(VertexBuffer, 0, _drawnVertices);
         _lastMorphVersion = morphVersion;
-        _wasSkinned = true;
-
-        static float Component(Vector4 vector, int index) => index switch
-        {
-            0 => vector.X,
-            1 => vector.Y,
-            2 => vector.Z,
-            _ => vector.W
-        };
+        _bufferHoldsDrawn = true;
     }
+
+    /// <summary>
+    /// Rebuilds the joint palette and uploads it when the pose moved, mirroring OpenGLSkinnedMeshData's guard —
+    /// the same matrices as last frame are not re-uploaded. The matrices cancel the renderer's world matrix, so
+    /// the skinning shader applies the model transform afterwards; <paramref name="rendererWorld"/> must be the
+    /// same matrix the draw multiplies in.
+    /// </summary>
+    /// <returns>True when a palette was uploaded.</returns>
+    public bool UpdatePalette(Skeleton skeleton, Matrix4x4 rendererWorld, GraphicsDevice gd)
+    {
+        ArgumentNullException.ThrowIfNull(skeleton);
+        int boneCount = skeleton.BoneCount;
+
+        if (_boneTexture is null || boneCount != _paletteBones)
+        {
+            _paletteBones = boneCount;
+            _palette = new float[BonePalette.TexelCount(boneCount) * BonePalette.ComponentsPerTexel];
+            _lastUploadedPalette = [];
+            BonePalette.PackIdentity(boneCount, _palette);
+            EnsureBoneTexture(gd, BonePalette.TextureWidth(boneCount));
+            UploadPalette(gd);
+            return true;
+        }
+
+        Matrix4x4[] jointMatrices = new Matrix4x4[boneCount];
+        skeleton.FillJointMatrices(rendererWorld, jointMatrices);
+
+        if (_lastUploadedPalette.Length == jointMatrices.Length &&
+            jointMatrices.AsSpan().SequenceEqual(_lastUploadedPalette))
+            return false;
+
+        BonePalette.Pack(jointMatrices, _palette);
+        UploadPalette(gd);
+        _lastUploadedPalette = jointMatrices;
+        return true;
+    }
+
+    /// <summary>The resource set binding the palette texture, for the skinned pipelines' last slot.</summary>
+    public ResourceSet GetBoneSet(ResourceFactory factory, ResourceLayout boneLayout)
+    {
+        if (_boneSet is null)
+        {
+            _boneSampler ??= factory.CreateSampler(new SamplerDescription
+            {
+                AddressModeU = SamplerAddressMode.Clamp,
+                AddressModeV = SamplerAddressMode.Clamp,
+                AddressModeW = SamplerAddressMode.Clamp,
+                Filter = SamplerFilter.MinPoint_MagPoint_MipPoint
+            });
+
+            if (_boneTexture is null)
+                throw new InvalidOperationException("The joint palette has not been uploaded yet.");
+
+            _boneSet = factory.CreateResourceSet(new ResourceSetDescription(boneLayout, _boneTexture, _boneSampler));
+        }
+
+        return _boneSet;
+    }
+
+    private void EnsureBoneTexture(GraphicsDevice gd, int width)
+    {
+        if (_boneTexture is not null && _boneTexture.Width == (uint)width)
+            return;
+
+        _boneSet?.Dispose();
+        _boneSet = null;
+        _boneView?.Dispose();
+        _boneTexture?.Dispose();
+        _boneTexture = gd.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, 1, 1, 1, PixelFormat.R32_G32_B32_A32_Float, TextureUsage.Sampled));
+        _boneView = gd.ResourceFactory.CreateTextureView(_boneTexture);
+    }
+
+    private void UploadPalette(GraphicsDevice gd)
+    {
+        gd.UpdateTexture(_boneTexture!, MemoryMarshal.AsBytes(_palette.AsSpan()).ToArray(),
+            0, 0, 0, _boneTexture!.Width, 1, 1, 0, 0);
+    }
+
 
     public MaterialSlot GetMaterialSlot(
         GraphicsDevice gd,
@@ -165,6 +187,10 @@ public sealed class VeldridMeshRendererData : IDisposable
     {
         VertexBuffer.Dispose();
         IndexBuffer.Dispose();
+        _boneSet?.Dispose();
+        _boneSampler?.Dispose();
+        _boneView?.Dispose();
+        _boneTexture?.Dispose();
         foreach (MaterialSlot slot in _materialSlots.Values)
             slot.Dispose();
         _materialSlots.Clear();
