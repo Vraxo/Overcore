@@ -134,7 +134,7 @@ public class BlendShapeAnimationTests : IDisposable
         GameObject stage = new("Stage");
         GameObject face = new("Face");
         face.Transform.Parent = stage.Transform;
-        face.AddComponent<MeshRenderer>().Mesh = FaceMesh();
+        face.AddComponent(new MeshRenderer { Mesh = FaceMesh(), MeshName = "Face" });
         SkinnedMesh skinned = face.AddComponent<SkinnedMesh>();
 
         AnimationPose pose = new();
