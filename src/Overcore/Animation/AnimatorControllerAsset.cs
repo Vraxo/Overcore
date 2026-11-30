@@ -194,7 +194,9 @@ internal sealed class LayerDocument
 
         foreach (StateDocument state in States)
         {
-            layer.AddState(state.Name, state.BuildMotion());
+            AnimatorState added = layer.AddState(state.Name, state.BuildMotion());
+            added.Speed = state.Speed;
+            added.CycleOffset = state.CycleOffset;
         }
 
         foreach (TransitionDocument transition in Transitions)
