@@ -1,6 +1,6 @@
 using AwesomeAssertions;
 using Overcore.Animation;
-using Overcore.Components;
+using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Utils;
 using System.Numerics;
