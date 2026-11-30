@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Core.Physics;
+using Overcore.Utils;
 using System.Numerics;
 using System.Reflection;
 
@@ -99,12 +100,14 @@ public class Animator : Component
     /// translation channel when <see cref="HumanDescription.HasTranslationDoF"/> keeps the translation on the
     /// skeleton. Readable whether or not an <c>OnAnimatorMove</c> consumed it.
     /// </summary>
+    [HideInInspector]
     public Vector3 DeltaPosition { get; private set; }
 
     /// <summary>
     /// The body-facing turn of this frame — Unity's <c>deltaRotation</c>. The same readability rules as
     /// <see cref="DeltaPosition"/>.
     /// </summary>
+    [HideInInspector]
     public Quaternion DeltaRotation { get; private set; } = Quaternion.Identity;
 
     /// <summary>Which phase of the frame this evaluates in.</summary>

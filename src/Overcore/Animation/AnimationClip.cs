@@ -53,6 +53,15 @@ public class AnimationClip
     public string SourcePath { get; set; } = string.Empty;
 
     /// <summary>
+    /// The guid of the <c>.anim</c> asset this clip was loaded from (or saved to), or empty for a clip that has
+    /// no file. A scene links a clip by this guid — see <c>docs/animation.md</c> §6.
+    /// </summary>
+    public string AssetGuid { get; set; } = string.Empty;
+
+    /// <summary>Where the <c>.anim</c> file lives, as the writer knew it; empty for a clip with no file.</summary>
+    public string AssetPath { get; set; } = string.Empty;
+
+    /// <summary>
     /// The clip's length in seconds. Measured from the longest curve unless it was set explicitly, which is what a
     /// loop or an event list needs when the file's last key is not where the author meant the cycle to end.
     /// </summary>

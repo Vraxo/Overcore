@@ -405,10 +405,22 @@ being re-imported. Unity keeps clips as sub-assets of the model; Overcore has no
 and reuses their `.meta` guids instead. Re-import overwrites the file and **keeps** the guid — a scene that referenced
 `Run` keeps referencing it.
 
-Object references inside components (bone lists, the Animator's controller) serialize by the scene's own object `Id`,
-which every scene YAML already carries, or by asset guid when the target is a file. That is a new capability for
-`SceneSerializer`, whose property walk today hands every public read/write value straight to YamlDotNet: there is no
-scheme for a reference, so a `Transform` would be written as a structural copy rather than a link.
+Object references inside components serialize as links, never as structural copies (`Scenes/ObjectReferenceResolver.cs`).
+A reference to a scene object — a `GameObject`, a `Transform`, any `Component` — quotes the scene's own object `Id`,
+which every scene YAML already carries. A reference to a file quotes its guid:
+
+```yaml
+Clip:
+  Asset: 8f0c1a2b3c4d5e6f0011223344556677
+  Path: Assets/Hero@Run.anim
+  Type: AnimationClip
+```
+
+`AnimationPlayer.Clip`, `Animator.Controller` and `Animator.Avatar` link their `.anim`/`.controller`/`.avatar` files
+this way — by guid first, by path second, and a missing file resolves to null rather than to a broken value. A clip,
+controller or avatar with no file has no link and is not written; `ModelImporter.WriteAssets` (or
+`AnimationClipAsset.Save` and friends) gives it one. A `Skeleton` is the one structured link: its name and bind-pose
+inverses travel in the scene, and its bone list and root quote object ids.
 
 ## 7. What a script sees
 
@@ -537,9 +549,9 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 (§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
 left exactly as the lower layers put it.
 
-Still not implemented, and named here so it is not mistaken for done: scene-side asset links — `SceneSerializer`
-still writes no references, so a scene cannot yet point at a `.controller` or `.anim` file by guid. The file
-formats and the import export themselves have landed.
+The file formats, the import export and the scene-side links have landed: a scene quotes a `.controller`, `.anim`
+or `.avatar` file by guid and a skeleton's bone list by object id (§6). What the list above still names as missing
+is missing: blend shapes and morph targets, and the Veldrid side of skinning.
 
 ### Then: increment 4 — GPU skinning
 
@@ -660,6 +672,9 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ A frame that wrapped fires the events on both sides of the loop | loop dispatch (§2.4) |
 | ✔ A missing handler is logged once, not once per frame | diagnostic economy (§2.4) |
 | … Re-import keeps a clip's guid | asset identity (§6) |
+| ✔ A scene round-trips its clip, controller and avatar by asset guid, and re-save keeps the guids | scene-side asset links (§6) |
+| ✔ A skeleton's bone list round-trips by object id, bound to the loaded hierarchy | scene-side asset links (§6) |
+| ✔ A link whose file is missing resolves to null; a value with no file is not written | scene-side asset links (§6) |
 
 ## 11. Where the code lives
 

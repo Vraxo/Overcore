@@ -96,6 +96,15 @@ public sealed class Avatar
     /// <summary>The avatar's name, for the inspector and asset identity.</summary>
     public string Name { get; }
 
+    /// <summary>
+    /// The guid of the <c>.avatar</c> asset this avatar was loaded from (or saved to), or empty for one with no
+    /// file. A scene links an Animator's avatar by this guid — see <c>docs/animation.md</c> §6.
+    /// </summary>
+    public string AssetGuid { get; set; } = string.Empty;
+
+    /// <summary>Where the <c>.avatar</c> file lives, as the writer knew it; empty for an avatar with no file.</summary>
+    public string AssetPath { get; set; } = string.Empty;
+
     /// <summary>The description this avatar was built from — the T-pose and the mapping it validates.</summary>
     public HumanDescription Description => _description;
 

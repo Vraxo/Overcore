@@ -1,7 +1,9 @@
+using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Utils;
 using System.Globalization;
+using System.Numerics;
 using System.Reflection;
 
 namespace Overcore.Serialization;
@@ -41,7 +43,11 @@ public static class ObjectReferenceResolver
             || type == typeof(PrefabAsset)
             || type == typeof(ScriptableObjectAsset)
             || typeof(Component).IsAssignableFrom(type)
-            || typeof(ScriptableObject).IsAssignableFrom(type);
+            || typeof(ScriptableObject).IsAssignableFrom(type)
+            || type == typeof(AnimationClip)
+            || type == typeof(AnimatorController)
+            || type == typeof(Avatar)
+            || type == typeof(Skeleton);
     }
 
     public static bool IsSceneObjectReferenceType(Type type)
@@ -96,6 +102,18 @@ public static class ObjectReferenceResolver
             case ScriptableObject data when data.IsAsset:
                 return $"{AssetPrefix}{data.AssetGuid}|{data.AssetPath}|{data.GetType().Name}";
 
+            case AnimationClip clip:
+                return AnimationAssetToken(clip.AssetGuid, clip.AssetPath, nameof(AnimationClip));
+
+            case AnimatorController controller:
+                return AnimationAssetToken(controller.AssetGuid, controller.AssetPath, nameof(AnimatorController));
+
+            case Avatar avatar:
+                return AnimationAssetToken(avatar.AssetGuid, avatar.AssetPath, nameof(Avatar));
+
+            case Skeleton skeleton:
+                return $"skeleton:{skeleton.Name}";
+
             default:
                 return string.Empty;
         }
@@ -120,6 +138,10 @@ public static class ObjectReferenceResolver
             ScriptableObject data => !string.IsNullOrWhiteSpace(data.AssetPath)
                 ? $"{data.Name} ({data.AssetPath})"
                 : data.Name,
+            AnimationClip clip => AnimationAssetLabel(clip.Name, clip.AssetPath),
+            AnimatorController controller => AnimationAssetLabel(controller.Name, controller.AssetPath),
+            Avatar avatar => AnimationAssetLabel(avatar.Name, avatar.AssetPath),
+            Skeleton skeleton => $"{skeleton.Name} (Skeleton)",
             _ => $"None ({declaredType.Name})"
         };
     }
@@ -257,6 +279,26 @@ public static class ObjectReferenceResolver
 
             error = $"expected a data asset reference for {targetType.Name}, got '{text}'";
             return false;
+        }
+
+        if (targetType == typeof(AnimationClip)
+            || targetType == typeof(AnimatorController)
+            || targetType == typeof(Avatar))
+        {
+            if (trimmed.StartsWith(AssetPrefix, StringComparison.Ordinal))
+            {
+                string payload = trimmed[AssetPrefix.Length..];
+                string[] assetParts = payload.Split('|');
+                string guid = assetParts.Length >= 1 ? assetParts[0] : string.Empty;
+                string path = assetParts.Length >= 2 ? assetParts[1] : string.Empty;
+
+                resolved = LoadAnimationAsset(targetType, guid, path, projectRoot);
+                return true;
+            }
+
+            // A bare path: the file itself is the reference.
+            resolved = LoadAnimationAsset(targetType, null, trimmed, projectRoot);
+            return true;
         }
 
         if (!IsSceneObjectReferenceType(targetType))
@@ -430,6 +472,18 @@ public static class ObjectReferenceResolver
                 return map;
             }
 
+            case AnimationClip clip:
+                return AnimationAssetDictionary(clip.AssetGuid, clip.AssetPath, nameof(AnimationClip), projectRoot);
+
+            case AnimatorController controller:
+                return AnimationAssetDictionary(controller.AssetGuid, controller.AssetPath, nameof(AnimatorController), projectRoot);
+
+            case Avatar avatar:
+                return AnimationAssetDictionary(avatar.AssetGuid, avatar.AssetPath, nameof(Avatar), projectRoot);
+
+            case Skeleton skeleton:
+                return SkeletonToYaml(skeleton, prefabLocalIds);
+
             default:
                 return null;
         }
@@ -521,6 +575,22 @@ public static class ObjectReferenceResolver
             return true;
         }
 
+        if (targetType == typeof(AnimationClip)
+            || targetType == typeof(AnimatorController)
+            || targetType == typeof(Avatar))
+        {
+            string? guid = ReadDictString(rawDict, YamlAssetKey) ?? ReadDictString(rawDict, YamlPrefabKey);
+            string? path = ReadDictString(rawDict, YamlPathKey);
+            resolved = LoadAnimationAsset(targetType, guid, path, projectRoot);
+            return true;
+        }
+
+        if (targetType == typeof(Skeleton))
+        {
+            resolved = SkeletonFromYaml(rawDict, objectsByGuid, objectsByLocalId);
+            return true;
+        }
+
         if (!IsSceneObjectReferenceType(targetType))
         {
             return false;
@@ -558,6 +628,278 @@ public static class ObjectReferenceResolver
 
         TryExtractTargetFromGameObject(targetType, targetObject, componentName, index, out resolved);
         return true;
+    }
+
+    /// <summary>The <c>asset:</c> token form of an animation asset link, or empty when the value has no file.</summary>
+    private static string AnimationAssetToken(string assetGuid, string assetPath, string typeName) =>
+        string.IsNullOrWhiteSpace(assetGuid) && string.IsNullOrWhiteSpace(assetPath)
+            ? string.Empty
+            : $"{AssetPrefix}{assetGuid}|{assetPath}|{typeName}";
+
+    private static string AnimationAssetLabel(string name, string assetPath) =>
+        !string.IsNullOrWhiteSpace(assetPath) ? $"{name} ({assetPath})" : name;
+
+    /// <summary>
+    /// The YAML shape of an animation asset link: the file's guid and path, plus the type name so a hand edit
+    /// says what it points at. A value with no file has no link — see <c>docs/animation.md</c> §6.
+    /// </summary>
+    private static Dictionary<string, object>? AnimationAssetDictionary(
+        string assetGuid,
+        string assetPath,
+        string typeName,
+        string? projectRoot)
+    {
+        string guid = assetGuid ?? string.Empty;
+        string path = assetPath ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(guid) && !string.IsNullOrWhiteSpace(path))
+        {
+            string? existing = ResolveExistingFile(path, projectRoot);
+            if (!string.IsNullOrWhiteSpace(existing))
+            {
+                guid = AssetMeta.GetOrCreate(existing);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(guid) && string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        Dictionary<string, object> map = [];
+        if (!string.IsNullOrWhiteSpace(guid))
+        {
+            map[YamlAssetKey] = guid;
+        }
+
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            map[YamlPathKey] = path;
+        }
+
+        map[YamlTypeKey] = typeName;
+
+        return map;
+    }
+
+    /// <summary>A file path that exists as written, or under the project root; null when neither does.</summary>
+    private static string? ResolveExistingFile(string path, string? projectRoot)
+    {
+        if (File.Exists(path))
+        {
+            return path;
+        }
+
+        if (!string.IsNullOrWhiteSpace(projectRoot))
+        {
+            string combined = Path.Combine(projectRoot, path);
+            if (File.Exists(combined))
+            {
+                return combined;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The YAML shape of a skeleton link: its name and bind matrices inline, its bones and root by scene object
+    /// id — the "bone lists serialize by the scene's own object Id" contract of <c>docs/animation.md</c> §6.
+    /// </summary>
+    private static Dictionary<string, object> SkeletonToYaml(
+        Skeleton skeleton,
+        IReadOnlyDictionary<GameObject, int>? prefabLocalIds)
+    {
+        Dictionary<string, object> map = new()
+        {
+            [nameof(Skeleton.Name)] = skeleton.Name
+        };
+
+        if (skeleton.RootBone is { } root)
+        {
+            map[nameof(Skeleton.RootBone)] = ToYamlDictionary(root, prefabLocalIds, null)!;
+        }
+
+        List<Dictionary<string, object>> bones = [];
+        foreach (GameObject bone in skeleton.Bones)
+        {
+            bones.Add(ToYamlDictionary(bone, prefabLocalIds, null)!);
+        }
+
+        map[nameof(Skeleton.Bones)] = bones;
+
+        List<float[]> bindPoseInverses = [];
+        foreach (Matrix4x4 matrix in skeleton.BindPoseInverses)
+        {
+            bindPoseInverses.Add(
+            [
+                matrix.M11, matrix.M12, matrix.M13, matrix.M14,
+                matrix.M21, matrix.M22, matrix.M23, matrix.M24,
+                matrix.M31, matrix.M32, matrix.M33, matrix.M34,
+                matrix.M41, matrix.M42, matrix.M43, matrix.M44
+            ]);
+        }
+
+        map[nameof(Skeleton.BindPoseInverses)] = bindPoseInverses;
+
+        return map;
+    }
+
+    /// <summary>Loads an animation asset by guid (found under the project root) or path, stamping its identity.</summary>
+    private static object? LoadAnimationAsset(Type targetType, string? guid, string? path, string? projectRoot)
+    {
+        string? filePath = null;
+
+        if (!string.IsNullOrWhiteSpace(guid))
+        {
+            string root = !string.IsNullOrWhiteSpace(projectRoot)
+                ? projectRoot
+                : ProjectFiles.ProjectRoot ?? string.Empty;
+            filePath = AssetMeta.FindByGuid(root, guid);
+        }
+
+        if (string.IsNullOrWhiteSpace(filePath) && !string.IsNullOrWhiteSpace(path))
+        {
+            filePath = ResolveExistingFile(path, projectRoot);
+        }
+
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return null;
+        }
+
+        if (targetType == typeof(AnimationClip))
+        {
+            return AnimationClipAsset.Load(filePath);
+        }
+
+        if (targetType == typeof(AnimatorController))
+        {
+            return AnimatorControllerAsset.Load(filePath);
+        }
+
+        HumanDescription description = AvatarAsset.Load(filePath);
+        AvatarBuildResult result = Avatar.BuildHumanAvatar(description, Path.GetFileNameWithoutExtension(filePath));
+
+        if (result.Avatar is { } avatar)
+        {
+            avatar.AssetPath = filePath;
+            avatar.AssetGuid = !string.IsNullOrWhiteSpace(guid)
+                ? guid
+                : AssetMeta.TryGet(filePath, out string found) ? found : string.Empty;
+        }
+
+        return result.Avatar;
+    }
+
+    /// <summary>Rebuilds a skeleton from its YAML shape: bones by object id, bind matrices inline.</summary>
+    private static Skeleton? SkeletonFromYaml(
+        IDictionary<object, object> rawDict,
+        IReadOnlyDictionary<Guid, GameObject>? objectsByGuid,
+        IReadOnlyDictionary<int, GameObject>? objectsByLocalId)
+    {
+        if (ReadDictValue(rawDict, nameof(Skeleton.Bones)) is not IReadOnlyList<object> boneValues
+            || ReadDictValue(rawDict, nameof(Skeleton.BindPoseInverses)) is not IReadOnlyList<object> inverseValues
+            || boneValues.Count != inverseValues.Count)
+        {
+            return null;
+        }
+
+        Skeleton skeleton = new()
+        {
+            Name = ReadDictString(rawDict, nameof(Skeleton.Name)) ?? "Skeleton"
+        };
+
+        for (int index = 0; index < boneValues.Count; index++)
+        {
+            if (boneValues[index] is not IDictionary<object, object> boneDict
+                || !TryFindObject(ReadDictString(boneDict, YamlObjectKey), objectsByGuid, objectsByLocalId, out GameObject? bone)
+                || bone is null
+                || !TryReadMatrix(inverseValues[index], out Matrix4x4 bindPoseInverse))
+            {
+                return null;
+            }
+
+            skeleton.AddBone(bone, bindPoseInverse);
+        }
+
+        if (ReadDictValue(rawDict, nameof(Skeleton.RootBone)) is IDictionary<object, object> rootDict
+            && TryFindObject(ReadDictString(rootDict, YamlObjectKey), objectsByGuid, objectsByLocalId, out GameObject? root)
+            && root is not null)
+        {
+            skeleton.RootBone = root;
+        }
+
+        return skeleton;
+    }
+
+    private static bool TryFindObject(
+        string? objectKey,
+        IReadOnlyDictionary<Guid, GameObject>? objectsByGuid,
+        IReadOnlyDictionary<int, GameObject>? objectsByLocalId,
+        out GameObject? found)
+    {
+        found = null;
+
+        if (string.IsNullOrWhiteSpace(objectKey))
+        {
+            return false;
+        }
+
+        if (Guid.TryParse(objectKey, out Guid guidId) && objectsByGuid is not null)
+        {
+            objectsByGuid.TryGetValue(guidId, out found);
+        }
+        else if (int.TryParse(objectKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out int localId)
+                 && objectsByLocalId is not null)
+        {
+            objectsByLocalId.TryGetValue(localId, out found);
+        }
+
+        return found is not null;
+    }
+
+    /// <summary>One bind-pose inverse: a YAML sequence of 16 floats in M11..M44 order.</summary>
+    private static bool TryReadMatrix(object? value, out Matrix4x4 matrix)
+    {
+        matrix = default;
+
+        if (value is not IReadOnlyList<object> values || values.Count != 16)
+        {
+            return false;
+        }
+
+        float[] floats = new float[16];
+        for (int index = 0; index < 16; index++)
+        {
+            if (values[index] is null or not IConvertible)
+            {
+                return false;
+            }
+
+            floats[index] = Convert.ToSingle(values[index], CultureInfo.InvariantCulture);
+        }
+
+        matrix = new Matrix4x4(
+            floats[0], floats[1], floats[2], floats[3],
+            floats[4], floats[5], floats[6], floats[7],
+            floats[8], floats[9], floats[10], floats[11],
+            floats[12], floats[13], floats[14], floats[15]);
+
+        return true;
+    }
+
+    private static object? ReadDictValue(IDictionary<object, object> dict, string key)
+    {
+        foreach (KeyValuePair<object, object> kvp in dict)
+        {
+            if (string.Equals(kvp.Key?.ToString(), key, StringComparison.OrdinalIgnoreCase))
+            {
+                return kvp.Value;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -646,6 +988,36 @@ public static class ObjectReferenceResolver
 
                         tokens.Add(FormatToken(asset));
                         labels.Add(FormatDisplayLabel(asset, targetType));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Unreadable directory: leave None only.
+                }
+            }
+
+            return (tokens, labels);
+        }
+
+        if (targetType == typeof(AnimationClip)
+            || targetType == typeof(AnimatorController)
+            || targetType == typeof(Avatar))
+        {
+            string extension = targetType == typeof(AnimationClip)
+                ? ".anim"
+                : targetType == typeof(AnimatorController) ? ".controller" : ".avatar";
+            string? root = !string.IsNullOrWhiteSpace(projectRoot) ? projectRoot : ProjectFiles.ProjectRoot;
+
+            if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
+            {
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(root, "*" + extension, SearchOption.AllDirectories)
+                                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+                    {
+                        string guid = AssetMeta.TryGet(file, out string found) ? found : string.Empty;
+                        tokens.Add($"{AssetPrefix}{guid}|{file}|{targetType.Name}");
+                        labels.Add(Path.GetFileName(file));
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

@@ -36,13 +36,21 @@ public static class AnimatorControllerAsset
         AssetMeta.GetOrCreate(filePath);
     }
 
-    /// <summary>Reads a controller from a <c>.controller</c> file.</summary>
+    /// <summary>Reads a controller from a <c>.controller</c> file, stamping the file's identity onto it.</summary>
     public static AnimatorController Load(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
         ControllerDocument document = Deserializer.Deserialize<ControllerDocument>(File.ReadAllText(filePath));
-        return document.Build();
+        AnimatorController controller = document.Build();
+        controller.AssetPath = filePath;
+
+        if (AssetMeta.TryGet(filePath, out string guid))
+        {
+            controller.AssetGuid = guid;
+        }
+
+        return controller;
     }
 }
 

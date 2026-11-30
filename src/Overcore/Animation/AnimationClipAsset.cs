@@ -32,13 +32,21 @@ public static class AnimationClipAsset
         AssetMeta.GetOrCreate(filePath);
     }
 
-    /// <summary>Reads a clip from an <c>.anim</c> file.</summary>
+    /// <summary>Reads a clip from an <c>.anim</c> file, stamping the file's identity onto the clip.</summary>
     public static AnimationClip Load(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
 
         ClipDocument document = Deserializer.Deserialize<ClipDocument>(File.ReadAllText(filePath));
-        return document.Build();
+        AnimationClip clip = document.Build();
+        clip.AssetPath = filePath;
+
+        if (AssetMeta.TryGet(filePath, out string guid))
+        {
+            clip.AssetGuid = guid;
+        }
+
+        return clip;
     }
 }
 

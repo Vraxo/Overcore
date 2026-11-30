@@ -312,9 +312,9 @@ translation becomes the straight line to the target, prorated over the window, l
 
 ## 9. Honest gaps
 
-- **Increments 1–7 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
-  auto-mapping, root motion, the IK pass, the importer/editor wiring, and the `.controller`/`.anim` files.** §8 is
-  a status now, not just a contract.
+- **Increments 1–9 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
+  auto-mapping, root motion, the IK pass, the importer/editor wiring, the `.controller`/`.anim`/`.skeletons.yaml`
+  files, and the scene-side asset links.** §8 is a status now, not just a contract.
 - **Muscle values are Overcore's quarter-turn unit**, not Mecanim's internal muscle normalization — deliberate:
   the mapping is documented and invertible where Mecanim's is opaque. A clip muscle-mapped on one machine means
   the same angles on another.
@@ -422,6 +422,7 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/Inspector/AvatarMappingEditor.cs`, `AvatarMappingInspector.cs` |
 | ✔ IK solvers, foot planting, motion warping, twist distribution | `src/Overcore/Animation/TwoBoneIK.cs`, `TwistDistribution.cs`, `Animator.cs` |
 | ✔ The `.controller`, `.anim` and `.skeletons.yaml` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `SkeletonAsset.cs`, `SkeletonData.cs`, `src/Overcore/Rendering/ModelImporter.cs` (`WriteAssets`) |
+| ✔ Scene-side asset links — clips/controllers/avatars by guid, skeleton bones by object id | `src/Overcore/Scenes/ObjectReferenceResolver.cs`, `SceneLoader.cs`, `ComponentDeserializer.cs` |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
 | ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
@@ -430,3 +431,4 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ Import auto-mapping and the mapping editor | `tests/Overcore.Tests/Rendering/ModelImporterHumanoidTests.cs`, `tests/OvercoreEditor.Tests/Editor/AvatarMappingEditorTests.cs` |
 | ✔ The `.anim`/`.controller` files: round-trips and the documented shape | `tests/Overcore.Tests/Animation/AnimationAssetTests.cs` |
 | ✔ The skeletons export, path binding, and re-import keeping guids | `tests/Overcore.Tests/Animation/SkeletonAssetTests.cs`, `tests/Overcore.Tests/Rendering/ModelImporterAssetTests.cs` |
+| ✔ The scene-side links: round-trips by guid and object id, guids kept on re-save, missing files | `tests/Overcore.Tests/Scenes/AnimationAssetReferenceTests.cs` |
