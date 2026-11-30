@@ -18,10 +18,12 @@ public class InspectorResetMarkupTests
         // The attribute keeps the code transition it is written with, so each value reads "@(CanEdit && ...".
         List<string> parameters = [.. markup.Split("ResetButton CanReset=\"@").Skip(1)];
 
-        parameters.Should().HaveCount(2, "a transform row and a property each have one arrow");
+        parameters.Should().HaveCount(3, "a transform row, a component property and an asset property each have one arrow");
         parameters.Should().OnlyContain(
-            parameter => parameter.StartsWith("(CanEdit && ResetState(", StringComparison.Ordinal),
-            "every reset button shows the click's own answer until the scene confirms it");
+            parameter => parameter.StartsWith("(CanEdit && ResetState(", StringComparison.Ordinal)
+                || parameter.StartsWith("(CanEdit && property.CanReset)", StringComparison.Ordinal),
+            "scene edits show the click's own answer until the scene confirms it; asset edits " +
+            "are plain commands, so their arrow reads the snapshot and the field rebuilds from it");
     }
 
     [Fact]
