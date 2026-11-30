@@ -47,6 +47,7 @@ public class Animator : Component
     private Quaternion _previousRootRotation = Quaternion.Identity;
 
     private readonly Dictionary<AvatarIKGoal, PlantedFoot> _plantedFeet = [];
+    private readonly List<IKFrameBone> _ikFrameBones = [];
     private Vector3 _warpTarget;
     private float _warpRemaining;
 
@@ -55,6 +56,8 @@ public class Animator : Component
     private readonly record struct IKHintState(Vector3 Position, float Weight);
 
     private readonly record struct PlantedFoot(Vector3 Position);
+
+    private readonly record struct IKFrameBone(Transform Bone, Vector3 Position, Quaternion Rotation, Vector3 Scale);
 
     /// <summary>The controller to play, or null for an Animator that writes nothing.</summary>
     public AnimatorController? Controller
@@ -227,6 +230,9 @@ public class Animator : Component
     /// <param name="deltaTime">Seconds since the previous frame, in the unit <see cref="UpdateMode"/> asks for.</param>
     public void Advance(float deltaTime)
     {
+        // Last frame's IK wrote the skeleton for its frame; the animation owns it again from the base up.
+        RestoreIKFrame();
+
         AnimatorController? controller = Controller;
 
         if (controller is null || GameObject is null || !IsActive || !Enabled)
@@ -575,6 +581,7 @@ public class Animator : Component
             return;
         }
 
+        CaptureIKFrame(avatar);
         DropPelvisToPlantedFeet(avatar);
 
         foreach (AvatarIKGoal goal in Enum.GetValues<AvatarIKGoal>())
@@ -638,6 +645,37 @@ public class Animator : Component
         }
 
         return state;
+    }
+
+    /// <summary>
+    /// Records the skeleton as the pass found it. The pass lives for its frame and the animation re-evaluates
+    /// over it next frame — Mecanim's post-process semantics — so its writes must never feed the baseline.
+    /// </summary>
+    private void CaptureIKFrame(Avatar avatar)
+    {
+        _ikFrameBones.Clear();
+
+        foreach (HumanBodyBones bone in Enum.GetValues<HumanBodyBones>())
+        {
+            if (avatar.TryGetSkeletonPath(bone, out string path)
+                && AnimationPose.Resolve(Transform, path) is { } transform)
+            {
+                _ikFrameBones.Add(new IKFrameBone(transform, transform.Position, transform.Rotation, transform.Scale));
+            }
+        }
+    }
+
+    /// <summary>Hands the skeleton back to the animation: every bone last frame's pass touched, as it found it.</summary>
+    private void RestoreIKFrame()
+    {
+        foreach (IKFrameBone saved in _ikFrameBones)
+        {
+            saved.Bone.Position = saved.Position;
+            saved.Bone.Rotation = saved.Rotation;
+            saved.Bone.Scale = saved.Scale;
+        }
+
+        _ikFrameBones.Clear();
     }
 
     /// <summary>The weighted hint steering a goal's bend plane, when its script set one.</summary>
@@ -930,6 +968,7 @@ public class Animator : Component
         _ikGoals.Clear();
         _ikHints.Clear();
         _plantedFeet.Clear();
+        _ikFrameBones.Clear();
         _warpRemaining = 0f;
         _hasRootHistory = false;
         DeltaPosition = Vector3.Zero;
