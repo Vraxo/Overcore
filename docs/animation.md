@@ -529,7 +529,8 @@ Three things this increment does **not** do, named so they are not mistaken for 
 
 - **No Avatar, no humanoid rig, no retargeting, no IK.** A humanoid clip authored for one skeleton does not fit another.
   This is the largest omission and the one that most clearly bounds "fully reverse engineered": generic (non-humanoid)
-  animation only.
+  animation only. The humanoid layer is now being built as its own contract — [`avatar.md`](avatar.md) — whose first
+  increment (the description and the trait tables) has landed; retargeting has not.
 - **No root motion.** `applyRootMotion` is accepted and ignored; a walk cycle slides on the spot until a script drives
   the transform.
 - **Four influences per vertex.** Extra weights are dropped and re-normalized (§3.2).
