@@ -1,4 +1,4 @@
-﻿using OpenTK.Graphics.OpenGL4;
+using OpenTK.Graphics.OpenGL4;
 using StbImageSharp;
 
 namespace OvercoreEditor;
@@ -8,6 +8,7 @@ public class EditorTextureManager : IDisposable
     private readonly Dictionary<string, int> _textures = [];
     public static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga" };
     public static readonly string[] PrefabExtensions = { ".prefab" };
+    public static readonly string[] AssetExtensions = { ".asset" };
     public static readonly string[] MeshExtensions = { ".obj", ".gltf", ".glb", ".fbx", ".dae" };
 
     public void LoadTexture(string key, string path)
@@ -50,6 +51,11 @@ public class EditorTextureManager : IDisposable
         if (PrefabExtensions.Contains(extension))
         {
             return GetTexture("Prefab");
+        }
+
+        if (AssetExtensions.Contains(extension))
+        {
+            return GetTexture("Script");
         }
 
         if (ImageExtensions.Contains(extension))

@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.OpenTK;
@@ -153,7 +153,16 @@ public abstract class Engine
                 count++;
             }
 
-            Logger.Info($"[Engine] Automatically loaded {count} scripts from GameScripts.dll");
+            var soTypes = asm.GetTypes().Where(t => typeof(ScriptableObject).IsAssignableFrom(t) && !t.IsAbstract);
+            int soCount = 0;
+
+            foreach (var type in soTypes)
+            {
+                ScriptableObjectRegistry.Register(type);
+                soCount++;
+            }
+
+            Logger.Info($"[Engine] Automatically loaded {count} scripts and {soCount} data assets from GameScripts.dll");
         }
         catch (Exception ex)
         {

@@ -46,6 +46,7 @@ public sealed class EditorSession : Engine, IDisposable
     private float _spinAngle;
     private volatile bool _stopRequested;
     private volatile string? _rendererInfo;
+    private volatile string? _selectedAssetPath;
     private long _frameNumber;
     private int _playRequest = NoPlayRequest;
     private int _scriptReloadRequested;
@@ -54,8 +55,19 @@ public sealed class EditorSession : Engine, IDisposable
     private AssemblyLoadContext _scriptContext = NewScriptContext();
     private readonly ProjectScriptWatcher? _scriptWatcher;
     private readonly List<Type> _scriptTypes = [];
+    private readonly List<Type> _scriptableObjectTypes = [];
     private IReadOnlyList<ComponentCatalog.Entry> _scriptComponents = [];
     private volatile string? _sceneNotice;
+
+    /// <summary>
+    /// The project-relative path of the data asset the inspector has open for editing: the UI writes it,
+    /// and the render thread reads it when it takes a snapshot, the way it reads every other UI request.
+    /// </summary>
+    public string? SelectedAssetPath
+    {
+        get => Volatile.Read(ref _selectedAssetPath);
+        set => Volatile.Write(ref _selectedAssetPath, value);
+    }
     private readonly ViewportCameraController _camera = new();
 
     private GameObject? _cameraOwner;
@@ -136,6 +148,9 @@ public sealed class EditorSession : Engine, IDisposable
     /// </summary>
     public IReadOnlyList<Type> ScriptTypes => _scriptTypes;
 
+    /// <summary>The project's data-asset types, compiled with the scripts: the types a <c>.asset</c> file may name.</summary>
+    public IReadOnlyList<Type> ScriptableObjectTypes => _scriptableObjectTypes;
+
     /// <summary>
     /// The same types as Add Component menu entries, named the way the menu names them. Empty until a session has
     /// compiled the project's scripts.
@@ -175,6 +190,9 @@ public sealed class EditorSession : Engine, IDisposable
     public IReadOnlyList<ComponentCatalog.Entry> ReloadProjectScripts()
     {
         _scriptTypes.Clear();
+        _scriptableObjectTypes.Clear();
+        ScriptableObjectRegistry.Clear();
+        ScriptableObjectAsset.ClearCache();
         _scriptComponents = [];
         _scriptContext = NewScriptContext();
 
@@ -262,7 +280,13 @@ public sealed class EditorSession : Engine, IDisposable
             _scriptTypes.Add(type);
         }
 
-        if (_scriptTypes.Count == 0)
+        foreach (Type type in result.ScriptableObjectTypes ?? [])
+        {
+            ScriptableObjectRegistry.Register(type);
+            _scriptableObjectTypes.Add(type);
+        }
+
+        if (_scriptTypes.Count == 0 && _scriptableObjectTypes.Count == 0)
         {
             return true;
         }
@@ -895,7 +919,18 @@ public sealed class EditorSession : Engine, IDisposable
         // from its source without ever reading a file on the UI thread.
         _prefabSources ??= new PrefabSourceIndex(SceneLoader.LoadPrefab, _scene.ProjectRoot);
 
+        // The selected data asset rides along the same way: its values are read here, on the thread that
+        // owns the instance the edit commands write into, so the inspector never reflects over it.
+        ScriptableObjectSnapshot? selectedAsset = null;
+        if (SelectedAssetPath is { } assetPath && _scene.ProjectRoot is { } assetRoot)
+        {
+            selectedAsset = ScriptableObjectAsset.FromPath(assetPath, assetRoot).Load() is { } asset
+                ? ScriptableObjectSnapshotBuilder.Build(asset, assetPath)
+                : null;
+        }
+
         _snapshotSink.PublishScene(
-            SceneSnapshotBuilder.Build(SceneManager.ActiveScene, _frameNumber, DateTimeOffset.UtcNow, _prefabSources));
+            SceneSnapshotBuilder.Build(SceneManager.ActiveScene, _frameNumber, DateTimeOffset.UtcNow, _prefabSources,
+                SelectedAssetPath, selectedAsset));
     }
 }

@@ -373,6 +373,75 @@ public sealed partial class EditorHostService : IDisposable
         return Enqueue(new RedoCommand(), "redo");
     }
 
+    /// <summary>Creates a new data asset from the Create menu.</summary>
+    /// <param name="menuPath">The Create-menu path, e.g. <c>"Items/Weapon"</c>.</param>
+    /// <param name="relativePath">Where the asset goes, project-relative.</param>
+    /// <returns>False when no session is running to apply it.</returns>
+    public bool CreateScriptableObject(string menuPath, string relativePath) =>
+        Enqueue(new CreateScriptableObjectCommand(menuPath, relativePath), "create " + menuPath);
+
+    /// <summary>
+    /// Writes one property of a data asset from the inspector's text, as a step of its own: a click, a
+    /// keystroke, or a menu edit begins a new undo step.
+    /// </summary>
+    /// <param name="assetPath">The project-relative path of the <c>.asset</c> file.</param>
+    /// <param name="propertyName">The property's name.</param>
+    /// <param name="text">The new value, in the inspector's text format.</param>
+    /// <returns>False when no session is running to apply it.</returns>
+    public bool SetScriptableObjectProperty(string assetPath, string propertyName, string text)
+    {
+        // A field that is no longer being dragged starts its own step.
+        EndLiveEdit();
+
+        return Enqueue(
+            new SetScriptableObjectPropertyCommand(assetPath, propertyName, text),
+            $"set {assetPath}.{propertyName}");
+    }
+
+    /// <summary>
+    /// Writes one property of a data asset while the author drags it. Consecutive calls for the same
+    /// property feed a single command, so the asset follows the pointer every frame while the whole
+    /// drag stays one undo step. The panel calls <see cref="EndLiveEdit"/> when a drag begins, so each
+    /// drag, and each typed value, keeps its own step.
+    /// </summary>
+    /// <param name="assetPath">The project-relative path of the <c>.asset</c> file.</param>
+    /// <param name="propertyName">The property's name.</param>
+    /// <param name="text">The value the pointer is on, in the inspector's text format.</param>
+    /// <returns>False when no session is running to apply it.</returns>
+    public bool SetScriptableObjectPropertyLive(string assetPath, string propertyName, string text)
+    {
+        EditorSessionHost? host = _session;
+
+        if (host is null)
+        {
+            WriteLog("[editor] cannot set a property: no session is running.", LogLevel.Warning);
+            return false;
+        }
+
+        string key = $"asset:{assetPath}:{propertyName}";
+
+        if (_liveCommand is SetScriptableObjectPropertyCommand live && String.Equals(_liveKey, key, StringComparison.Ordinal))
+        {
+            live.Text = text;
+            host.Enqueue(live);
+            return true;
+        }
+
+        SetScriptableObjectPropertyCommand command = new(assetPath, propertyName, text);
+
+        _liveKey = key;
+        _liveCommand = command;
+        host.Enqueue(command);
+
+        return true;
+    }
+
+    /// <summary>Writes a data asset's live values back to its file.</summary>
+    /// <param name="assetPath">The project-relative path of the <c>.asset</c> file.</param>
+    /// <returns>False when no session is running to apply it.</returns>
+    public bool SaveScriptableObject(string assetPath) =>
+        Enqueue(new SaveScriptableObjectCommand(assetPath), "save " + assetPath);
+
     /// <summary>Hands an edit to the render thread, or says why it could not.</summary>
     private bool Enqueue(OvercoreEditorSession.Host.IEditorCommand command, string action, Action<long>? completed = null)
     {

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
+using Overcore.Components;
 using Overcore.Projects;
 using OvercoreEditorPhotino;
 using OvercoreEditorPhotino.Components;
@@ -167,6 +168,11 @@ public partial class ContentBrowserPanel
         !entry.IsDirectory
         && Path.GetExtension(entry.Name).Equals(".prefab", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A data asset: the tile and the menu offer editing it in the inspector.</summary>
+    private static bool IsAsset(Entry entry) =>
+        !entry.IsDirectory
+        && Path.GetExtension(entry.Name).Equals(".asset", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The name, plus what the preview found in the file.</summary>
     private string EntryTitle(Entry entry)
     {
@@ -261,6 +267,23 @@ public partial class ContentBrowserPanel
             // honest thing it can: add one to the scene.
             Host.InstantiatePrefab(entry.FullPath);
         }
+        else if (IsAsset(entry))
+        {
+            // Opening a data asset takes the inspector with it: the scene selection gives way to it.
+            Selection.Select(null);
+            Host.SelectAsset(ToProjectRelative(entry.FullPath));
+        }
+    }
+
+    private string ToProjectRelative(string fullPath)
+    {
+        string? root = Host.ProjectRoot;
+        if (root is null)
+        {
+            return fullPath;
+        }
+
+        return Path.GetRelativePath(root, fullPath).Replace(Path.DirectorySeparatorChar, '/');
     }
 
     private void GoBack()
@@ -296,6 +319,35 @@ public partial class ContentBrowserPanel
         Host.InstantiatePrefab(entry.FullPath);
     }
 
+    /// <summary>Creates a new data asset of the chosen type in the folder the menu was opened in.</summary>
+    private void CreateAssetFromMenu(ScriptableObjectCatalog.Entry assetEntry)
+    {
+        string? folder = _menuDirectory ?? Host.ProjectRoot;
+        if (folder is null)
+        {
+            return;
+        }
+
+        CloseMenu();
+
+        string name = ProjectFileName.Available(folder, assetEntry.FileName, ".asset");
+        string relative = ProjectFileName.Describe(Path.Combine(folder, name), Host.ProjectRoot);
+
+        Host.CreateScriptableObject(assetEntry.MenuPath, relative);
+
+        // A new asset opens in the inspector the way it does in Unity: the scene selection gives way to it.
+        Selection.Select(null);
+        Host.SelectAsset(relative);
+
+        if (!IsSameFolder(folder, _currentDirectory))
+        {
+            _currentDirectory = folder;
+        }
+
+        Refresh();
+        _selectedPath = Path.Combine(folder, name);
+    }
+
     private static RenderFragment Glyph(Entry entry)
     {
         string extension = Path.GetExtension(entry.Name).ToLowerInvariant();
@@ -308,6 +360,7 @@ public partial class ContentBrowserPanel
                     "M2 3.2h12v9.6H2zm1.2 1.2v5.2l2.6-2.6 2.2 2.2 2.4-2.9 2.4 2.6V4.4z",
                 ".yaml" or ".yml" => "M3 2.4h7l3 3v8.2H3zm1.2 3.4h6.6M4.2 8h6.6M4.2 9.8h4.4",
                 ".prefab" => "M8 1.8 13.4 4.6v6.8L8 14.2 2.6 11.4V4.6zm0 2.8v6.8m-5.4-9.6L8 7.4l5.4-2.8",
+                ".asset" => "M8 1.8l4.5 2.6v7.2L8 14.2l-4.5-2.6V4.4zm0 2.6v7.2M3.5 4.4L8 7l4.5-2.6",
                 ".wav" or ".ogg" or ".mp3" => "M6 2.6v8.1a1.7 1.7 0 1 0 1.4 1.7V6.2l5-1.1v5.6a1.7 1.7 0 1 0 1.4 1.7V2.2z",
                 _ => "M3.2 2h6.2l3.4 3.4V14H3.2zm1.2 3.2h6.4M4.4 7.4h6.4M4.4 9.6h4.6"
             };

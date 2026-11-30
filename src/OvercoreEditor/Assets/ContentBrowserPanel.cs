@@ -1,3 +1,4 @@
+using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Utils;
@@ -53,9 +54,53 @@ public class ContentBrowserPanel : IDisposable
 
         DrawHeader();
         DrawGrid();
+        DrawCreateMenu();
         DrawDropTarget();
 
         ImGui.End();
+    }
+
+    private void DrawCreateMenu()
+    {
+        if (!ImGui.BeginPopupContextWindow("ContentBrowserCreate"))
+        {
+            return;
+        }
+
+        var assetTypes = _editor.ScriptManager.AvailableScriptableObjectTypes;
+        if (assetTypes.Count == 0)
+        {
+            ImGui.TextDisabled("No data assets (compile a ScriptableObject first)");
+        }
+        else if (ImGui.BeginMenu("Create > ScriptableObject"))
+        {
+            foreach (ScriptableObjectCatalog.Entry entry in ScriptableObjectCatalog.ForAssetTypes(assetTypes))
+            {
+                if (ImGui.MenuItem(entry.MenuPath))
+                {
+                    string fileName = entry.FileName;
+                    string path = Path.Combine(_currentDirectory, fileName + ScriptableObjectAsset.Extension);
+                    int suffix = 1;
+                    while (File.Exists(path))
+                    {
+                        path = Path.Combine(_currentDirectory, $"{fileName} {suffix}" + ScriptableObjectAsset.Extension);
+                        suffix++;
+                    }
+
+                    string? projectRoot = _editor.ProjectManager.CurrentProject?.RootPath;
+                    string relative = projectRoot is not null
+                        ? Path.GetRelativePath(projectRoot, path).Replace('\\', '/')
+                        : path;
+
+                    ScriptableObjectAsset.Create(entry.AssetType, relative, projectRoot);
+                    ImGui.CloseCurrentPopup();
+                }
+            }
+
+            ImGui.EndMenu();
+        }
+
+        ImGui.EndPopup();
     }
 
     private void DrawHeader()
@@ -186,6 +231,11 @@ public class ContentBrowserPanel : IDisposable
             return EditorConstants.DragDropPayloads.Prefab;
         }
 
+        if (EditorTextureManager.AssetExtensions.Contains(ext))
+        {
+            return EditorConstants.DragDropPayloads.Asset;
+        }
+
         if (EditorTextureManager.MeshExtensions.Contains(ext))
         {
             return EditorConstants.DragDropPayloads.Mesh;
@@ -208,6 +258,10 @@ public class ContentBrowserPanel : IDisposable
         else if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
         {
             _editor.SceneOperations.LoadSceneFromFile(path);
+        }
+        else if (path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
+        {
+            _editor.SelectAsset(path);
         }
     }
 

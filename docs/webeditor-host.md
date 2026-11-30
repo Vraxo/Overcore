@@ -226,7 +226,7 @@ in `wwwroot/css/` — `theme.css`, `launcher.css`, `editor-chrome.css`, `widgets
 | Dockspace: left `Hierarchy` 20%, middle `Viewport` 72% + bottom tabs 28%, right `Inspector` 24% | `.dockspace` CSS grid with the same proportions; `Components/HierarchyPanel.razor`, `ViewportPanel.razor`, `ContentBrowserPanel.razor` / `ConsolePanel.razor` as the two bottom tabs, `InspectorPanel.razor` |
 | `ViewportToolbar` — `Options` popup | same `Options` popup in `ViewportPanel`; **Show Grid** is a checkable item that turns the renderer's grid on and off (see [Flying the camera](#flying-the-camera)) |
 | `ConsolePanel` — Clear, Auto-scroll, coloured levels | `ConsolePanel.razor` over `EditorHostService.LogEntries` |
-| `ContentBrowserPanel` — `<- Back`, `Path: Project/…`, icon grid | `ContentBrowserPanel.razor`, a listing of the open project folder; scene tiles carry a preview and open the scene on double-click, prefab tiles add one to the scene (see [prefabs.md](prefabs.md)), and right-clicking creates files (see [Making things in the browser](#making-things-in-the-browser)) |
+| `ContentBrowserPanel` — `<- Back`, `Path: Project/…`, icon grid | `ContentBrowserPanel.razor`, a listing of the open project folder; scene tiles carry a preview and open the scene on double-click, prefab tiles add one to the scene (see [prefabs.md](prefabs.md)), `.asset` tiles open the data asset in the inspector (see [scriptable-objects.md](scriptable-objects.md)), and right-clicking creates files (see [Making things in the browser](#making-things-in-the-browser)) |
 | Theme: `ImGuiTheme.Apply(EditorTheme)` | the same `EditorTheme`, applied as `--theme-*` tokens (see [themes.md](themes.md)) |
 
 Colors come from the engine's own palette rather than an approximation of it — see
@@ -368,6 +368,9 @@ Where a thing may be written is the engine's rule, not a preference:
   dialog carries a **Lua / C#** row, because the two make different things: a Lua file the engine reads when the
   scene runs, or a C# file compiled into a component that can be attached straight away.
 - **Folders** go anywhere inside the project, and hold nothing of their own.
+- **Data assets** — one row per compiled `[CreateAssetMenu]` type, named `New <MenuPath>…` — write a
+  `.asset` file into the folder the menu was opened in (see [scriptable-objects.md](scriptable-objects.md)).
+  A new asset opens in the inspector straight away.
 
 The name rules are one set for all of them (`ProjectFileName`): trimmed, no path separators, and none of the
 characters Windows refuses, whatever the platform the editor is running on — a project is usually committed and
@@ -439,7 +442,7 @@ to the render thread while the panels render from published snapshots:
 
 | Step | Where |
 | :--- | :--- |
-| The panel queues a command — `AddComponentCommand`, `AddScriptCommand`, `SetPropertyCommand`, `SetTransformCommand`, `RenameObjectCommand`, `UndoCommand`, `RedoCommand` | `InspectorPanel.razor` / `MenuBar.razor` → `EditorHostService` → `EditorSessionHost.Enqueue` |
+| The panel queues a command — `AddComponentCommand`, `AddScriptCommand`, `SetPropertyCommand`, `SetTransformCommand`, `RenameObjectCommand`, `UndoCommand`, `RedoCommand`, and, for an open data asset, `CreateScriptableObjectCommand`, `SetScriptableObjectPropertyCommand`, `SaveScriptableObjectCommand` | `InspectorPanel.razor` / `MenuBar.razor` → `EditorHostService` → `EditorSessionHost.Enqueue` |
 | A dragged number queues **the same** command again every frame, so the scene moves with the pointer while the edit stays one step | `EditorHostService.SetPropertyLive` / `SetTransformLive` |
 | The render thread drains the queue at the top of the frame, before it captures the frame | `EditorSession.ExecuteCommands` → `EditorCommandDispatcher.Drain` |
 | The command edits the live scene, marks it dirty and records itself on the history — a fed command records and logs on its first effective run only | `IEditorCommand.Execute(EditorCommandContext)` |

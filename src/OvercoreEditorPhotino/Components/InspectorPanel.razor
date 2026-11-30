@@ -18,7 +18,203 @@
     </header>
 
     <div class="panel-body inspector-body">
-        @if (SelectedNode is not SceneNodeSnapshot node)
+        @if (Host.SelectedAssetPath is not null)
+        {
+            @* A data asset is open: the inspector shows its properties instead of the selected object. *@
+            @if (Store.Current?.SelectedAsset is ScriptableObjectSnapshot asset)
+            {
+                string assetKey = "asset:" + asset.AssetPath;
+                string nameKey = assetKey + ":name";
+
+                <div class="inspector-object">
+                    <i class="fa-solid fa-database inspector-object-icon component-icon-purple" aria-hidden="true"></i>
+                    <input type="text"
+                           class="imgui-input inspector-name"
+                           value="@asset.Name" disabled="@(!CanEdit)"
+                           @key="KeyFor(nameKey)" aria-label="Asset name" title="Rename this asset"
+                           @onchange="e => RenameAsset(asset, e.Value?.ToString())" />
+                </div>
+
+                <div class="inspector-section">
+                    <div class="inspector-section-header">
+                        <i class="fa-solid fa-database inspector-section-icon component-icon-purple"
+                           aria-hidden="true"></i>
+                        <span class="inspector-section-name" title="@asset.TypeName">@DisplayName(asset.TypeName)</span>
+                        <button type="button" class="imgui-button asset-header-button" disabled="@(!CanEdit)"
+                                title="Write the live values back to the asset file"
+                                @onclick="() => SaveAsset(asset)">Save</button>
+                        <button type="button" class="imgui-button asset-header-button"
+                                title="Close and go back to the scene inspector"
+                                @onclick="CloseAsset">Close</button>
+                    </div>
+
+                    <div class="inspector-section-body">
+                        <p class="inspector-muted asset-path" title="@asset.AssetPath">@asset.AssetPath</p>
+
+                        @if (asset.Properties.Count == 0)
+                        {
+                            <p class="inspector-muted">Nothing on this asset is editable.</p>
+                        }
+                        else
+                        {
+                            @foreach (PropertySnapshot property in asset.Properties)
+                            {
+                                string propertyKey = assetKey + ":" + property.Name;
+                                // Built here: an attribute cannot hold a C# string literal of its own.
+                                string sliderKey = propertyKey + ".slider";
+                                string swatchKey = propertyKey + ".swatch";
+                                string propertyTitle = DisplayName(property.Name);
+
+                                <div class="prop-row">
+                                    <span class="prop-label" title="@property.Name">@propertyTitle</span>
+
+                                    <div class="prop-value @(property.Kind == PropertyKind.Boolean ? "prop-value-check" : null)">
+                                        @switch (property.Kind)
+                                        {
+                                            case PropertyKind.Boolean:
+                                                <input type="checkbox" class="imgui-check" checked="@property.IsOn"
+                                                       disabled="@(!CanEdit)" aria-label="@propertyTitle"
+                                                       @key="KeyFor(propertyKey)"
+                                                       @onchange="e => OnAssetPropertyChanged(asset, property, e.Value?.ToString())" />
+                                                break;
+
+                                            case PropertyKind.Choice:
+                                                <select class="imgui-input imgui-select" disabled="@(!CanEdit)"
+                                                        aria-label="@propertyTitle" @key="KeyFor(propertyKey)"
+                                                        @onchange="e => OnAssetPropertyChanged(asset, property, e.Value?.ToString())">
+                                                    @foreach (string choice in property.Choices)
+                                                    {
+                                                        <option value="@choice" selected="@(choice == property.Text)">@choice</option>
+                                                    }
+                                                </select>
+                                                break;
+
+                                            case PropertyKind.Number:
+                                                @if (property.HasBoundedRange && property.Minimum is float minimum
+                                                     && property.Maximum is float maximum)
+                                                {
+                                                    <input type="range" class="imgui-slider" disabled="@(!CanEdit)"
+                                                           aria-label="@propertyTitle" @key="KeyFor(sliderKey)"
+                                                           min="@Format(minimum)" max="@Format(maximum)" step="any"
+                                                           value="@DisplayAxisText(propertyKey, property, 0)"
+                                                           @oninput="e => OnAssetPropertyChangedLive(asset, property, e.Value?.ToString())"
+                                                           @onchange="EndLiveEdit" />
+                                                }
+                                                <input type="text" class="imgui-input drag-number"
+                                                       value="@DisplayText(propertyKey, property)"
+                                                       data-value="@property.Text"
+                                                       data-speed="@Format(property.DragSpeed)"
+                                                       data-min="@RangeText(property.Minimum)"
+                                                       data-max="@RangeText(property.Maximum)"
+                                                       @key="KeyFor(propertyKey)"
+                                                       disabled="@(!CanEdit)" aria-label="@propertyTitle"
+                                                       @onchange="e => OnAssetPropertyChangedLive(asset, property, e.Value?.ToString())"
+                                                       @oninput="EndLiveEdit"
+                                                       @onblur="() => Blurred(propertyKey)" />
+                                                break;
+
+                                            case PropertyKind.Integer:
+                                                <input type="text" class="imgui-input drag-number"
+                                                       value="@DisplayText(propertyKey, property)"
+                                                       data-value="@property.Text"
+                                                       data-speed="@Format(property.DragSpeed)"
+                                                       data-integer="true"
+                                                       data-min="@RangeText(property.Minimum)"
+                                                       data-max="@RangeText(property.Maximum)"
+                                                       @key="KeyFor(propertyKey)"
+                                                       disabled="@(!CanEdit)" aria-label="@propertyTitle"
+                                                       @onchange="e => OnAssetPropertyChangedLive(asset, property, e.Value?.ToString())"
+                                                       @oninput="EndLiveEdit"
+                                                       @onblur="() => Blurred(propertyKey)" />
+                                                break;
+
+                                            case PropertyKind.Text:
+                                                <input type="text" class="imgui-input" value="@DisplayText(propertyKey, property)"
+                                                       @key="KeyFor(propertyKey)"
+                                                       disabled="@(!CanEdit)" aria-label="@propertyTitle"
+                                                       @onchange="e => OnAssetPropertyChanged(asset, property, e.Value?.ToString())" />
+                                                break;
+
+                                            case PropertyKind.Numbers:
+                                                <input type="text" class="imgui-input" value="@DisplayText(propertyKey, property)"
+                                                       placeholder="0.07, 0.2, 0.47"
+                                                       @key="KeyFor(propertyKey)"
+                                                       disabled="@(!CanEdit)" aria-label="@propertyTitle"
+                                                       @onchange="e => OnAssetPropertyChanged(asset, property, e.Value?.ToString())" />
+                                                break;
+
+                                            case PropertyKind.ObjectReference:
+                                                @* A reference is a pick from the project's assets: the tokens are the
+                                                   values, and the labels say what each points at. *@
+                                                <select class="imgui-input imgui-select" disabled="@(!CanEdit)"
+                                                        aria-label="@propertyTitle" @key="KeyFor(propertyKey)"
+                                                        @onchange="e => OnAssetPropertyChanged(asset, property, e.Value?.ToString())">
+                                                    @for (int choiceIndex = 0; choiceIndex < property.Choices.Count; choiceIndex++)
+                                                    {
+                                                        string token = property.Choices[choiceIndex];
+                                                        string label = property.ChoiceLabels is not null && choiceIndex < property.ChoiceLabels.Count
+                                                            ? property.ChoiceLabels[choiceIndex]
+                                                            : token;
+
+                                                        <option value="@token" selected="@(token == property.Text)">@label</option>
+                                                    }
+                                                </select>
+                                                break;
+
+                                            case PropertyKind.Vector2:
+                                            case PropertyKind.Vector3:
+                                            case PropertyKind.Vector4:
+                                                @if (property.IsColor && property.Kind == PropertyKind.Vector3)
+                                                {
+                                                    <input type="color" class="colour-swatch" disabled="@(!CanEdit)"
+                                                           aria-label="@propertyTitle" @key="KeyFor(swatchKey)"
+                                                           value="@DisplayHex(propertyKey, property)"
+                                                           @onchange="e => OnAssetColourChanged(asset, property, e.Value?.ToString())" />
+                                                }
+                                                <span class="prop-vec">
+                                                    @for (int axis = 0; axis < property.Components.Count; axis++)
+                                                    {
+                                                        string letter = Vector4Axes[axis];
+                                                        string axisClass = "vec-axis axis-" + letter.ToLowerInvariant();
+                                                        string fieldName = propertyTitle + " " + letter;
+                                                        string fieldKey = propertyKey + "." + letter;
+                                                        string floorBound = property.IsColor ? "0" : string.Empty;
+                                                        int axisIndex = axis;
+
+                                                        <span class="vec-cell">
+                                                            <span class="@axisClass" aria-hidden="true">@letter</span>
+                                                            <input type="text" class="imgui-input vec-field drag-number"
+                                                                   value="@DisplayAxisText(propertyKey, property, axis)"
+                                                                   data-value="@Format(property.Components[axis])"
+                                                                   data-speed="@Format(property.DragSpeed)"
+                                                                   data-min="@floorBound"
+                                                                   @key="KeyFor(fieldKey)" disabled="@(!CanEdit)"
+                                                                   aria-label="@fieldName"
+                                                                   @onchange="e => OnAssetVectorChangedLive(asset, property, axisIndex, e.Value?.ToString())"
+                                                                   @oninput="EndLiveEdit"
+                                                                   @onblur="() => Blurred(fieldKey)" />
+                                                        </span>
+                                                    }
+                                                </span>
+                                                break;
+                                        }
+                                    </div>
+
+                                    <ResetButton CanReset="@(CanEdit && property.CanReset)"
+                                                 Default="@property.DefaultText" Label="@propertyTitle"
+                                                 OnReset="() => ResetAssetProperty(asset, property)" />
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+            else
+            {
+                <p class="panel-empty">Loading @Host.SelectedAssetPath…</p>
+            }
+        }
+        else if (SelectedNode is not SceneNodeSnapshot node)
         {
             <p class="panel-empty">No object selected.</p>
         }

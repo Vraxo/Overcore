@@ -58,6 +58,22 @@ public sealed class PropertyDrawer
         {
             changed = DrawVector3(component, prop, (Vector3)currentValue);
         }
+        else if (prop.PropertyType == typeof(Vector4))
+        {
+            changed = DrawVector4(component, prop, (Vector4)currentValue);
+        }
+        else if (prop.PropertyType == typeof(LayerMask))
+        {
+            changed = DrawLayerMask(component, prop, (LayerMask)currentValue);
+        }
+        else if (ObjectReferenceResolver.IsReferenceType(prop.PropertyType))
+        {
+            changed = DrawObjectReference(component, prop, currentValue);
+        }
+        else if (prop.PropertyType == typeof(float[]) || prop.PropertyType == typeof(List<float>))
+        {
+            changed = DrawNumbers(component, prop, currentValue);
+        }
         else if (prop.PropertyType == typeof(ITexture))
         {
             changed = DrawTexture(component, prop, (ITexture)currentValue);
@@ -68,6 +84,123 @@ public sealed class PropertyDrawer
         if (changed && ImGui.IsItemDeactivatedAfterEdit())
         {
             RecordUndo(component, prop, currentValue);
+        }
+    }
+
+    /// <summary>Draws one property of a data asset, for the asset inspector.</summary>
+    public void Draw(ScriptableObject asset, PropertyInfo prop)
+    {
+        object currentValue = prop.GetValue(asset) ?? CreateDefault(prop.PropertyType);
+        bool changed = false;
+
+        ImGui.PushID(prop.Name);
+
+        if (prop.PropertyType == typeof(float))
+        {
+            float value = (float)currentValue;
+            var range = prop.GetCustomAttribute<RangeAttribute>();
+            float newValue = value;
+            changed = range != null
+                ? ImGui.SliderFloat("##val", ref newValue, range.Min, range.Max)
+                : ImGui.DragFloat("##val", ref newValue, 0.01f);
+            if (changed)
+            {
+                prop.SetValue(asset, newValue);
+            }
+        }
+        else if (prop.PropertyType == typeof(int))
+        {
+            int newValue = (int)currentValue;
+            changed = ImGui.DragInt("##val", ref newValue);
+            if (changed)
+            {
+                prop.SetValue(asset, newValue);
+            }
+        }
+        else if (prop.PropertyType == typeof(bool))
+        {
+            bool newValue = (bool)currentValue;
+            changed = ImGui.Checkbox("##val", ref newValue);
+            if (changed)
+            {
+                prop.SetValue(asset, newValue);
+            }
+        }
+        else if (prop.PropertyType == typeof(string))
+        {
+            string newValue = (string)currentValue ?? "";
+            changed = ImGui.InputText("##val", ref newValue, 256);
+            if (changed)
+            {
+                prop.SetValue(asset, newValue);
+            }
+        }
+        else if (prop.PropertyType.IsEnum)
+        {
+            var names = Enum.GetNames(prop.PropertyType);
+            int index = Array.IndexOf(names, currentValue.ToString());
+            changed = ImGui.Combo("##val", ref index, names, names.Length);
+            if (changed)
+            {
+                prop.SetValue(asset, Enum.Parse(prop.PropertyType, names[index]));
+            }
+        }
+        else if (prop.PropertyType == typeof(Vector2))
+        {
+            System.Numerics.Vector2 vec = (Vector2)currentValue;
+            changed = ImGui.DragFloat2("##val", ref vec, 0.1f);
+            if (changed)
+            {
+                prop.SetValue(asset, vec);
+            }
+        }
+        else if (prop.PropertyType == typeof(Vector3))
+        {
+            bool isColor = prop.GetCustomAttribute<ColorUsageAttribute>() is not null;
+            System.Numerics.Vector3 vec = (Vector3)currentValue;
+            changed = isColor
+                ? ImGui.ColorEdit3("##val", ref vec, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.HDR)
+                : ImGui.DragFloat3("##val", ref vec, 0.1f);
+            if (changed)
+            {
+                prop.SetValue(asset, vec);
+            }
+        }
+        else if (prop.PropertyType == typeof(Vector4))
+        {
+            bool isColor = prop.GetCustomAttribute<ColorUsageAttribute>() is not null;
+            System.Numerics.Vector4 vec = (Vector4)currentValue;
+            changed = isColor
+                ? ImGui.ColorEdit4("##val", ref vec, ImGuiColorEditFlags.Float | ImGuiColorEditFlags.HDR)
+                : ImGui.DragFloat4("##val", ref vec, 0.1f);
+            if (changed)
+            {
+                prop.SetValue(asset, vec);
+            }
+        }
+        else if (prop.PropertyType == typeof(LayerMask))
+        {
+            int raw = ((LayerMask)currentValue).Value;
+            changed = ImGui.DragInt("##val", ref raw);
+            if (changed)
+            {
+                prop.SetValue(asset, new LayerMask(raw));
+            }
+        }
+        else if (ObjectReferenceResolver.IsReferenceType(prop.PropertyType))
+        {
+            changed = DrawAssetObjectReference(asset, prop, currentValue);
+        }
+        else if (prop.PropertyType == typeof(float[]) || prop.PropertyType == typeof(List<float>))
+        {
+            changed = DrawAssetNumbers(asset, prop, currentValue);
+        }
+
+        ImGui.PopID();
+
+        if (changed && ImGui.IsItemDeactivatedAfterEdit())
+        {
+            asset.OnValidate();
         }
     }
 
@@ -289,6 +422,32 @@ public sealed class PropertyDrawer
             return false;
         }
 
+        if (targetType == typeof(ScriptableObjectAsset) || typeof(ScriptableObject).IsAssignableFrom(targetType))
+        {
+            var payload = ImGui.AcceptDragDropPayload(EditorConstants.DragDropPayloads.Asset);
+            if (payload.NativePtr != null)
+            {
+                string path = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(payload.Data) ?? string.Empty;
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    if (targetType == typeof(ScriptableObjectAsset))
+                    {
+                        prop.SetValue(component, ScriptableObjectAsset.FromPath(path, projectRoot));
+                        return true;
+                    }
+
+                    ScriptableObjectAsset asset = ScriptableObjectAsset.FromPath(path, projectRoot);
+                    if (asset.Load() is { } loaded && targetType.IsInstanceOfType(loaded))
+                    {
+                        prop.SetValue(component, loaded);
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
         var goPayload = ImGui.AcceptDragDropPayload(EditorConstants.DragDropPayloads.GameObjectId);
         if (goPayload.NativePtr != null)
         {
@@ -306,6 +465,163 @@ public sealed class PropertyDrawer
         }
 
         return false;
+    }
+
+    private bool DrawNumbers(Component component, PropertyInfo prop, object currentValue)
+    {
+        IEnumerable<float> elements = currentValue switch
+        {
+            float[] array => array,
+            List<float> list => list,
+            _ => []
+        };
+
+        string text = String.Join(", ", elements.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+        string newText = text;
+        bool changed = ImGui.InputText("##val", ref newText, 256);
+        if (changed)
+        {
+            string[] items = newText.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            float[] values = new float[items.Length];
+            bool ok = true;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (!Single.TryParse(items[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out values[i]))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+
+            if (ok)
+            {
+                prop.SetValue(component, prop.PropertyType == typeof(List<float>) ? new List<float>(values) : values);
+            }
+        }
+
+        return changed;
+    }
+
+    private bool DrawAssetNumbers(ScriptableObject asset, PropertyInfo prop, object currentValue)
+    {
+        IEnumerable<float> elements = currentValue switch
+        {
+            float[] array => array,
+            List<float> list => list,
+            _ => []
+        };
+
+        string text = String.Join(", ", elements.Select(v => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+        string newText = text;
+        bool changed = ImGui.InputText("##val", ref newText, 256);
+        if (changed)
+        {
+            string[] items = newText.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+            float[] values = new float[items.Length];
+            bool ok = true;
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (!Single.TryParse(items[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out values[i]))
+                {
+                    ok = false;
+                    break;
+                }
+            }
+
+            if (ok)
+            {
+                prop.SetValue(asset, prop.PropertyType == typeof(List<float>) ? new List<float>(values) : values);
+            }
+        }
+
+        return changed;
+    }
+
+    private bool DrawAssetObjectReference(ScriptableObject asset, PropertyInfo prop, object? currentValue)
+    {
+        Type targetType = prop.PropertyType;
+        string? projectRoot = _editor.ProjectManager.CurrentProject?.RootPath;
+
+        (IReadOnlyList<string> tokens, IReadOnlyList<string> labels) =
+            ObjectReferenceResolver.BuildChoices(targetType, sceneObjects: null, projectRoot);
+
+        string currentToken = ObjectReferenceResolver.FormatToken(currentValue);
+        string currentLabel = ObjectReferenceResolver.FormatDisplayLabel(currentValue, targetType);
+
+        int selectedIndex = 0;
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            if (string.Equals(tokens[i], currentToken, StringComparison.Ordinal))
+            {
+                selectedIndex = i;
+                break;
+            }
+        }
+
+        bool changed = false;
+        string preview = selectedIndex > 0 ? labels[selectedIndex] : currentLabel;
+
+        if (ImGui.BeginCombo("##ref", preview))
+        {
+            for (int i = 0; i < labels.Count; i++)
+            {
+                bool isSelected = i == selectedIndex;
+                if (ImGui.Selectable(labels[i], isSelected))
+                {
+                    if (ObjectReferenceResolver.TryResolveToken(
+                            targetType,
+                            tokens[i],
+                            candidates: null,
+                            projectRoot,
+                            out object? resolved,
+                            out _))
+                    {
+                        prop.SetValue(asset, resolved);
+                        changed = true;
+                    }
+                }
+
+                if (isSelected)
+                {
+                    ImGui.SetItemDefaultFocus();
+                }
+            }
+
+            ImGui.EndCombo();
+        }
+
+        if (ImGui.BeginDragDropTarget())
+        {
+            var payload = ImGui.AcceptDragDropPayload(EditorConstants.DragDropPayloads.Asset);
+            unsafe
+            {
+                if (payload.NativePtr != null)
+                {
+                    string path = System.Runtime.InteropServices.Marshal.PtrToStringAnsi(payload.Data) ?? string.Empty;
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        if (targetType == typeof(ScriptableObjectAsset))
+                        {
+                            prop.SetValue(asset, ScriptableObjectAsset.FromPath(path, projectRoot));
+                            changed = true;
+                        }
+                        else
+                        {
+                            ScriptableObjectAsset handle = ScriptableObjectAsset.FromPath(path, projectRoot);
+                            if (handle.Load() is { } loaded && targetType.IsInstanceOfType(loaded))
+                            {
+                                prop.SetValue(asset, loaded);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+
+            ImGui.EndDragDropTarget();
+        }
+
+        return changed;
     }
 
     private bool DrawTexture(Component component, PropertyInfo prop, ITexture texture)

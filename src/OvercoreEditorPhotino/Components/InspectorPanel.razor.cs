@@ -484,6 +484,123 @@ public partial class InspectorPanel
         Touched(node.Id.ToString() + ":name");
     }
 
+    // ---- data assets ----
+
+    private static readonly IReadOnlyList<string> Vector4Axes = ["X", "Y", "Z", "W"];
+
+    private static string AssetKey(ScriptableObjectSnapshot asset) => "asset:" + asset.AssetPath;
+
+    /// <summary>Renames the open asset, through the header's name field.</summary>
+    private void RenameAsset(ScriptableObjectSnapshot asset, string? name)
+    {
+        if (name is null || String.Equals(name, asset.Name, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        Host.SetScriptableObjectProperty(asset.AssetPath, "Name", name);
+        Touched(AssetKey(asset) + ":name");
+    }
+
+    /// <summary>Writes the asset's live values back to its file: the inspector's Save button.</summary>
+    private void SaveAsset(ScriptableObjectSnapshot asset)
+    {
+        Host.SaveScriptableObject(asset.AssetPath);
+    }
+
+    /// <summary>Closes the asset: the inspector goes back to the scene's selection.</summary>
+    private void CloseAsset()
+    {
+        Host.SelectAsset(null);
+    }
+
+    /// <summary>
+    /// A data-asset field the pointer is not moving (a click, a keystroke, a pick): one value, one undo
+    /// step. The next snapshot shows the result.
+    /// </summary>
+    private void OnAssetPropertyChanged(ScriptableObjectSnapshot asset, PropertySnapshot property, string? text)
+    {
+        if (!Host.SetScriptableObjectProperty(asset.AssetPath, property.Name, text ?? string.Empty))
+        {
+            return;
+        }
+
+        Touched(AssetKey(asset) + ":" + property.Name);
+    }
+
+    /// <summary>
+    /// A number the pointer is moving: applied every frame, recorded once. The field follows the snapshot
+    /// rather than being rebuilt, the way the component inspector's dragged fields do.
+    /// </summary>
+    private void OnAssetPropertyChangedLive(ScriptableObjectSnapshot asset, PropertySnapshot property, string? text)
+    {
+        Host.SetScriptableObjectPropertyLive(asset.AssetPath, property.Name, text ?? string.Empty);
+    }
+
+    /// <summary>One axis of an asset vector the pointer is moving: the other components come from the snapshot.</summary>
+    private void OnAssetVectorChangedLive(ScriptableObjectSnapshot asset, PropertySnapshot property, int axis, string? text)
+    {
+        string[] parts = AssetVectorParts(asset, property, axis, text);
+        if (parts is null)
+        {
+            return;
+        }
+
+        Host.SetScriptableObjectPropertyLive(asset.AssetPath, property.Name, String.Join(", ", parts));
+    }
+
+    /// <summary>A colour picker hands back #rrggbb; the property holds normalized components. One value, one step.</summary>
+    private void OnAssetColourChanged(ScriptableObjectSnapshot asset, PropertySnapshot property, string? hex)
+    {
+        if (hex is null || hex.Length != 7 || hex[0] != '#')
+        {
+            return;
+        }
+
+        string[] parts = new string[Math.Max(3, property.Components.Count)];
+        parts[0] = Format(Convert.ToInt32(hex.Substring(1, 2), 16) / 255f);
+        parts[1] = Format(Convert.ToInt32(hex.Substring(3, 2), 16) / 255f);
+        parts[2] = Format(Convert.ToInt32(hex.Substring(5, 2), 16) / 255f);
+        for (int i = 3; i < parts.Length; i++)
+        {
+            parts[i] = i < property.Components.Count ? Format(property.Components[i]) : string.Empty;
+        }
+
+        OnAssetPropertyChanged(asset, property, String.Join(", ", parts));
+    }
+
+    /// <summary>The row a vector edit sends: the touched axis replaced, the others as the snapshot holds them.</summary>
+    private static string[]? AssetVectorParts(ScriptableObjectSnapshot asset, PropertySnapshot property, int axis, string? text)
+    {
+        if (!TryParse(text, out float value))
+        {
+            return null;
+        }
+
+        string[] parts = property.Components.Select(Format).ToArray();
+        if (axis < 0 || axis >= parts.Length)
+        {
+            return null;
+        }
+
+        parts[axis] = Format(value);
+        return parts;
+    }
+
+    /// <summary>
+    /// Puts an asset property back to the value a freshly constructed asset of its type has: the same default
+    /// the ImGui inspector's reset button restores. An ordinary edit, so it undoes in one step.
+    /// </summary>
+    private void ResetAssetProperty(ScriptableObjectSnapshot asset, PropertySnapshot property)
+    {
+        if (property.DefaultText is not { } text)
+        {
+            return;
+        }
+
+        OnAssetPropertyChanged(asset, property, text);
+    }
+
     // ---- prefab overrides ----
 
     /// <summary>Whether one value of this object has drifted from its prefab source.</summary>
@@ -722,6 +839,14 @@ public partial class InspectorPanel
             {
                 return;
             }
+
+            // Selecting an object in the hierarchy or the viewport closes the asset the inspector has open,
+            // the way picking a GameObject does in Unity.
+            if (Selection.SelectedId is not null && Host.SelectedAssetPath is not null)
+            {
+                Host.SelectAsset(null);
+            }
+
             if (Store.Current is { } snapshot)
             {
                 _pendingToggles.Reconcile(snapshot.Frame);
