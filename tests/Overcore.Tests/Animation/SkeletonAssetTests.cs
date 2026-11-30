@@ -89,7 +89,7 @@ public class SkeletonAssetTests : IDisposable
 
         SkeletonData data = SkeletonData.From(skeleton, bone => bone.Name);
 
-        data.Bones.Should().Equal("Hips", "Spine", "weight order is the file's order");
+        data.Bones.Should().Equal(new[] { "Hips", "Spine" }, "weight order is the file's order");
         data.RootBone.Should().Be("Armature");
 
         Skeleton rebound = data.Bind(name => name switch
