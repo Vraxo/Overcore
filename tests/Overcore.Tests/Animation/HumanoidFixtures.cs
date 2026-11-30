@@ -50,6 +50,50 @@ internal static class HumanoidFixtures
         return description;
     }
 
+    /// <summary>
+    /// The retarget target: the straight rig renamed Tall- and scaled up, with the left thigh's T-pose rotation
+    /// off the world axes — different proportions and a different bone frame, the same human layout.
+    /// </summary>
+    public static HumanDescription TallRig()
+    {
+        HumanDescription description = new();
+
+        Map(description, HumanBodyBones.Hips, "TallHips", new Vector3(0f, 2f, 0f));
+        Map(description, HumanBodyBones.Spine, "TallHips/TallSpine", new Vector3(0f, 0.4f, 0f));
+        Map(description, HumanBodyBones.Head, "TallHips/TallSpine/TallHead", new Vector3(0f, 0.6f, 0f));
+
+        Map(description, HumanBodyBones.LeftUpperLeg, "TallHips/TallLeftUpperLeg", new Vector3(-0.2f, 0f, 0f),
+            Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f));
+        Map(description, HumanBodyBones.LeftLowerLeg, "TallHips/TallLeftUpperLeg/TallLeftLowerLeg", new Vector3(0f, -0.9f, 0f));
+        Map(description, HumanBodyBones.LeftFoot, "TallHips/TallLeftUpperLeg/TallLeftLowerLeg/TallLeftFoot", new Vector3(0f, -0.9f, 0f));
+        Map(description, HumanBodyBones.LeftToes, "TallHips/TallLeftUpperLeg/TallLeftLowerLeg/TallLeftFoot/TallLeftToes", new Vector3(0f, 0f, 0.3f));
+
+        Map(description, HumanBodyBones.RightUpperLeg, "TallHips/TallRightUpperLeg", new Vector3(0.2f, 0f, 0f));
+        Map(description, HumanBodyBones.RightLowerLeg, "TallHips/TallRightUpperLeg/TallRightLowerLeg", new Vector3(0f, -0.9f, 0f));
+        Map(description, HumanBodyBones.RightFoot, "TallHips/TallRightUpperLeg/TallRightLowerLeg/TallRightFoot", new Vector3(0f, -0.9f, 0f));
+        Map(description, HumanBodyBones.RightToes, "TallHips/TallRightUpperLeg/TallRightLowerLeg/TallRightFoot/TallRightToes", new Vector3(0f, 0f, 0.3f));
+
+        Map(description, HumanBodyBones.LeftUpperArm, "TallHips/TallSpine/TallLeftUpperArm", new Vector3(-0.4f, 0.5f, 0f));
+        Map(description, HumanBodyBones.LeftLowerArm, "TallHips/TallSpine/TallLeftUpperArm/TallLeftLowerArm", new Vector3(-0.55f, 0f, 0f));
+        Map(description, HumanBodyBones.LeftHand, "TallHips/TallSpine/TallLeftUpperArm/TallLeftLowerArm/TallLeftHand", new Vector3(-0.5f, 0f, 0f));
+
+        Map(description, HumanBodyBones.RightUpperArm, "TallHips/TallSpine/TallRightUpperArm", new Vector3(0.4f, 0.5f, 0f));
+        Map(description, HumanBodyBones.RightLowerArm, "TallHips/TallSpine/TallRightUpperArm/TallRightLowerArm", new Vector3(0.55f, 0f, 0f));
+        Map(description, HumanBodyBones.RightHand, "TallHips/TallSpine/TallRightUpperArm/TallRightLowerArm/TallRightHand", new Vector3(0.5f, 0f, 0f));
+
+        return description;
+    }
+
+    /// <summary>The straight rig with a mapped index finger — a bone zero muscles carry.</summary>
+    public static HumanDescription RigWithFinger()
+    {
+        HumanDescription description = StraightRig();
+        Map(description, HumanBodyBones.LeftIndexProximal,
+            "Hips/Spine/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndexProximal", new Vector3(-0.1f, 0f, 0f));
+
+        return description;
+    }
+
     /// <summary>Builds the avatar a test measures, refusing to proceed on an invalid description.</summary>
     public static Avatar BuildAvatar(HumanDescription description)
     {
@@ -72,9 +116,19 @@ internal static class HumanoidFixtures
         actual.Z.Should().BeApproximately(z, 1e-4f);
     }
 
-    private static void Map(HumanDescription description, HumanBodyBones bone, string path, Vector3 position)
+    private static void Map(
+        HumanDescription description,
+        HumanBodyBones bone,
+        string path,
+        Vector3 position,
+        Quaternion? rotation = null)
     {
         description.Human.Add(new HumanBone { HumanName = bone, BoneName = path });
-        description.Skeleton.Add(new SkeletonBone { Name = path, Position = position });
+        description.Skeleton.Add(new SkeletonBone
+        {
+            Name = path,
+            Position = position,
+            Rotation = rotation ?? Quaternion.Identity,
+        });
     }
 }

@@ -281,8 +281,10 @@ Layers are an ordered list, each with a weight and a blending mode:
 | `Override` | The layer's pose replaces the lower layers by its weight. |
 | `Additive` | The layer's pose is added on top of the lower ones, as a delta from its reference pose. |
 
-A layer **ignores Avatar masks**; every layer drives every bone it addresses. That is the honest simplification: a
-mask is the one part of layering that needs the Avatar concept this engine does not have (§9).
+A layer may carry an **`AvatarMask`** naming human bones (`LeftArm`, `Spine`, …) instead of rig paths; the mask
+resolves against `Animator.Avatar` at play time and gates the layer's writes bone by bone, through states and
+cross-fades alike ([`avatar.md`](avatar.md) §6). A mask with no avatar drives no bones. Without a mask, every layer
+drives every bone it addresses.
 
 A 1D blend tree interpolates two clips whose thresholds bracket the parameter, which covers the overwhelming majority
 of Speed-driven locomotion. 2D blend spaces are out of scope.
@@ -491,8 +493,9 @@ transforms animated while its mesh still drew at its bind pose. Increment 4 clos
 
 Two things are worth stating plainly. **Exit times are checked against the time spent in the state, unwrapped** —
 checking them against the wrapped clock would make `exitTime = 1` unreachable on a looping clip, because the clock
-reaches the end, wraps to near zero, and never shows the crossing. And **layers ignore avatar masks entirely**, which
-is deliberate: a mask needs a skeleton to name bones in, and the controller is data that outlives any one rig (§4.3).
+reaches the end, wraps to near zero, and never shows the crossing. And **layers gate through avatar masks**
+(§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
+left exactly as the lower layers put it.
 
 Still not implemented, and named here so it is not mistaken for done: **root motion**, and the `OnAnimatorMove` hook
 that would drive it (§5). The `.controller` file is still only a contract (§6) — controllers live in memory.
@@ -527,14 +530,14 @@ Three things this increment does **not** do, named so they are not mistaken for 
 
 ## 9. Honest gaps — what this is not
 
-- **No Avatar, no humanoid rig, no retargeting, no IK.** A humanoid clip authored for one skeleton does not fit another.
-  This is the largest omission and the one that most clearly bounds "fully reverse engineered": generic (non-humanoid)
-  animation only. The humanoid layer is now being built as its own contract — [`avatar.md`](avatar.md) — whose first
-  increment (the description and the trait tables) has landed; retargeting has not.
+- **Humanoid retargeting lives in its own layer.** A humanoid clip authored for one skeleton does not fit another,
+  so the `Avatar`/muscle-space machinery is contracted in [`avatar.md`](avatar.md) — the description, trait tables,
+  muscle space, retargeting, masks, `.avatar` assets and auto-mapping have landed; root motion and IK have not.
 - **No root motion.** `applyRootMotion` is accepted and ignored; a walk cycle slides on the spot until a script drives
   the transform.
 - **Four influences per vertex.** Extra weights are dropped and re-normalized (§3.2).
-- **No Avatar masks on layers.** Every layer drives every bone it addresses.
+- **No Avatar masks on layers without an `Avatar`.** A mask is human bones; `Animator.Avatar` resolves them to rig
+  paths at play time (§4.3). A mask with no avatar drives nothing.
 - **No 2D blend spaces, no sub-state machines, no Entry/Exit nodes, no `StateMachineBehaviour`.** A state cannot run
   code on entry or exit; a script hears about transitions only by polling.
 - **No animation curves on arbitrary properties.** Only `localPosition`, `localRotation` and `localScale`. Unity animates

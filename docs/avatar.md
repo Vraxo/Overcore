@@ -1,9 +1,10 @@
 # Avatar & Humanoid Retargeting
 
-> **Status: increments 1 and 2 have landed.** The humanoid description (`HumanDescription`, `HumanBone`,
+> **Status: increments 1, 2 and 3 have landed.** The humanoid description (`HumanDescription`, `HumanBone`,
 > `HumanLimit`, `SkeletonBone`), the trait tables (`HumanBodyBones`, `HumanTrait` — 55 bones, 55 muscles),
-> `Avatar.BuildHumanAvatar` with its validation, and muscle space (`HumanPose`, `MuscleAxes`, `MuscleSpace` — the
-> extract/apply round trip) all exist and are pinned by tests. Everything from §6 on is the contract the next
+> `Avatar.BuildHumanAvatar` with its validation, muscle space (`HumanPose`, `MuscleAxes`, `MuscleSpace` — the
+> extract/apply round trip), and retargeting (`Retargeter`, `AvatarMask`, `HumanoidAutoMapper`, `AvatarAsset`) all
+> exist and are pinned by tests. Everything from §7 on is the contract the next
 > increments follow — retargeting (§6), root motion (§7), IK (§8) — and none of it is implemented yet. §9 says so
 > again, in one list.
 
@@ -74,8 +75,8 @@ The limit's `X`/`Y`/`Z` axes are the bone's DoF 0/1/2 — `X` is the bone's firs
 `Max` are the range.
 
 A description serializes like every other asset in the tree: YAML inside, a `.meta` sidecar with a guid
-(`prefabs.md`). **Nothing reads or writes `.avatar` files yet** — the shape below is the contract for the increment
-that does (`animation.md` §6 has the same standing limit for `.anim`):
+(`prefabs.md`). `AvatarAsset.Save`/`Load` read and write the shape below — the same standing path `animation.md`
+§6 walks for `.anim` and `.controller`, whose files remain contracts:
 
 ```yaml
 # Hero.avatar
@@ -245,18 +246,24 @@ the whole layer is measured by. The tests measure it exactly.
   exactly ±90°) the outer two values are not unique — extract splits the free rotation across them and the *pose*
   still round-trips.
 
-## 6. Retargeting — increment 3
+## 6. Retargeting — increment 3 (landed)
 
-- **Retargeting** is the round trip of §1: sample the source clip into poses, `Extract` through the source avatar,
-  `Apply` through the target avatar, and re-key a clip the target's own rig can play. Proportional differences land
-  in the muscle values' *effects*, not in copied quaternions — which is the entire point.
-- **Avatar masks** close the gap `animation.md` §4.3 deliberately left open: a layer mask names human bones
-  (`LeftArm`, `Spine`, …) instead of rig paths, so a controller outlives any one rig. The mask resolves against each
-  avatar at play time.
-- **`.avatar` assets and auto-mapping** — the YAML of §2 read and written with its `.meta` guid, and an importer that
-  proposes a mapping from bone-name heuristics (Mixamo's `mixamorig:LeftUpLeg` family, `LeftUpLeg`, `L_UpperLeg`
-  and friends) the way Unity's humanoid import does. A user corrects the guess in the inspector; the file is the
-  correction.
+- **Retargeting** is the round trip of §1: `Retargeter.Retarget` samples the source clip into poses, `Extract`s
+  through the source avatar, `Apply`s through the target avatar, and re-keys a clip on the target's paths. Muscle
+  values travel; local rotations and proportions do not — the same motion plays on a short thick rig and a tall
+  thin one, each with its own arm length and bone frames. Events, length, frame rate and wrap mode ride along.
+- **Avatar masks** close the gap `animation.md` §4.3 deliberately left open: `AvatarMask` names human bones
+  (`LeftArm`, `Spine`, …) instead of rig paths, and `AnimatorLayer.Mask` resolves it against `Animator.Avatar` at
+  play time, gating a layer's writes bone by bone — through plain states and through cross-fades. A mask with no
+  avatar to resolve against drives no bones and warns once, rather than falling open.
+- **`.avatar` assets and auto-mapping** — `AvatarAsset.Save`/`Load` round-trip the YAML of §2 with its `.meta`
+  guid, and `HumanoidAutoMapper.Propose` guesses a mapping from bone names (Mixamo's `mixamorig:LeftUpLeg`
+  family, `Bip001_Pelvis`, Unreal's `spine_01` ordinals, `L_UpperLeg` and friends). The guess is conservative
+  where a name is ambiguous and leaves fingers to the user; `Avatar.Build` is the check on it.
+- **Honest specifics.** The hips carry zero muscles, so their motion transfers T-pose-relative — the bob keeps its
+  source amplitude until §7's root motion scales it. Zero-muscle bones the retargeter cannot transfer (fingers)
+  stay at the target's T-pose. Re-sampling flattens interpolation: retargeted keys are linear. The inspector's
+  mapping editor is still ahead; a `.avatar` is corrected by editing its YAML today.
 
 ## 7. Root motion — increment 4
 
@@ -289,13 +296,14 @@ not a boast here but a checklist:
 
 ## 9. Honest gaps
 
-- **Increments 1 and 2 have landed: the description, the tables, and muscle space.** Nothing retargets yet: no
-  retargeting, no root motion, no masks, no IK. §6–§8 are a contract, not a status.
+- **Increments 1–3 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets
+  and auto-mapping.** No root motion, no IK. §7–§8 are a contract, not a status.
 - **Muscle values are Overcore's quarter-turn unit**, not Mecanim's internal muscle normalization — deliberate:
   the mapping is documented and invertible where Mecanim's is opaque. A clip muscle-mapped on one machine means
   the same angles on another.
-- **`.avatar` files are written by nobody and read by nobody.** The YAML in §2 is the format the writer will follow,
-  the same standing limit `animation.md` §6 states for `.anim` and `.controller`.
+- **`.avatar` files round-trip through `AvatarAsset`, and that is all that touches them.** Nothing imports them
+  from DCC tools, `ModelImporter` does not auto-map on glTF import, and no inspector edits them — a mapping is
+  corrected by editing the YAML until the editor side exists.
 - **The trait tables are pinned by our tests, not by a Unity install.** Bone names, muscle names, counts and
   ordering follow `UnityEngine.HumanTrait`'s public API; the default muscle ranges (§3) are Overcore's table —
   correct in shape (one-way joints `[0, 1]`), not claimed byte-identical to Unity's internal limits. A per-avatar
@@ -306,8 +314,11 @@ not a boast here but a checklist:
   Unity spelling (`"Left Thumb Proximal"`) lives in `HumanTrait.GetBoneName`/`TryGetBone` for importer interop. A
   file written by hand with Unity's spelling for a finger bone does not parse until the asset reader maps it.
 - **The twist/stretch/spacing/DoF fields are accepted and ignored** until §7–§8.
-- **Generic animation is still the only path that plays.** Until §6 lands, `animation.md` §9's summary stands: this
-  engine animates rigs, not characters.
+- **The retargeter's stopgaps, said plainly**: the hips' motion transfers T-pose-relative and keeps the source's
+  bob amplitude until §7 (the base height is the target's, so the feet do not sink — but a giant retargeting a
+  child's hop hops like a giant); zero-muscle bones (fingers) stay at the target's T-pose; and re-sampled keys are
+  linear even when the source was cubic. Quaternion sign continuity is enforced between output keys so evaluation
+  never slerps the long way.
 
 ## 10. What the tests pin
 
@@ -337,6 +348,17 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ The gimbal keeps the pose even when the outer values are not unique | the §5 contract |
 | ✔ The round trip survives a T-pose that is not world-aligned | the frame derivation under rotation (§5) |
 | ✔ A pose that lacks a mapped bone reads it at its T-pose; apply writes rotations only | the §5 boundaries |
+| ✔ A retargeted clip is keyed to the target's paths and keeps the source's timing and events | the §6 contract |
+| ✔ Muscle values survive the cross-rig trip; the source's local rotations do not | retargeting transfers motion, not quaternions (§6) |
+| ✔ The hips travel T-pose-relative — target base height, source bob — the §7 stopgap | the honest hips transfer (§6) |
+| ✔ Finger curves are dropped: zero muscles carry them nowhere | the retargeter's boundary (§6) |
+| ✔ Retargeted quaternion keys never sit in opposite hemispheres | evaluation cannot slerp the long way (§6) |
+| ✔ A mask includes subtrees and resolves to avatar paths; unmapped bones resolve to nothing | `AvatarMask` (§6) |
+| ✔ A masked layer drives its bones and only its bones, in states and through cross-fades | the play-time gate (§6) |
+| ✔ A mask with no avatar drives nothing rather than everything | an armed mask never falls open (§6) |
+| ✔ Auto-mapping reads Mixamo/Biped prefixes, Unreal ordinals and side markers; a bare "Arm" maps to neither arm | `HumanoidAutoMapper` (§6) |
+| ✔ An auto-mapped Mixamo rig builds a valid avatar | the guess passes the check (§6) |
+| ✔ `.avatar` YAML round-trips a description — custom limits included — and writes its `.meta` | `AvatarAsset` (§6) |
 
 ## 11. Where the code lives
 
@@ -351,10 +373,13 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ `HumanPose` — the 55-value frame | `src/Overcore/Animation/HumanPose.cs` |
 | ✔ `MuscleAxes` — the T-pose frame derivation | `src/Overcore/Animation/MuscleAxes.cs` |
 | ✔ `MuscleSpace` — extract/apply and the round trip | `src/Overcore/Animation/MuscleSpace.cs` |
-| … Retargeting, avatar masks | `src/Overcore/Animation/`, `src/Overcore/Animation/AnimatorController.cs` |
-| … `.avatar` YAML read/write, `.meta` guids | `src/Overcore/Scenes/SceneSerializer.cs`, `SceneLoader.cs`, `Utils/AssetMeta.cs` |
-| … Import auto-mapping and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/` |
+| ✔ `Retargeter` — clip → clip through muscle space | `src/Overcore/Animation/Retargeter.cs` |
+| ✔ `AvatarMask` — human-bone layer gates | `src/Overcore/Animation/AvatarMask.cs`, `AnimatorController.cs`, `Animator.cs` |
+| ✔ `AvatarAsset` — `.avatar` YAML and `.meta` | `src/Overcore/Animation/AvatarAsset.cs`, `src/Overcore/Scenes/QuaternionYamlTypeConverter.cs` |
+| ✔ `HumanoidAutoMapper` — the name heuristics | `src/Overcore/Animation/HumanoidAutoMapper.cs` |
+| … Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/` |
 | … Root motion, `OnAnimatorMove`, `OnAnimatorIK` | `src/Overcore/Animation/Animator.cs`, `AnimationPlayer.cs` |
 | … Two-bone IK, foot planting, motion warping, twist distribution | `src/Overcore/Animation/` |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
+| ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
