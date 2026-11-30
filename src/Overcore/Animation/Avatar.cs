@@ -288,8 +288,9 @@ public sealed class Avatar
     {
         if (!string.IsNullOrEmpty(Description.RootMotionBoneName))
         {
-            path = Description.RootMotionBoneName;
-            bone = Description.Skeleton.Find(row => row.Name == path)!;
+            string named = Description.RootMotionBoneName;
+            path = named;
+            bone = Description.Skeleton.Find(row => row.Name == named)!;
 
             return bone is not null;
         }
