@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using System.Numerics;
+using System.Reflection;
 
 namespace Overcore.Components;
 
@@ -37,6 +38,17 @@ public class Animator : Component
     /// <summary>Per-parameter spring velocity, so a damped set continues the motion it started instead of restarting.</summary>
     private readonly Dictionary<string, float> _velocities = new(StringComparer.Ordinal);
 
+    private readonly Dictionary<AvatarIKGoal, IKGoalState> _ikGoals = [];
+    private readonly Dictionary<AvatarIKHint, IKHintState> _ikHints = [];
+
+    private bool _hasRootHistory;
+    private Vector3 _previousRootPosition;
+    private Quaternion _previousRootRotation = Quaternion.Identity;
+
+    private readonly record struct IKGoalState(Vector3 Position, Quaternion Rotation, float PositionWeight, float RotationWeight);
+
+    private readonly record struct IKHintState(Vector3 Position, float Weight);
+
     /// <summary>The controller to play, or null for an Animator that writes nothing.</summary>
     public AnimatorController? Controller
     {
@@ -62,6 +74,28 @@ public class Animator : Component
     /// avatar to resolve against gates its layer to nothing rather than opening it to everything.
     /// </summary>
     public Avatar? Avatar { get; set; }
+
+    /// <summary>
+    /// Whether the frame's root motion moves the object instead of sliding the skeleton — Unity's
+    /// <c>applyRootMotion</c>. On, the root-motion bone's travel is read out of the pose into
+    /// <see cref="DeltaPosition"/>/<see cref="DeltaRotation"/>, the bone keeps the pose the frame started from,
+    /// and the delta moves the object — unless a script's <c>OnAnimatorMove</c> takes over.
+    /// </summary>
+    public bool ApplyRootMotion { get; set; }
+
+    /// <summary>
+    /// The root motion of this frame, in the root-motion bone's parent space (the animator's own frame on the
+    /// standard rig) — Unity's <c>deltaPosition</c>. Zero without <see cref="ApplyRootMotion"/>, and zero in the
+    /// translation channel when <see cref="HumanDescription.HasTranslationDoF"/> keeps the translation on the
+    /// skeleton. Readable whether or not an <c>OnAnimatorMove</c> consumed it.
+    /// </summary>
+    public Vector3 DeltaPosition { get; private set; }
+
+    /// <summary>
+    /// The body-facing turn of this frame — Unity's <c>deltaRotation</c>. The same readability rules as
+    /// <see cref="DeltaPosition"/>.
+    /// </summary>
+    public Quaternion DeltaRotation { get; private set; } = Quaternion.Identity;
 
     /// <summary>Which phase of the frame this evaluates in.</summary>
     public AnimatorUpdateMode UpdateMode { get; set; } = AnimatorUpdateMode.Normal;
@@ -206,12 +240,27 @@ public class Animator : Component
         // not compose rather than the second wiping out the first.
         _pose.CaptureFrom(Transform);
 
+        // Root motion measures against where the frame's root started and strips back to it after.
+        Avatar? rootAvatar = ApplyRootMotion ? Avatar : null;
+        string rootPath = string.Empty;
+        SkeletonBone rootRow = null!;
+        bool tracksRoot = rootAvatar is not null && rootAvatar.TryGetRootMotionBone(out rootPath, out rootRow);
+
+        AnimationPose.BonePose rootBaseline = tracksRoot ? _pose.Get(rootPath) : default;
+
         for (int index = 0; index < _machines.Count && index < controller.Layers.Count; index++)
         {
             AnimatorLayer layer = controller.Layers[index];
 
             _machines[index].Advance(layer, step, Speed, ParameterLookup, _pose, _scratch, _sourceScratch, Avatar);
         }
+
+        if (tracksRoot && rootAvatar is not null)
+        {
+            AdvanceRootMotion(rootAvatar, rootPath, rootRow, rootBaseline);
+        }
+
+        DispatchAnimatorIK(controller);
 
         _pose.ApplyTo(Transform, warnOnMissing: false);
 
@@ -253,6 +302,195 @@ public class Animator : Component
             _machines[index].FireEvents(_events, GameObject);
         }
     }
+
+    /// <summary>
+    /// Reads the frame's root motion out of the pose and decides what happens to it: scripts with
+    /// <c>OnAnimatorMove</c> take it from here, and with none the delta moves the object — Unity's default. The
+    /// root-motion bone keeps the pose the frame started from, so a walk cycle travels instead of sliding the
+    /// skeleton along the ground (<c>docs/avatar.md</c> §7).
+    /// </summary>
+    private void AdvanceRootMotion(Avatar avatar, string rootPath, SkeletonBone rootRow, AnimationPose.BonePose baseline)
+    {
+        if (!_pose.Contains(rootPath))
+        {
+            DeltaPosition = Vector3.Zero;
+            DeltaRotation = Quaternion.Identity;
+            _hasRootHistory = false;
+
+            return;
+        }
+
+        AnimationPose.BonePose current = _pose.Get(rootPath);
+
+        // Displacement from the T-pose — the frame's root value in the channel §7 names.
+        Vector3 position = current.Position - rootRow.Position;
+        Quaternion rotation = Quaternion.Multiply(current.Rotation, Quaternion.Conjugate(rootRow.Rotation));
+
+        if (!_hasRootHistory)
+        {
+            _previousRootPosition = baseline.Position - rootRow.Position;
+            _previousRootRotation = Quaternion.Multiply(baseline.Rotation, Quaternion.Conjugate(rootRow.Rotation));
+            _hasRootHistory = true;
+        }
+
+        // HasTranslationDoF keeps the translation on the skeleton — the description calls it muscle space's own
+        // DoF, not root motion — so the translation channel reports nothing for a mover to consume.
+        DeltaPosition = avatar.Description.HasTranslationDoF ? Vector3.Zero : position - _previousRootPosition;
+        DeltaRotation = Quaternion.Multiply(rotation, Quaternion.Conjugate(_previousRootRotation));
+
+        _previousRootPosition = position;
+        _previousRootRotation = rotation;
+
+        _pose.Set(
+            rootPath,
+            avatar.Description.HasTranslationDoF ? current.Position : baseline.Position,
+            baseline.Rotation,
+            current.Scale);
+
+        if (DispatchAnimatorMove())
+        {
+            return;
+        }
+
+        // No script implements OnAnimatorMove, so the delta moves the object. The translation arrived in the
+        // object's own frame; the turn composes onto its facing.
+        Quaternion facing = Transform.Rotation;
+        Transform.Position += Vector3.Transform(DeltaPosition, facing);
+        Transform.Rotation = Quaternion.Multiply(facing, DeltaRotation);
+    }
+
+    /// <summary>
+    /// Calls <c>OnAnimatorMove</c> on the scripts that implement it, and reports whether any did — the signal
+    /// that a script owns the delta and the animator must not move the object itself.
+    /// </summary>
+    private bool DispatchAnimatorMove()
+    {
+        bool handled = false;
+
+        foreach (Script script in AnimatorScripts())
+        {
+            if (!Implements(script, nameof(Script.OnAnimatorMove), Type.EmptyTypes))
+            {
+                continue;
+            }
+
+            handled = true;
+
+            try
+            {
+                script.OnAnimatorMove();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error($"[Animator] Exception in OnAnimatorMove on '{script.GameObject?.Name}': {ex.Message}");
+            }
+        }
+
+        return handled;
+    }
+
+    /// <summary>
+    /// Calls <c>OnAnimatorIK</c> per controller layer on the scripts that implement it — the hook §8's solvers
+    /// run behind. Goals the scripts record are kept for the solvers to chase; until then they are data.
+    /// </summary>
+    private void DispatchAnimatorIK(AnimatorController controller)
+    {
+        for (int layer = 0; layer < controller.Layers.Count; layer++)
+        {
+            foreach (Script script in AnimatorScripts())
+            {
+                if (!Implements(script, nameof(Script.OnAnimatorIK), [typeof(int)]))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    script.OnAnimatorIK(layer);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error($"[Animator] Exception in OnAnimatorIK on '{script.GameObject?.Name}': {ex.Message}");
+                }
+            }
+        }
+    }
+
+    /// <summary>The scripts this animator's hooks run on: its object's, that are on and unsuspended.</summary>
+    private IEnumerable<Script> AnimatorScripts()
+    {
+        if (GameObject is not { } gameObject)
+        {
+            yield break;
+        }
+
+        foreach (Script script in gameObject.GetComponents<Script>())
+        {
+            if (script.IsDestroyed || !script.IsActive || !script.Enabled || script.IsSuspended)
+            {
+                continue;
+            }
+
+            yield return script;
+        }
+    }
+
+    /// <summary>Whether a script's type overrides a hook, rather than inheriting the empty base.</summary>
+    private static bool Implements(Script script, string hook, Type[] parameterTypes) =>
+        script.GetType().GetMethod(
+            hook,
+            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic,
+            binder: null,
+            types: parameterTypes,
+            modifiers: null) is { DeclaringType: { } declaring } && declaring != typeof(Script);
+
+    /// <summary>Records where an IK goal should end up. §8's solvers chase it; until then nothing does.</summary>
+    public void SetIKPosition(AvatarIKGoal goal, Vector3 position) =>
+        _ikGoals[goal] = State(goal) with { Position = position };
+
+    /// <summary>The recorded position of an IK goal.</summary>
+    public Vector3 GetIKPosition(AvatarIKGoal goal) => State(goal).Position;
+
+    /// <summary>Records the orientation an IK goal should take.</summary>
+    public void SetIKRotation(AvatarIKGoal goal, Quaternion rotation) =>
+        _ikGoals[goal] = State(goal) with { Rotation = rotation };
+
+    /// <summary>The recorded rotation of an IK goal.</summary>
+    public Quaternion GetIKRotation(AvatarIKGoal goal) => State(goal).Rotation;
+
+    /// <summary>How much of the goal reaches the limb: one full, zero none.</summary>
+    public void SetIKPositionWeight(AvatarIKGoal goal, float weight) =>
+        _ikGoals[goal] = State(goal) with { PositionWeight = Math.Clamp(weight, 0f, 1f) };
+
+    /// <summary>The recorded position weight of an IK goal.</summary>
+    public float GetIKPositionWeight(AvatarIKGoal goal) => State(goal).PositionWeight;
+
+    /// <summary>How much of the goal rotation reaches the limb.</summary>
+    public void SetIKRotationWeight(AvatarIKGoal goal, float weight) =>
+        _ikGoals[goal] = State(goal) with { RotationWeight = Math.Clamp(weight, 0f, 1f) };
+
+    /// <summary>The recorded rotation weight of an IK goal.</summary>
+    public float GetIKRotationWeight(AvatarIKGoal goal) => State(goal).RotationWeight;
+
+    /// <summary>Records a bend hint for a limb's pole vector — where the knee or elbow points.</summary>
+    public void SetIKHintPosition(AvatarIKHint hint, Vector3 position) =>
+        _ikHints[hint] = _ikHints.TryGetValue(hint, out IKHintState state) ? state with { Position = position } : new IKHintState(position, 0f);
+
+    /// <summary>The recorded position of an IK hint.</summary>
+    public Vector3 GetIKHintPosition(AvatarIKHint hint) =>
+        _ikHints.TryGetValue(hint, out IKHintState state) ? state.Position : Vector3.Zero;
+
+    /// <summary>How much of the hint steers the limb's bend.</summary>
+    public void SetIKHintPositionWeight(AvatarIKHint hint, float weight) =>
+        _ikHints[hint] = (_ikHints.TryGetValue(hint, out IKHintState state) ? state : new IKHintState(Vector3.Zero, 0f))
+            with { Weight = Math.Clamp(weight, 0f, 1f) };
+
+    /// <summary>The recorded weight of an IK hint.</summary>
+    public float GetIKHintPositionWeight(AvatarIKHint hint) =>
+        _ikHints.TryGetValue(hint, out IKHintState state) ? state.Weight : 0f;
+
+    private IKGoalState State(AvatarIKGoal goal) =>
+        _ikGoals.TryGetValue(goal, out IKGoalState state) ? state : new IKGoalState(Vector3.Zero, Quaternion.Identity, 0f, 0f);
 
     /// <summary>
     /// Writes a parameter, whether it was addressed by name or by hash. A name that is not in the controller is
@@ -362,6 +600,11 @@ public class Animator : Component
         _pose.Clear();
         _scratch.Clear();
         _sourceScratch.Clear();
+        _ikGoals.Clear();
+        _ikHints.Clear();
+        _hasRootHistory = false;
+        DeltaPosition = Vector3.Zero;
+        DeltaRotation = Quaternion.Identity;
     }
 
     /// <summary>

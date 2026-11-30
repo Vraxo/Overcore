@@ -3,7 +3,7 @@
 > **Status: all four increments are implemented.** The importer, the skeleton data model, clip data, the 32-bit index
 > path, sampling into a pose, blending, wrap arithmetic, event dispatch, the `Animator` state machine, and GPU skinning
 > on the OpenGL backend all exist. Veldrid also deforms skinned vertices on the CPU. §8 says exactly what is and is not
-> there — root motion and the `.controller` asset remain — and the rest of this document is the contract those follow: the
+> there — the `.controller` asset remains — and the rest of this document is the contract those follow: the
 > semantics, the file formats and the API shape, so that the code and its tests have one ground truth to agree on, the
 > way [`prefabs.md`](prefabs.md) and [`physics.md`](physics.md) do for the layers that already exist.
 
@@ -324,8 +324,10 @@ inspector's scrubber uses. Neither needs the state machine, so neither needs the
 Two hooks join animation to scripting, both through machinery that exists:
 
 - **Animation events** → a reflected call on the object, exactly as `Invoke(nameof(...), delay)` resolves now.
-- **`OnAnimatorMove`** → called on scripts before the Animator writes its pose, for the root-motion case. Root motion
-  itself (`applyRootMotion`, `deltaPosition`, `deltaRotation`) is **not** implemented; §9.
+- **`OnAnimatorMove`** → called on scripts before the Animator writes its pose, for the root-motion case:
+  `Animator.ApplyRootMotion` (Unity's `applyRootMotion`) extracts the frame's travel into
+  `Animator.DeltaPosition`/`DeltaRotation` (Unity's `deltaPosition`/`deltaRotation`), a script that implements the
+  hook decides what consumes it, and with none the delta moves the animator's object ([`avatar.md`](avatar.md) §7).
 
 ## 6. Files and identity
 
@@ -497,8 +499,8 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 (§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
 left exactly as the lower layers put it.
 
-Still not implemented, and named here so it is not mistaken for done: **root motion**, and the `OnAnimatorMove` hook
-that would drive it (§5). The `.controller` file is still only a contract (§6) — controllers live in memory.
+Still not implemented, and named here so it is not mistaken for done: the `.controller` file is still only a
+contract (§6) — controllers live in memory.
 
 ### Then: increment 4 — GPU skinning
 
@@ -532,9 +534,9 @@ Three things this increment does **not** do, named so they are not mistaken for 
 
 - **Humanoid retargeting lives in its own layer.** A humanoid clip authored for one skeleton does not fit another,
   so the `Avatar`/muscle-space machinery is contracted in [`avatar.md`](avatar.md) — the description, trait tables,
-  muscle space, retargeting, masks, `.avatar` assets and auto-mapping have landed; root motion and IK have not.
-- **No root motion.** `applyRootMotion` is accepted and ignored; a walk cycle slides on the spot until a script drives
-  the transform.
+  muscle space, retargeting, masks, `.avatar` assets, auto-mapping and root motion have landed; IK has not.
+- **Root motion's edges are honest** ([`avatar.md`](avatar.md) §9): a loop wrap where the root curve resets shows a
+  one-frame backward delta, and the deltas assume the root bone hangs under the animator's object.
 - **Four influences per vertex.** Extra weights are dropped and re-normalized (§3.2).
 - **No Avatar masks on layers without an `Avatar`.** A mask is human bones; `Animator.Avatar` resolves them to rig
   paths at play time (§4.3). A mask with no avatar drives nothing.

@@ -15,12 +15,12 @@ namespace Overcore.Animation;
 /// because what moves across is the muscle value, not the local rotation.
 /// </para>
 /// <para>
-/// Two honest limits. The hips carry zero muscles, so their motion is transferred T-pose-relative instead: the
-/// rotation offset from the source's T-pose rotation, plus the position offset from the source's T-pose position —
-/// the walk bob keeps its source amplitude, since true root motion (§7 of <c>docs/avatar.md</c>) has not landed.
-/// Zero-muscle bones the retargeter cannot transfer — fingers, toes on avatars without the toe muscle — stay at
-/// the target's T-pose unless the target's own clip drives them. Re-sampling also flattens interpolation: the
-/// output keys are linear.
+/// The root motion rides §7's channel: the source frame's <see cref="HumanPose.DeltaPosition"/>/
+/// <see cref="HumanPose.DeltaRotation"/> re-key T-pose-relative onto the target's root-motion bone, so the travel
+/// arrives as ordinary curves and the target's animator decides at play time whether it moves the root or the
+/// skeleton. Two honest limits: zero-muscle bones the retargeter cannot transfer — fingers, toes on avatars
+/// without the toe muscle — stay at the target's T-pose unless the target's own clip drives them, and re-sampling
+/// flattens interpolation: the output keys are linear.
 /// </para>
 /// </remarks>
 public static class Retargeter
@@ -50,7 +50,8 @@ public static class Retargeter
 
         List<float> times = BuildSampleTimes(source.Length, source.FrameRate);
 
-        // Which target bones get curves: mapped on both sides, and either muscle-driven or the hips.
+        // Which target bones get muscle curves: mapped on both sides and muscle-driven. The root motion rides a
+        // separate channel (§7).
         Dictionary<HumanBodyBones, string> targetPaths = [];
 
         foreach (HumanBodyBones bone in Enum.GetValues<HumanBodyBones>())
@@ -70,24 +71,25 @@ public static class Retargeter
                 continue;
             }
 
-            if (HumanTrait.MuscleCountFor(bone) > 0 || bone == HumanBodyBones.Hips)
+            if (HumanTrait.MuscleCountFor(bone) > 0)
             {
                 targetPaths[bone] = targetPath;
             }
         }
 
         Dictionary<HumanBodyBones, List<(float Time, Quaternion Rotation)>> rotations = [];
-        List<(float Time, Vector3 Position)>? hipsPositions = null;
 
         foreach (HumanBodyBones bone in targetPaths.Keys)
         {
             rotations[bone] = [];
         }
 
-        if (targetPaths.ContainsKey(HumanBodyBones.Hips))
-        {
-            hipsPositions = [];
-        }
+        bool hasSourceRoot = sourceAvatar.TryGetRootMotionBone(out _, out _);
+        bool hasTargetRoot = targetAvatar.TryGetRootMotionBone(out string targetRootPath, out SkeletonBone targetRoot);
+        bool transfersRootMotion = hasSourceRoot && hasTargetRoot;
+
+        List<(float Time, Quaternion Rotation)> rootRotations = [];
+        List<(float Time, Vector3 Position)> rootPositions = [];
 
         AnimationPose sourcePose = new();
         AnimationPose targetPose = new();
@@ -99,39 +101,33 @@ public static class Retargeter
             targetPose.Clear();
             source.SampleAt(time, sourcePose, 1f);
 
-            // Muscles: extract through the source avatar, apply through the target.
+            // Muscles: extract through the source avatar, apply through the target. The same extraction fills the
+            // root-motion deltas, which is the channel the hips' travel rides.
             MuscleSpace.Extract(sourcePose, sourceAvatar, humanPose);
             MuscleSpace.Apply(humanPose, targetAvatar, targetPose);
 
             foreach ((HumanBodyBones bone, string targetPath) in targetPaths)
             {
-                if (HumanTrait.MuscleCountFor(bone) > 0)
-                {
-                    rotations[bone].Add((time, targetPose.GetRotation(targetPath)));
-                }
-                else if (bone == HumanBodyBones.Hips)
-                {
-                    // The hips carry no muscles: transfer T-pose-relative (docs/avatar.md §6, until §7).
-                    sourceAvatar.TryGetSkeletonPath(bone, out string sourcePath);
-                    Quaternion sourceT = sourceAvatar.Description.Skeleton[sourceAvatar.GetSkeletonIndex(bone)].Rotation;
-                    Quaternion targetT = targetAvatar.Description.Skeleton[targetAvatar.GetSkeletonIndex(bone)].Rotation;
-                    Quaternion delta = Quaternion.Multiply(sourcePose.GetRotation(sourcePath), Quaternion.Conjugate(sourceT));
-                    Vector3 positionDelta = sourcePose.Get(sourcePath).Position - sourceAvatar.Description.Skeleton[sourceAvatar.GetSkeletonIndex(bone)].Position;
+                rotations[bone].Add((time, targetPose.GetRotation(targetPath)));
+            }
 
-                    rotations[bone].Add((time, Quaternion.Multiply(delta, targetT)));
-                    hipsPositions!.Add((time, targetAvatar.Description.Skeleton[targetAvatar.GetSkeletonIndex(bone)].Position + positionDelta));
-                }
+            if (transfersRootMotion)
+            {
+                // The frame's deltas re-key T-pose-relative on the target's own root-motion bone (§7).
+                rootRotations.Add((time, MuscleSpace.Compose(targetRoot.Rotation, humanPose.DeltaRotation)));
+                rootPositions.Add((time, targetRoot.Position + humanPose.DeltaPosition));
             }
         }
 
         foreach ((HumanBodyBones bone, string targetPath) in targetPaths)
         {
             AddRotationCurves(result, targetPath, rotations[bone]);
+        }
 
-            if (bone == HumanBodyBones.Hips && hipsPositions is not null)
-            {
-                AddPositionCurves(result, targetPath, hipsPositions);
-            }
+        if (transfersRootMotion)
+        {
+            AddRotationCurves(result, targetRootPath, rootRotations);
+            AddPositionCurves(result, targetRootPath, rootPositions);
         }
 
         // Events ride across unchanged: they are times on the clip, not bone data.

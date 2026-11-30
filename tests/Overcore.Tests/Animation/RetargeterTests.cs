@@ -80,10 +80,10 @@ public class RetargeterTests
     }
 
     [Fact]
-    public void Retarget_CarriesTheHipsAsTPoseRelative_Stopgap()
+    public void Retarget_CarriesTheHipsThroughTheRootMotionChannel()
     {
-        // The hips carry zero muscles, so their motion transfers T-pose-relative — the documented stopgap until
-        // root motion lands (docs/avatar.md §6). The bob keeps its source amplitude; the base is the target's.
+        // The hips carry zero muscles: their travel crosses as §7's frame deltas and re-keys T-pose-relative on
+        // the target's root-motion bone. The bob keeps its source amplitude; the base is the target's.
         AnimationClip source = new("Bob") { Length = 1f };
         KeyPosition(source, "Hips", (0f, new Vector3(0f, 1f, 0f)), (1f, new Vector3(0f, 1.1f, 0f)));
         KeyRotation(source, "Hips", (0f, Quaternion.Identity), (1f, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.3f)));

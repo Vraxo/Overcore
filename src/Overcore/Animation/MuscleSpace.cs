@@ -41,7 +41,8 @@ public static class MuscleSpace
 
     /// <summary>
     /// Reads a hierarchy pose's local rotations into muscle values, clamped to the avatar's ranges. Clears
-    /// <paramref name="target"/> first; the root-motion deltas stay at their identity until §7 fills them in.
+    /// <paramref name="target"/> first, then fills the root-motion deltas: the root-motion bone's translation and
+    /// facing, measured from its T-pose (<c>docs/avatar.md</c> §7).
     /// </summary>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     public static void Extract(AnimationPose source, Avatar avatar, HumanPose target)
@@ -81,11 +82,22 @@ public static class MuscleSpace
         }
 
         target.ClampTo(avatar);
+
+        // The root motion travels with the frame (§7): the root-motion bone's offset from its T-pose rides the
+        // delta fields, so the travel crosses rigs without ever sliding a skeleton.
+        if (avatar.TryGetRootMotionBone(out string rootPath, out SkeletonBone rootRow) && source.Contains(rootPath))
+        {
+            AnimationPose.BonePose root = source.Get(rootPath);
+            target.DeltaPosition = root.Position - rootRow.Position;
+            target.DeltaRotation = Quaternion.Multiply(root.Rotation, Quaternion.Conjugate(rootRow.Rotation));
+        }
     }
 
     /// <summary>
     /// Writes muscle values into a hierarchy pose as local rotations, clamped to the avatar's ranges. Writes
-    /// rotations only — positions and scales stay where the pose had them.
+    /// rotations only — positions and scales stay where the pose had them — except when
+    /// <see cref="HumanDescription.HasTranslationDoF"/> says the hips translation is muscle space's own DoF: then
+    /// the frame's <see cref="HumanPose.DeltaPosition"/> lands on the root-motion bone's position too (§7).
     /// </summary>
     /// <exception cref="ArgumentNullException">A required argument is null.</exception>
     public static void Apply(HumanPose source, Avatar avatar, AnimationPose target)
@@ -131,6 +143,14 @@ public static class MuscleSpace
             string path = avatar.GetSkeletonPath(bone);
             AnimationPose.BonePose current = target.Get(path);
             target.Set(path, current.Position, local, current.Scale);
+        }
+
+        // HasTranslationDoF routes the frame's root translation into the skeleton instead of the root-motion
+        // channel: muscle space carries the hips translation as a DoF of its own (docs/avatar.md §7).
+        if (avatar.Description.HasTranslationDoF && avatar.TryGetRootMotionBone(out string rootPath, out SkeletonBone rootRow))
+        {
+            AnimationPose.BonePose root = target.Get(rootPath);
+            target.Set(rootPath, rootRow.Position + source.DeltaPosition, root.Rotation, root.Scale);
         }
     }
 

@@ -279,6 +279,33 @@ public sealed class Avatar
         _bindings.TryGetValue(bone, out Binding binding) ? binding.SkeletonIndex : -1;
 
     /// <summary>
+    /// The skeleton bone root motion is read from — <see cref="HumanDescription.RootMotionBoneName"/> when it is
+    /// set, the mapped hips otherwise. This is the bone whose translation and facing become the frame's root
+    /// motion (§7 of <c>docs/avatar.md</c>), and its T-pose row is the reference that displacement is measured
+    /// against.
+    /// </summary>
+    public bool TryGetRootMotionBone(out string path, out SkeletonBone bone)
+    {
+        if (!string.IsNullOrEmpty(Description.RootMotionBoneName))
+        {
+            path = Description.RootMotionBoneName;
+            bone = Description.Skeleton.Find(row => row.Name == path)!;
+
+            return bone is not null;
+        }
+
+        if (TryGetSkeletonPath(HumanBodyBones.Hips, out path))
+        {
+            bone = Description.Skeleton[GetSkeletonIndex(HumanBodyBones.Hips)];
+            return true;
+        }
+
+        path = string.Empty;
+        bone = null!;
+        return false;
+    }
+
+    /// <summary>
     /// The effective range of one muscle: the mapped bone's <see cref="HumanLimit"/> when
     /// <see cref="HumanLimit.UseDefaultValues"/> is false, <see cref="HumanTrait"/>'s defaults otherwise, and the
     /// defaults for a muscle whose bone is unmapped.

@@ -45,10 +45,17 @@ public sealed class HumanPose
         }
     }
 
-    /// <summary>The root translation that travels with this frame. §7 fills it in; extract clears it.</summary>
+    /// <summary>
+    /// The root translation that travels with this frame: the root-motion bone's offset from its T-pose position.
+    /// Extract fills it (<c>docs/avatar.md</c> §7), and it is what the retargeter re-keys and the animator turns
+    /// into per-frame root motion.
+    /// </summary>
     public Vector3 DeltaPosition { get; set; }
 
-    /// <summary>The root rotation that travels with this frame. §7 fills it in; extract clears it.</summary>
+    /// <summary>
+    /// The body-facing rotation that travels with this frame: the root-motion bone's rotation past its T-pose
+    /// rotation, in the T-pose's frame — the turn a retargeted rig re-plies around its own T-pose.
+    /// </summary>
     public Quaternion DeltaRotation { get; set; } = Quaternion.Identity;
 
     /// <summary>Every muscle to zero — the T-pose — and the deltas to their identity.</summary>
