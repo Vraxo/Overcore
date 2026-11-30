@@ -39,12 +39,12 @@ public class IKTests : IDisposable
 
         animator.Advance(0.1f);
 
-        AssertNear(rig.LeftFoot.WorldPosition, target, 1e-3f);
+        AssertNear(rig.LeftFoot.Transform.WorldPosition, target, 1e-3f);
 
         // The bones keep their lengths on the way.
-        Vector3.Distance(rig.LeftUpperLeg.WorldPosition, rig.LeftLowerLeg.WorldPosition)
+        Vector3.Distance(rig.LeftUpperLeg.Transform.WorldPosition, rig.LeftLowerLeg.Transform.WorldPosition)
             .Should().BeApproximately(0.45f, 1e-3f);
-        Vector3.Distance(rig.LeftLowerLeg.WorldPosition, rig.LeftFoot.WorldPosition)
+        Vector3.Distance(rig.LeftLowerLeg.Transform.WorldPosition, rig.LeftFoot.Transform.WorldPosition)
             .Should().BeApproximately(0.45f, 1e-3f);
     }
 
@@ -64,7 +64,7 @@ public class IKTests : IDisposable
         animator.Advance(0.1f);
 
         // Half way from where the clip left the foot (−0.12, 0.1, 0) to the goal.
-        AssertNear(rig.LeftFoot.WorldPosition, new Vector3(0.04f, 0.3f, 0.2f), 2e-3f);
+        AssertNear(rig.LeftFoot.Transform.WorldPosition, new Vector3(0.04f, 0.3f, 0.2f), 2e-3f);
     }
 
     [Fact]
@@ -87,16 +87,16 @@ public class IKTests : IDisposable
 
         animator.Advance(0.1f);
 
-        AssertNear(rig.LeftFoot.WorldPosition, new Vector3(-0.12f, -0.5f, 0f), 1e-3f);
-        rig.Hips.WorldPosition.Y.Should().BeApproximately(0.4f, 1e-3f);
+        AssertNear(rig.LeftFoot.Transform.WorldPosition, new Vector3(-0.12f, -0.5f, 0f), 1e-3f);
+        rig.Hips.Transform.WorldPosition.Y.Should().BeApproximately(0.4f, 1e-3f);
 
         // Unplanted, the clip drives the foot again and the pelvis stands back up.
         animator.UnplantFoot(AvatarIKGoal.LeftFoot);
         animator.Advance(0.1f);
 
         animator.IsFootPlanted(AvatarIKGoal.LeftFoot).Should().BeFalse();
-        rig.LeftFoot.WorldPosition.Y.Should().BeApproximately(0.1f, 1e-3f);
-        rig.Hips.WorldPosition.Y.Should().BeApproximately(1f, 1e-3f);
+        rig.LeftFoot.Transform.WorldPosition.Y.Should().BeApproximately(0.1f, 1e-3f);
+        rig.Hips.Transform.WorldPosition.Y.Should().BeApproximately(1f, 1e-3f);
     }
 
     [Fact]
@@ -136,8 +136,8 @@ public class IKTests : IDisposable
 
         animator.Advance(0.1f);
 
-        rig.LeftFoot.WorldPosition.X.Should().BeApproximately(-0.07f, 1e-3f);
-        rig.RightFoot.WorldPosition.X.Should().BeApproximately(0.07f, 1e-3f);
+        rig.LeftFoot.Transform.WorldPosition.X.Should().BeApproximately(-0.07f, 1e-3f);
+        rig.RightFoot.Transform.WorldPosition.X.Should().BeApproximately(0.07f, 1e-3f);
     }
 
     [Fact]
