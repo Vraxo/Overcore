@@ -30,6 +30,7 @@ public class Animator : Component
 {
     private readonly AnimationPose _pose = new();
     private readonly AnimationPose _scratch = new();
+    private readonly AnimationPose _sourceScratch = new();
     private readonly AnimationEventDispatch _events = new();
     private readonly List<LayerMachine> _machines = [];
 
@@ -54,6 +55,13 @@ public class Animator : Component
     }
 
     private AnimatorController? _controller;
+
+    /// <summary>
+    /// The human mapping of the rig this animator drives. A layer's <see cref="AvatarMask"/> resolves against it
+    /// at play time, which is what lets one controller drive several differently named rigs. A mask with no
+    /// avatar to resolve against gates its layer to nothing rather than opening it to everything.
+    /// </summary>
+    public Avatar? Avatar { get; set; }
 
     /// <summary>Which phase of the frame this evaluates in.</summary>
     public AnimatorUpdateMode UpdateMode { get; set; } = AnimatorUpdateMode.Normal;
@@ -202,7 +210,7 @@ public class Animator : Component
         {
             AnimatorLayer layer = controller.Layers[index];
 
-            _machines[index].Advance(layer, step, Speed, ParameterLookup, _pose, _scratch);
+            _machines[index].Advance(layer, step, Speed, ParameterLookup, _pose, _scratch, _sourceScratch, Avatar);
         }
 
         _pose.ApplyTo(Transform, warnOnMissing: false);
@@ -353,6 +361,7 @@ public class Animator : Component
         _velocities.Clear();
         _pose.Clear();
         _scratch.Clear();
+        _sourceScratch.Clear();
     }
 
     /// <summary>
@@ -371,6 +380,8 @@ public class Animator : Component
         private float _destinationTime;
         private float _normalizedTime;
         private float _previousNormalizedTime;
+
+        private bool _warnedMaskWithoutAvatar;
 
         /// <summary>
         /// Normalized time since the state was entered, without wrapping. Exit time is a threshold within the state's
@@ -415,7 +426,9 @@ public class Animator : Component
             float speedScale,
             Func<int, AnimatorParameter?> parameter,
             AnimationPose pose,
-            AnimationPose scratch)
+            AnimationPose scratch,
+            AnimationPose sourceScratch,
+            Avatar? avatar)
         {
             if (_current is null)
             {
@@ -431,7 +444,18 @@ public class Animator : Component
 
             AdvanceClock(deltaTime, speedScale);
             AdvanceTransition(layer, deltaTime, speedScale, parameter);
-            Sample(layer, pose, scratch, parameter);
+
+            // A mask gates this layer's writes to the bones it names. It resolves against the animator's avatar
+            // each frame; without an avatar it resolves to nothing, so an armed mask never falls open.
+            IReadOnlySet<string>? allowed = layer.Mask?.Resolve(avatar);
+
+            if (layer.Mask is not null && avatar is null && !_warnedMaskWithoutAvatar)
+            {
+                _warnedMaskWithoutAvatar = true;
+                Logger.Warning($"[Animator] Layer mask '{layer.Mask.Name}' has no avatar to resolve against; the layer drives no bones.");
+            }
+
+            Sample(layer, pose, scratch, sourceScratch, allowed, parameter);
         }
 
         /// <summary>Fires the events of whichever clips this layer played this frame.</summary>
@@ -590,6 +614,8 @@ public class Animator : Component
             AnimatorLayer layer,
             AnimationPose pose,
             AnimationPose scratch,
+            AnimationPose sourceScratch,
+            IReadOnlySet<string>? allowed,
             Func<int, AnimatorParameter?> parameter)
         {
             if (_current?.Motion is null || _current.Motion.IsEmpty)
@@ -606,7 +632,18 @@ public class Animator : Component
 
             if (_transition is null || _transitionSource is null)
             {
-                _current.Motion.Sample(_normalizedTime, pose, weight, parameter);
+                if (allowed is null)
+                {
+                    _current.Motion.Sample(_normalizedTime, pose, weight, parameter);
+
+                    return;
+                }
+
+                // A masked layer samples over the frame's pose and gates the write bone by bone: inside the mask
+                // the bones land exactly where an unmasked layer would put them, and outside it nothing moves.
+                scratch.CopyFrom(pose);
+                _current.Motion.Sample(_normalizedTime, scratch, weight, parameter);
+                pose.Blend(scratch, 1f, allowed);
 
                 return;
             }
@@ -625,25 +662,55 @@ public class Animator : Component
                 1f,
                 parameter);
 
-            _current.Motion.Sample(_normalizedTime, pose, weight * (1f - progress), parameter);
-
-            if (layer.BlendMode == AnimatorLayerBlendMode.Additive)
+            if (allowed is null)
             {
-                // An additive layer contributes only the difference from its reference pose, which is what lets one
-                // layer nod a head on top of whatever the base layer is doing with the body.
-                ApplyDelta(scratch, layer.AdditiveReferencePose, pose, weight * progress);
+                _current.Motion.Sample(_normalizedTime, pose, weight * (1f - progress), parameter);
+
+                if (layer.BlendMode == AnimatorLayerBlendMode.Additive)
+                {
+                    // An additive layer contributes only the difference from its reference pose, which is what lets one
+                    // layer nod a head on top of whatever the base layer is doing with the body.
+                    ApplyDelta(scratch, layer.AdditiveReferencePose, pose, weight * progress);
+
+                    return;
+                }
+
+                pose.Blend(scratch, weight * progress);
 
                 return;
             }
 
-            pose.Blend(scratch, weight * progress);
+            // Masked transition: the source side gates through its own scratch and the destination fade gates at
+            // the blend — the unmasked numbers, per bone, inside the mask.
+            sourceScratch.CopyFrom(pose);
+            _current.Motion.Sample(_normalizedTime, sourceScratch, weight * (1f - progress), parameter);
+            pose.Blend(sourceScratch, 1f, allowed);
+
+            if (layer.BlendMode == AnimatorLayerBlendMode.Additive)
+            {
+                ApplyDelta(scratch, layer.AdditiveReferencePose, pose, weight * progress, allowed);
+
+                return;
+            }
+
+            pose.Blend(scratch, weight * progress, allowed);
         }
 
         /// <summary>Adds a pose's difference from a reference pose onto the accumulated pose.</summary>
-        private static void ApplyDelta(AnimationPose posed, AnimationPose? reference, AnimationPose target, float weight)
+        private static void ApplyDelta(
+            AnimationPose posed,
+            AnimationPose? reference,
+            AnimationPose target,
+            float weight,
+            IReadOnlySet<string>? allowed = null)
         {
             foreach (string path in posed.BonePaths)
             {
+                if (allowed is not null && !allowed.Contains(path))
+                {
+                    continue;
+                }
+
                 AnimationPose.BonePose bone = posed.Get(path);
 
                 AnimationPose.BonePose basePose = reference?.Get(path) ?? AnimationPose.BonePose.Identity;

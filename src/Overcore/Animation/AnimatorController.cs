@@ -399,6 +399,14 @@ public sealed class AnimatorLayer
     /// <summary>The reference pose an additive layer adds its delta to; null means the identity.</summary>
     public AnimationPose? AdditiveReferencePose { get; set; }
 
+    /// <summary>
+    /// Which human bones this layer may drive, or null for all of them — Unity's <c>AnimatorLayerMask</c> in the
+    /// humanoid form. The mask names human bones and resolves against the animator's avatar at play time, so one
+    /// controller can drive differently named rigs. A mask with no avatar to resolve against drives no bones
+    /// rather than all of them.
+    /// </summary>
+    public AvatarMask? Mask { get; set; }
+
     /// <summary>Adds a state under a name and returns it, so a controller can be written as one expression.</summary>
     public AnimatorState AddState(string name, AnimatorMotion? motion = null)
     {

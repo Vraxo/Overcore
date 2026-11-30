@@ -153,6 +153,31 @@ public class AnimationPose
         }
     }
 
+    /// <summary>
+    /// Blends another pose into this one, bone by bone, for the masked bones only — the gate a layer's
+    /// <c>AvatarMask</c> puts between its motion and the frame's pose. Bones outside the filter are left alone.
+    /// </summary>
+    public void Blend(AnimationPose other, float weight, IReadOnlySet<string> boneFilter)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        ArgumentNullException.ThrowIfNull(boneFilter);
+
+        if (!(weight > 0f) || !float.IsFinite(weight))
+        {
+            return;
+        }
+
+        foreach ((string path, BonePose bone) in other._bones)
+        {
+            if (!boneFilter.Contains(path))
+            {
+                continue;
+            }
+
+            Blend(path, bone.Position, bone.Rotation, bone.Scale, weight);
+        }
+    }
+
     /// <summary>Copies another pose into this one outright, replacing every bone the other pose holds.</summary>
     public void CopyFrom(AnimationPose other)
     {
