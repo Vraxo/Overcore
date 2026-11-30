@@ -43,7 +43,12 @@ public sealed class ScriptableObjectTests : IDisposable
 
     private sealed class TrackedData : ScriptableObject
     {
+        // Hidden: lifecycle state is not data, and a serialized count would make the loaded instance's
+        // counts depend on what the original held.
+        [HideInInspector]
         public int EnabledCount { get; private set; }
+
+        [HideInInspector]
         public int ValidatedCount { get; private set; }
 
         public override void OnEnable() => EnabledCount++;
@@ -124,7 +129,9 @@ public sealed class ScriptableObjectTests : IDisposable
 
         string yaml = new ScriptableObjectSerializer().SerializeToString(ScriptableObject.CreateInstance<TrackedData>());
 
-        TrackedData? loaded = new ScriptableObjectSerializer().LoadFromString(yaml);
+        // LoadFromString resolves the type through the registry and returns the base; the cast is what a
+        // caller of the API does with the result.
+        TrackedData? loaded = new ScriptableObjectSerializer().LoadFromString(yaml) as TrackedData;
 
         loaded.Should().NotBeNull();
         loaded!.EnabledCount.Should().Be(1, "loading enables the asset once");
