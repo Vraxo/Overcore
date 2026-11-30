@@ -333,14 +333,15 @@ Two hooks join animation to scripting, both through machinery that exists:
 
 Assets follow the prefab conventions already in the tree: YAML inside, a `.meta` sidecar with a guid, links that quote
 the guid (`Scenes/PrefabSource.cs`, `Utils/AssetMeta.cs`). The `.anim` and `.controller` files are written and read
-now (`AnimationClipAsset`, `AnimatorControllerAsset`) — the shapes below are what they carry, byte for byte. The
-skeletons export is the one from this table still to write.
+now (`AnimationClipAsset`, `AnimatorControllerAsset`, `SkeletonAsset`) — the shapes below are what they carry,
+byte for byte. `ModelImporter.WriteAssets` writes them next to the model on import: the skeletons export, then one
+`<ModelName>@<ClipName>.anim` per clip — re-import overwrites the files and keeps their guids.
 
 | Asset | Extension | Contents |
 | :--- | :--- | :--- |
 | Clip | `.anim` | `Name`, `Length`, `FrameRate`, `WrapMode`, `Interpolation:`, `Curves:`, `Events:` |
 | Controller | `.controller` | `Parameters:`, `Layers:` → `States:` / `Transitions:` / `AnyStateTransitions:` |
-| Skeletons | `<Model>.skeletons.yaml` | `Bones:` (node paths, in weight order), `BindPoseInverses:` — still to write |
+| Skeletons | `<Model>.skeletons.yaml` | `Skeletons:` → `Name`, `RootBone:`, `Bones:` (node paths, in weight order), `BindPoseInverses:` |
 
 ```yaml
 # Run.anim
@@ -536,9 +537,9 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 (§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
 left exactly as the lower layers put it.
 
-Still not implemented, and named here so it is not mistaken for done: the `<Model>.skeletons.yaml` export (§6), and
-scene-side asset links — `SceneSerializer` still writes no references, so a scene cannot yet point at a `.controller`
-or `.anim` file by guid. Both file formats themselves have landed.
+Still not implemented, and named here so it is not mistaken for done: scene-side asset links — `SceneSerializer`
+still writes no references, so a scene cannot yet point at a `.controller` or `.anim` file by guid. The file
+formats and the import export themselves have landed.
 
 ### Then: increment 4 — GPU skinning
 

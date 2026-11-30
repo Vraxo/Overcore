@@ -182,11 +182,50 @@ public static class ModelImporter
     }
 
     /// <summary>
-    /// Auto-maps every skinned skeleton to a human description from its joints' names (docs/avatar.md §6). The
-    /// proposal lands on the result whether or not it validates, so the inspector's mapping editor always has a
-    /// starting point to correct — Unity's Configure step, minus the ceremony.
+    /// Writes what the import found as assets next to the model (docs/animation.md §6): the
+    /// <c>&lt;Model&gt;.skeletons.yaml</c> skeleton export, then one <c>&lt;Model&gt;@&lt;Clip&gt;.anim</c> per
+    /// clip. Re-import overwrites the files and keeps their <c>.meta</c> guids, so a scene that referenced a clip
+    /// keeps referencing it.
     /// </summary>
-    private static void ProposeHumanoids(ImportedModel result)
+    /// <returns>The files written, in order: the skeletons file first, then the clips by name.</returns>
+    public static IReadOnlyList<string> WriteAssets(ImportedModel model, string modelPath)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
+
+        List<string> written = [];
+        string directory = Path.GetDirectoryName(modelPath) ?? string.Empty;
+        string baseName = Path.GetFileNameWithoutExtension(modelPath);
+        Dictionary<GameObject, string> paths = InvertPaths(model);
+
+        List<SkeletonData> skeletons = [];
+
+        foreach ((string _, Skeleton skeleton) in model.Skeletons)
+        {
+            if (skeleton.BoneCount == 0)
+            {
+                continue;
+            }
+
+            skeletons.Add(SkeletonData.From(skeleton, bone => paths.GetValueOrDefault(bone) ?? bone.Name));
+        }
+
+        string skeletonsPath = Path.Combine(directory, baseName + ".skeletons.yaml");
+        SkeletonAsset.Save(skeletonsPath, skeletons);
+        written.Add(skeletonsPath);
+
+        foreach ((string _, AnimationClip clip) in model.Clips)
+        {
+            string clipPath = Path.Combine(directory, baseName + "@" + clip.Name + ".anim");
+            AnimationClipAsset.Save(clipPath, clip);
+            written.Add(clipPath);
+        }
+
+        return written;
+    }
+
+    /// <summary>The node path each imported object was built at.</summary>
+    private static Dictionary<GameObject, string> InvertPaths(ImportedModel result)
     {
         Dictionary<GameObject, string> paths = [];
 
@@ -194,6 +233,18 @@ public static class ModelImporter
         {
             paths[imported.GameObject] = path;
         }
+
+        return paths;
+    }
+
+    /// <summary>
+    /// Auto-maps every skinned skeleton to a human description from its joints' names (docs/avatar.md §6). The
+    /// proposal lands on the result whether or not it validates, so the inspector's mapping editor always has a
+    /// starting point to correct — Unity's Configure step, minus the ceremony.
+    /// </summary>
+    private static void ProposeHumanoids(ImportedModel result)
+    {
+        Dictionary<GameObject, string> paths = InvertPaths(result);
 
         foreach ((string name, Skeleton skeleton) in result.Skeletons)
         {

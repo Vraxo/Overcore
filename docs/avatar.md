@@ -421,7 +421,7 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ Root motion — the delta channel, `OnAnimatorMove`, the IK goal API | `src/Overcore/Animation/Animator.cs`, `AvatarIK.cs`, `src/Overcore/Scripting/Script.cs` |
 | ✔ Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/Inspector/AvatarMappingEditor.cs`, `AvatarMappingInspector.cs` |
 | ✔ IK solvers, foot planting, motion warping, twist distribution | `src/Overcore/Animation/TwoBoneIK.cs`, `TwistDistribution.cs`, `Animator.cs` |
-| ✔ The `.controller` and `.anim` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `src/Overcore/Scenes/Vector3YamlTypeConverter.cs`, `QuaternionYamlTypeConverter.cs` |
+| ✔ The `.controller`, `.anim` and `.skeletons.yaml` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `SkeletonAsset.cs`, `SkeletonData.cs`, `src/Overcore/Rendering/ModelImporter.cs` (`WriteAssets`) |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
 | ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
@@ -429,3 +429,4 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ The IK pass: goals, planting, twist, spacing, warping | `tests/Overcore.Tests/Animation/IKTests.cs`, `TwoBoneIKTests.cs`, `TwistDistributionTests.cs` |
 | ✔ Import auto-mapping and the mapping editor | `tests/Overcore.Tests/Rendering/ModelImporterHumanoidTests.cs`, `tests/OvercoreEditor.Tests/Editor/AvatarMappingEditorTests.cs` |
 | ✔ The `.anim`/`.controller` files: round-trips and the documented shape | `tests/Overcore.Tests/Animation/AnimationAssetTests.cs` |
+| ✔ The skeletons export, path binding, and re-import keeping guids | `tests/Overcore.Tests/Animation/SkeletonAssetTests.cs`, `tests/Overcore.Tests/Rendering/ModelImporterAssetTests.cs` |
