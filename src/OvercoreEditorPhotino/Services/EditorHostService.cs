@@ -225,6 +225,20 @@ public sealed partial class EditorHostService : IDisposable
         }
     }
 
+    /// <summary>The open project's data-asset types, for the Create menu; empty until compiled.</summary>
+    public IReadOnlyList<Type> ScriptableObjectTypes => _session?.ScriptableObjectTypes ?? [];
+
+    /// <summary>The data asset the inspector is editing, as a project-relative path, or null.</summary>
+    public string? SelectedAssetPath { get; private set; }
+
+    /// <summary>Selects a data asset for editing in the inspector; null opens the scene inspector again.</summary>
+    /// <param name="path">The project-relative path of the <c>.asset</c> file.</param>
+    public void SelectAsset(string? path)
+    {
+        SelectedAssetPath = path;
+        _session?.SelectedAssetPath = path;
+    }
+
     /// <summary>Stops the session and drops the project reference, leaving the launcher in charge.</summary>
     public void CloseSession()
     {
@@ -234,6 +248,7 @@ public sealed partial class EditorHostService : IDisposable
         _failure = null;
         _failureDetail = null;
         _state = EditorSessionState.Idle;
+        SelectedAssetPath = null;
     }
 
     /// <summary>Shows the native folder picker. Returns null when it is unavailable or the user cancels.</summary>

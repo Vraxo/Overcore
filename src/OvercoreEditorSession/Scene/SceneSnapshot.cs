@@ -69,11 +69,21 @@ public sealed record SceneNodeSnapshot(
 /// <param name="Nodes">Objects in the scene, in hierarchy order.</param>
 /// <param name="Frame">Engine frame number the snapshot was taken on.</param>
 /// <param name="CapturedAt">Wall-clock time the snapshot was taken.</param>
+/// <param name="SelectedAssetPath">
+/// The project-relative path the inspector has open for editing, or null when a scene object is selected.
+/// Set from the UI and echoed back in the snapshot so the panels and the render thread agree.
+/// </param>
+/// <param name="SelectedAsset">
+/// The snapshot of the selected asset, or null when <see cref="SelectedAssetPath"/> is null or the file
+/// could not be loaded.
+/// </param>
 public sealed record SceneSnapshot(
     string? SceneName,
     IReadOnlyList<SceneNodeSnapshot> Nodes,
     long Frame,
-    DateTimeOffset CapturedAt);
+    DateTimeOffset CapturedAt,
+    string? SelectedAssetPath = null,
+    ScriptableObjectSnapshot? SelectedAsset = null);
 
 /// <summary>Builds <see cref="SceneSnapshot"/> instances from a live scene.</summary>
 public static class SceneSnapshotBuilder
@@ -88,15 +98,21 @@ public static class SceneSnapshotBuilder
     /// The prefab assets' values, so each linked object's drift from its source rides along in the snapshot.
     /// Null skips the diff: nothing is marked overridden.
     /// </param>
+    /// <param name="selectedAssetPath">The project-relative path the inspector has open, or null.</param>
+    /// <param name="selectedAsset">
+    /// The selected asset's values, read on the thread that owns it; null when nothing is open.
+    /// </param>
     public static SceneSnapshot Build(
         Scene? scene,
         long frame,
         DateTimeOffset capturedAt,
-        PrefabSourceIndex? prefabSources = null)
+        PrefabSourceIndex? prefabSources = null,
+        string? selectedAssetPath = null,
+        ScriptableObjectSnapshot? selectedAsset = null)
     {
         if (scene is null)
         {
-            return new SceneSnapshot(null, [], frame, capturedAt);
+            return new SceneSnapshot(null, [], frame, capturedAt, selectedAssetPath, selectedAsset);
         }
 
         List<SceneNodeSnapshot> nodes = new(scene.GameObjects.Count);
@@ -127,6 +143,6 @@ public static class SceneSnapshotBuilder
                 prefabSources?.Diff(gameObject)));
         }
 
-        return new SceneSnapshot(scene.Name, nodes, frame, capturedAt);
+        return new SceneSnapshot(scene.Name, nodes, frame, capturedAt, selectedAssetPath, selectedAsset);
     }
 }

@@ -1,5 +1,7 @@
+@using Overcore.Components
 @using Overcore.Scripting
 @inject EditorHostService Host
+@inject SceneSelection Selection
 @inject ScenePreviewStore Previews
 @implements IDisposable
 
@@ -72,6 +74,15 @@
 
                 <div class="menu-separator"></div>
             }
+            else if (IsAsset(target))
+            {
+                <button type="button" class="menu-item" role="menuitem"
+                        title="Edit this data asset in the inspector" @onclick="() => ActivateFromMenu(target)">
+                    <span>Edit in Inspector</span>
+                </button>
+
+                <div class="menu-separator"></div>
+            }
             else if (target.IsDirectory || IsScene(target))
             {
                 <button type="button" class="menu-item" role="menuitem" @onclick="() => ActivateFromMenu(target)">
@@ -95,6 +106,21 @@
         <button type="button" class="menu-item" role="menuitem" @onclick="() => BeginCreate(CreateKind.Folder)">
             <span>New Folder…</span>
         </button>
+
+        @* Data assets: one row per compiled ScriptableObject type, in Create-menu order. *@
+        @if (Host.ScriptableObjectTypes.Count > 0)
+        {
+            <div class="menu-separator"></div>
+
+            @foreach (ScriptableObjectCatalog.Entry assetEntry in ScriptableObjectCatalog.ForAssetTypes(Host.ScriptableObjectTypes))
+            {
+                <button type="button" class="menu-item" role="menuitem"
+                        title="Create a @assetEntry.AssetType.Name data asset in this folder"
+                        @onclick="() => CreateAssetFromMenu(assetEntry)">
+                    <span>New @assetEntry.MenuPath…</span>
+                </button>
+            }
+        }
 
         <div class="menu-separator"></div>
 

@@ -109,11 +109,50 @@ public class Editor : Engine
     public void SetSelectedGameObject(GameObject? go)
     {
         SelectedGameObject = go;
+        if (go is not null)
+        {
+            SelectedScriptableObject = null;
+            SelectedAssetPath = null;
+        }
     }
 
     public GameObject? GetSelectedGameObject()
     {
         return SelectedGameObject;
+    }
+
+    /// <summary>The data asset the inspector is editing, or null when a GameObject is selected.</summary>
+    public ScriptableObject? SelectedScriptableObject { get; private set; }
+
+    /// <summary>The file path of <see cref="SelectedScriptableObject"/>, or null.</summary>
+    public string? SelectedAssetPath { get; private set; }
+
+    /// <summary>Selects a <c>.asset</c> file for editing in the inspector, clearing any GameObject selection.</summary>
+    /// <param name="path">Absolute or project-relative path of the asset file.</param>
+    public void SelectAsset(string path)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        string? projectRoot = ProjectManager.CurrentProject?.RootPath;
+        ScriptableObjectAsset handle = ScriptableObjectAsset.FromPath(path, projectRoot);
+        ScriptableObject? loaded = handle.Load();
+
+        if (loaded is null)
+        {
+            Logger.Error($"[Editor] Could not load data asset '{path}'.");
+            return;
+        }
+
+        SelectedScriptableObject = loaded;
+        SelectedAssetPath = handle.ResolveExistingFilePath(projectRoot) ?? path;
+        SelectedGameObject = null;
+    }
+
+    /// <summary>Clears any data-asset selection.</summary>
+    public void ClearAssetSelection()
+    {
+        SelectedScriptableObject = null;
+        SelectedAssetPath = null;
     }
 
     protected override void LoadContent()

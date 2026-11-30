@@ -1,4 +1,4 @@
-﻿using Overcore;
+using Overcore;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
@@ -53,6 +53,14 @@ public class RuntimeGame : Engine
             foreach (Type type in scriptTypes)
             {
                 SceneLoader.RegisterComponentFactory(type.Name, _ => (Component)Activator.CreateInstance(type)!);
+            }
+
+            var soTypes = assembly.GetTypes()
+                .Where(t => typeof(ScriptableObject).IsAssignableFrom(t) && !t.IsAbstract);
+
+            foreach (Type type in soTypes)
+            {
+                ScriptableObjectRegistry.Register(type);
             }
         }
         catch (Exception ex)

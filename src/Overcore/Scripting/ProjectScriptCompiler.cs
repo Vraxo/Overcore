@@ -13,14 +13,19 @@ namespace Overcore.Scripting;
 /// <param name="ScriptTypes">The non-abstract <see cref="Script"/> subclasses it declares, in file order.</param>
 /// <param name="Errors">Why it did not compile, one readable line each; empty when it did, or when there was nothing
 /// to compile.</param>
-public sealed record ScriptCompileResult(Assembly? Assembly, IReadOnlyList<Type> ScriptTypes, IReadOnlyList<string> Errors)
+/// <param name="ScriptableObjectTypes">The non-abstract <see cref="ScriptableObject"/> subclasses it declares, in file order.</param>
+public sealed record ScriptCompileResult(
+    Assembly? Assembly,
+    IReadOnlyList<Type> ScriptTypes,
+    IReadOnlyList<string> Errors,
+    IReadOnlyList<Type>? ScriptableObjectTypes = null)
 {
     /// <summary>True when there was something to compile and it compiled.</summary>
     public bool Succeeded => Errors.Count == 0;
 
     /// <summary>The answer for a project with no <c>Scripts/</c> folder, or an empty one: nothing to compile, and
     /// nothing wrong.</summary>
-    public static ScriptCompileResult Nothing { get; } = new(null, [], []);
+    public static ScriptCompileResult Nothing { get; } = new(null, [], [], []);
 }
 
 /// <summary>
@@ -72,13 +77,17 @@ public static class ProjectScriptCompiler
 
         if (!emit.Success)
         {
-            return new ScriptCompileResult(null, [], ReadErrors(emit));
+            return new ScriptCompileResult(null, [], ReadErrors(emit), []);
         }
 
         stream.Position = 0;
         Assembly assembly = context.LoadFromStream(stream);
 
-        return new ScriptCompileResult(assembly, ReadScriptTypes(assembly), []);
+        return new ScriptCompileResult(
+            assembly,
+            ReadScriptTypes(assembly),
+            [],
+            ReadScriptableObjectTypes(assembly));
     }
 
     /// <summary>
@@ -169,6 +178,23 @@ public static class ProjectScriptCompiler
             [
                 .. assembly.GetTypes()
                     .Where(type => typeof(Script).IsAssignableFrom(type) && !type.IsAbstract)
+            ];
+        }
+        catch (ReflectionTypeLoadException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>The types an asset file may name: concrete classes that derive from <see cref="ScriptableObject"/>.</summary>
+    private static IReadOnlyList<Type> ReadScriptableObjectTypes(Assembly assembly)
+    {
+        try
+        {
+            return
+            [
+                .. assembly.GetTypes()
+                    .Where(type => typeof(ScriptableObject).IsAssignableFrom(type) && !type.IsAbstract)
             ];
         }
         catch (ReflectionTypeLoadException)

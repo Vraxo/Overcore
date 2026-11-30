@@ -1,10 +1,13 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core;
+using Overcore.Serialization;
+using Overcore.Utils;
 using OvercoreEditor.Inspectors;
 using OvercoreEditor.UI.Inspector;
 using OvercoreEditor.Undo;
 using ImGuiNET;
 using System.Numerics;
+using System.Reflection;
 using System.Text.RegularExpressions;
 
 namespace OvercoreEditor.UI;
@@ -16,6 +19,7 @@ internal class InspectorPanel
     private readonly DefaultInspector _defaultInspector;
     private readonly TransformInspector _transformInspector;
     private readonly ComponentAdderPresenter _componentAdder;
+    private readonly PropertyDrawer _propertyDrawer;
 
     public InspectorPanel(Editor editor, EditorTextureManager textureManager, HistoryManager history)
     {
@@ -23,6 +27,7 @@ internal class InspectorPanel
         _textureManager = textureManager;
         _defaultInspector = new DefaultInspector(editor, textureManager, history);
         _transformInspector = new TransformInspector(textureManager, history);
+        _propertyDrawer = new PropertyDrawer(editor, textureManager, history);
 
         var menuBuilder = new ComponentTypeMenuBuilder();
         _componentAdder = new ComponentAdderPresenter(menuBuilder, editor.SceneManager, editor.ScriptManager);
@@ -39,8 +44,11 @@ internal class InspectorPanel
     {
         ImGui.Begin("Inspector");
 
-        GameObject? selectedObject = _editor.GetSelectedGameObject();
-        if (selectedObject is not null)
+        if (_editor.SelectedScriptableObject is { } asset)
+        {
+            DrawScriptableObjectProperties(asset);
+        }
+        else if (_editor.GetSelectedGameObject() is { } selectedObject)
         {
             DrawGameObjectProperties(selectedObject);
         }
@@ -50,6 +58,67 @@ internal class InspectorPanel
         }
 
         ImGui.End();
+    }
+
+    private void DrawScriptableObjectProperties(ScriptableObject asset)
+    {
+        string name = asset.Name;
+        if (ImGui.InputText("##AssetName", ref name, 256, ImGuiInputTextFlags.EnterReturnsTrue))
+        {
+            asset.Name = name;
+        }
+
+        ImGui.TextDisabled($"{asset.GetType().Name} — {_editor.SelectedAssetPath ?? asset.AssetPath}");
+
+        if (ImGui.Button("Save Asset"))
+        {
+            string? path = _editor.SelectedAssetPath ?? asset.AssetPath;
+            if (!string.IsNullOrWhiteSpace(path))
+            {
+                string fullPath = Path.IsPathRooted(path)
+                    ? path
+                    : Path.Combine(_editor.ProjectManager.CurrentProject?.RootPath ?? string.Empty, path);
+                new ScriptableObjectSerializer().Save(asset, fullPath);
+            }
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Close"))
+        {
+            _editor.ClearAssetSelection();
+        }
+
+        ImGui.Separator();
+
+        if (!ImGui.BeginTable($"{asset.GetType().Name}Table", 3))
+        {
+            return;
+        }
+
+        ImGui.TableSetupColumn("Property", ImGuiTableColumnFlags.WidthStretch, 0.475f);
+        ImGui.TableSetupColumn("Value", ImGuiTableColumnFlags.WidthStretch, 0.475f);
+        ImGui.TableSetupColumn("##Reset", ImGuiTableColumnFlags.WidthStretch, 0.05f);
+
+        IEnumerable<PropertyInfo> properties = asset.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance)
+            .Where(p => p.CanRead && p.CanWrite && !p.IsDefined(typeof(HideInInspectorAttribute), false))
+            .Where(p => p.Name is not nameof(ScriptableObject.Name)
+                and not nameof(ScriptableObject.AssetGuid)
+                and not nameof(ScriptableObject.AssetPath)
+                and not nameof(ScriptableObject.IsAsset));
+
+        foreach (PropertyInfo prop in properties)
+        {
+            ImGui.TableNextRow();
+            ImGui.TableSetColumnIndex(0);
+            ImGui.Text(Regex.Replace(prop.Name, "(?<!^)([A-Z])", " $1"));
+            ImGui.TableSetColumnIndex(1);
+            ImGui.PushItemWidth(-1);
+            _propertyDrawer.Draw(asset, prop);
+            ImGui.PopItemWidth();
+            ImGui.TableSetColumnIndex(2);
+        }
+
+        ImGui.EndTable();
     }
 
     private void DrawGameObjectProperties(GameObject go)

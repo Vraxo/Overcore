@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Scripting;
 using Overcore.Serialization;
@@ -10,6 +11,7 @@ namespace OvercoreEditor.Core;
 public class ScriptManager
 {
     public List<Type> AvailableScriptTypes { get; } = [];
+    public List<Type> AvailableScriptableObjectTypes { get; } = [];
 
     private AssemblyLoadContext _gameAssemblyContext;
     private readonly SceneLoader _sceneLoader;
@@ -32,6 +34,18 @@ public class ScriptManager
             {
                 AvailableScriptTypes.Remove(type);
             }
+
+            var soTypesToRemove = AvailableScriptableObjectTypes
+                .Where(t => AssemblyLoadContext.GetLoadContext(t.Assembly) == _gameAssemblyContext)
+                .ToList();
+
+            foreach (var type in soTypesToRemove)
+            {
+                AvailableScriptableObjectTypes.Remove(type);
+            }
+
+            ScriptableObjectRegistry.Clear();
+            ScriptableObjectAsset.ClearCache();
 
             _gameAssemblyContext.Unload();
             Logger.Info("[Editor] Unloaded old game assembly.");
@@ -67,7 +81,12 @@ public class ScriptManager
             RegisterScriptComponent(type);
         }
 
-        Logger.Info($"[Editor] Loaded {result.ScriptTypes.Count} custom components from runtime-compiled assembly.");
+        foreach (Type type in result.ScriptableObjectTypes ?? [])
+        {
+            RegisterScriptableObject(type);
+        }
+
+        Logger.Info($"[Editor] Loaded {result.ScriptTypes.Count} custom components and {(result.ScriptableObjectTypes?.Count ?? 0)} data assets from runtime-compiled assembly.");
         return true;
     }
 
@@ -82,6 +101,12 @@ public class ScriptManager
 
         _sceneLoader.RegisterComponentFactory(scriptType.Name, Factory);
         // Logger.Info($"[Editor] Registered component: {scriptType.Name}"); // Reduced spam
+    }
+
+    public void RegisterScriptableObject(Type scriptableObjectType)
+    {
+        AvailableScriptableObjectTypes.Add(scriptableObjectType);
+        ScriptableObjectRegistry.Register(scriptableObjectType);
     }
 
     public void CreateAndCompileScript(string projectRoot, string scriptName)

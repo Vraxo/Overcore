@@ -122,6 +122,9 @@ internal sealed class TempAssets : IDisposable
 
     public TempAssets() => Directory.CreateDirectory(_root);
 
+    /// <summary>The scratch folder itself, for APIs that take a project root rather than a file name.</summary>
+    public string Root => _root;
+
     public string Path(string name) => System.IO.Path.Combine(_root, name);
 
     public void Dispose()

@@ -7,25 +7,30 @@ using System.Reflection;
 namespace Overcore.Serialization;
 
 /// <summary>
-/// Shared encoding, YAML representation, lookup, and clone-remapping helpers for serialized scene-object and
-/// prefab-asset references (<see cref="GameObject"/>, <see cref="Transform"/>, <see cref="Component"/> subclasses
-/// including <see cref="Script"/>, and <see cref="PrefabAsset"/>).
+/// Shared encoding, YAML representation, lookup, and clone-remapping helpers for serialized scene-object,
+/// prefab-asset, and data-asset references (<see cref="GameObject"/>, <see cref="Transform"/>,
+/// <see cref="Component"/> subclasses including <see cref="Script"/>, <see cref="PrefabAsset"/>,
+/// <see cref="ScriptableObjectAsset"/>, and <see cref="ScriptableObject"/> subclasses).
 /// </summary>
 public static class ObjectReferenceResolver
 {
     public const string ObjectPrefix = "obj:";
     public const string PrefabPrefix = "prefab:";
+    public const string AssetPrefix = "asset:";
 
     private const string YamlObjectKey = "Object";
     private const string YamlComponentKey = "Component";
     private const string YamlIndexKey = "Index";
     private const string YamlPrefabKey = "Prefab";
+    private const string YamlAssetKey = "Asset";
     private const string YamlPathKey = "Path";
+    private const string YamlTypeKey = "Type";
 
     /// <summary>
-    /// True when <paramref name="type"/> is an inspector-editable and YAML-serializable scene object or prefab
-    /// asset reference (<see cref="GameObject"/>, <see cref="Transform"/>, any concrete or base <see cref="Component"/>,
-    /// or <see cref="PrefabAsset"/>).
+    /// True when <paramref name="type"/> is an inspector-editable and YAML-serializable scene object,
+    /// prefab asset, or data asset reference (<see cref="GameObject"/>, <see cref="Transform"/>, any
+    /// concrete or base <see cref="Component"/>, <see cref="PrefabAsset"/>, <see cref="ScriptableObjectAsset"/>,
+    /// or any <see cref="ScriptableObject"/> subclass).
     /// </summary>
     public static bool IsReferenceType(Type type)
     {
@@ -34,7 +39,9 @@ public static class ObjectReferenceResolver
         return type == typeof(GameObject)
             || type == typeof(Transform)
             || type == typeof(PrefabAsset)
-            || typeof(Component).IsAssignableFrom(type);
+            || type == typeof(ScriptableObjectAsset)
+            || typeof(Component).IsAssignableFrom(type)
+            || typeof(ScriptableObject).IsAssignableFrom(type);
     }
 
     public static bool IsSceneObjectReferenceType(Type type)
@@ -44,6 +51,15 @@ public static class ObjectReferenceResolver
         return type == typeof(GameObject)
             || type == typeof(Transform)
             || typeof(Component).IsAssignableFrom(type);
+    }
+
+    /// <summary>True when <paramref name="type"/> is a data-asset reference (<see cref="ScriptableObjectAsset"/> or a <see cref="ScriptableObject"/> subclass).</summary>
+    public static bool IsAssetReferenceType(Type type)
+    {
+        ArgumentNullException.ThrowIfNull(type);
+
+        return type == typeof(ScriptableObjectAsset)
+            || typeof(ScriptableObject).IsAssignableFrom(type);
     }
 
     /// <summary>
@@ -74,6 +90,12 @@ public static class ObjectReferenceResolver
             case PrefabAsset prefab:
                 return $"{PrefabPrefix}{prefab.AssetGuid}|{prefab.AssetPath}";
 
+            case ScriptableObjectAsset asset:
+                return $"{AssetPrefix}{asset.AssetGuid}|{asset.AssetPath}|{asset.TypeName}";
+
+            case ScriptableObject data when data.IsAsset:
+                return $"{AssetPrefix}{data.AssetGuid}|{data.AssetPath}|{data.GetType().Name}";
+
             default:
                 return string.Empty;
         }
@@ -92,6 +114,12 @@ public static class ObjectReferenceResolver
             PrefabAsset prefab => !string.IsNullOrWhiteSpace(prefab.AssetPath)
                 ? $"{prefab.Name} ({prefab.AssetPath})"
                 : prefab.Name,
+            ScriptableObjectAsset asset => !string.IsNullOrWhiteSpace(asset.AssetPath)
+                ? $"{asset.Name} ({asset.AssetPath})"
+                : asset.Name,
+            ScriptableObject data => !string.IsNullOrWhiteSpace(data.AssetPath)
+                ? $"{data.Name} ({data.AssetPath})"
+                : data.Name,
             _ => $"None ({declaredType.Name})"
         };
     }
@@ -147,6 +175,87 @@ public static class ObjectReferenceResolver
             }
 
             error = $"expected a prefab reference for {targetType.Name}, got '{text}'";
+            return false;
+        }
+
+        if (targetType == typeof(ScriptableObjectAsset))
+        {
+            if (trimmed.StartsWith(AssetPrefix, StringComparison.Ordinal))
+            {
+                string payload = trimmed[AssetPrefix.Length..];
+                string[] assetParts = payload.Split('|');
+                string guid = assetParts.Length >= 1 ? assetParts[0] : string.Empty;
+                string path = assetParts.Length >= 2 ? assetParts[1] : string.Empty;
+
+                ScriptableObjectAsset? asset = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
+                if (asset is null)
+                {
+                    error = $"expected a data asset reference, got '{text}'";
+                    return false;
+                }
+
+                resolved = asset;
+                return true;
+            }
+
+            if (trimmed.EndsWith(ScriptableObjectAsset.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                resolved = ScriptableObjectAsset.FromPath(trimmed, projectRoot);
+                return true;
+            }
+
+            error = $"expected a data asset reference for {targetType.Name}, got '{text}'";
+            return false;
+        }
+
+        if (typeof(ScriptableObject).IsAssignableFrom(targetType))
+        {
+            if (trimmed.StartsWith(AssetPrefix, StringComparison.Ordinal))
+            {
+                string payload = trimmed[AssetPrefix.Length..];
+                string[] assetParts = payload.Split('|');
+                string guid = assetParts.Length >= 1 ? assetParts[0] : string.Empty;
+                string path = assetParts.Length >= 2 ? assetParts[1] : string.Empty;
+
+                ScriptableObjectAsset? asset = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
+                if (asset is null)
+                {
+                    error = $"expected a data asset reference, got '{text}'";
+                    return false;
+                }
+
+                ScriptableObject? loaded = asset.Load();
+                if (loaded is null)
+                {
+                    error = $"could not load data asset '{path}'";
+                    return false;
+                }
+
+                if (!targetType.IsInstanceOfType(loaded))
+                {
+                    error = $"'{loaded.Name}' is a {loaded.GetType().Name}, not a {targetType.Name}";
+                    return false;
+                }
+
+                resolved = loaded;
+                return true;
+            }
+
+            if (trimmed.EndsWith(ScriptableObjectAsset.Extension, StringComparison.OrdinalIgnoreCase))
+            {
+                ScriptableObjectAsset asset = ScriptableObjectAsset.FromPath(trimmed, projectRoot);
+                ScriptableObject? loaded = asset.Load();
+                if (loaded is null || !targetType.IsInstanceOfType(loaded))
+                {
+                    error = $"could not load a {targetType.Name} from '{text}'";
+                    return false;
+                }
+
+                resolved = loaded;
+                return true;
+            }
+
+            error = $"expected a data asset reference for {targetType.Name}, got '{text}'";
             return false;
         }
 
@@ -270,6 +379,57 @@ public static class ObjectReferenceResolver
                 return map.Count > 0 ? map : null;
             }
 
+            case ScriptableObjectAsset asset:
+            {
+                string guid = asset.AssetGuid;
+                string path = asset.AssetPath;
+
+                if (string.IsNullOrWhiteSpace(guid) && !string.IsNullOrWhiteSpace(path))
+                {
+                    string? existing = asset.ResolveExistingFilePath(projectRoot);
+                    if (!string.IsNullOrWhiteSpace(existing))
+                    {
+                        guid = AssetMeta.GetOrCreate(existing);
+                    }
+                }
+
+                Dictionary<string, object> map = [];
+                if (!string.IsNullOrWhiteSpace(guid))
+                {
+                    map[YamlAssetKey] = guid;
+                }
+
+                if (!string.IsNullOrWhiteSpace(path))
+                {
+                    map[YamlPathKey] = path;
+                }
+
+                if (!string.IsNullOrWhiteSpace(asset.TypeName))
+                {
+                    map[YamlTypeKey] = asset.TypeName;
+                }
+
+                return map.Count > 0 ? map : null;
+            }
+
+            case ScriptableObject data when data.IsAsset:
+            {
+                Dictionary<string, object> map = [];
+                if (!string.IsNullOrWhiteSpace(data.AssetGuid))
+                {
+                    map[YamlAssetKey] = data.AssetGuid;
+                }
+
+                if (!string.IsNullOrWhiteSpace(data.AssetPath))
+                {
+                    map[YamlPathKey] = data.AssetPath;
+                }
+
+                map[YamlTypeKey] = data.GetType().Name;
+
+                return map;
+            }
+
             default:
                 return null;
         }
@@ -316,6 +476,12 @@ public static class ObjectReferenceResolver
                 return true;
             }
 
+            if (targetType == typeof(ScriptableObjectAsset))
+            {
+                resolved = ScriptableObjectAsset.FromGuidOrPath(null, scalar, projectRoot);
+                return true;
+            }
+
             return false;
         }
 
@@ -329,6 +495,29 @@ public static class ObjectReferenceResolver
             string? guid = ReadDictString(rawDict, YamlPrefabKey);
             string? path = ReadDictString(rawDict, YamlPathKey);
             resolved = PrefabAsset.FromGuidOrPath(guid, path, projectRoot);
+            return true;
+        }
+
+        if (targetType == typeof(ScriptableObjectAsset))
+        {
+            string? guid = ReadDictString(rawDict, YamlAssetKey) ?? ReadDictString(rawDict, YamlPrefabKey);
+            string? path = ReadDictString(rawDict, YamlPathKey);
+            resolved = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
+            return true;
+        }
+
+        if (typeof(ScriptableObject).IsAssignableFrom(targetType))
+        {
+            string? guid = ReadDictString(rawDict, YamlAssetKey) ?? ReadDictString(rawDict, YamlPrefabKey);
+            string? path = ReadDictString(rawDict, YamlPathKey);
+            ScriptableObjectAsset? asset = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
+            if (asset is null)
+            {
+                return true;
+            }
+
+            ScriptableObject? loaded = asset.Load();
+            resolved = loaded is not null && targetType.IsInstanceOfType(loaded) ? loaded : null;
             return true;
         }
 
@@ -418,6 +607,43 @@ public static class ObjectReferenceResolver
                                  .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
                     {
                         PrefabAsset asset = PrefabAsset.FromPath(file, root);
+                        tokens.Add(FormatToken(asset));
+                        labels.Add(FormatDisplayLabel(asset, targetType));
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Unreadable directory: leave None only.
+                }
+            }
+
+            return (tokens, labels);
+        }
+
+        if (targetType == typeof(ScriptableObjectAsset) || typeof(ScriptableObject).IsAssignableFrom(targetType))
+        {
+            string? root = !string.IsNullOrWhiteSpace(projectRoot) ? projectRoot : ProjectFiles.ProjectRoot;
+            if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
+            {
+                try
+                {
+                    foreach (string file in Directory.EnumerateFiles(root, "*" + ScriptableObjectAsset.Extension, SearchOption.AllDirectories)
+                                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
+                    {
+                        ScriptableObjectAsset asset = ScriptableObjectAsset.FromPath(file, root);
+
+                        // A typed field only offers assets of a compatible type; the handle offers everything.
+                        if (targetType != typeof(ScriptableObjectAsset))
+                        {
+                            if (!string.IsNullOrWhiteSpace(asset.TypeName)
+                                && ScriptableObjectRegistry.TryGet(asset.TypeName, out Type? assetType)
+                                && assetType is not null
+                                && !targetType.IsAssignableFrom(assetType))
+                            {
+                                continue;
+                            }
+                        }
+
                         tokens.Add(FormatToken(asset));
                         labels.Add(FormatDisplayLabel(asset, targetType));
                     }

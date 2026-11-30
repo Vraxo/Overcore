@@ -1,4 +1,5 @@
 using Overcore.Rendering.Shadows;
+using System.Reflection;
 
 namespace Overcore.Components;
 
@@ -95,4 +96,65 @@ public static class ComponentCatalog
     /// <summary><c>PlayerController</c> becomes <c>Player Controller</c>.</summary>
     private static string SplitWords(string name) =>
         System.Text.RegularExpressions.Regex.Replace(name, "(?<!^)([A-Z])", " $1");
+}
+
+/// <summary>
+/// The data-asset types an editor can create from the Create menu, Unity's <c>CreateAssetMenu</c>:
+/// one entry per concrete <see cref="ScriptableObject"/> subclass, named by its menu path.
+/// </summary>
+/// <remarks>
+/// Lives beside <see cref="ComponentCatalog"/> for the same reason: both front ends build their
+/// Create menu from the same list, so a type appears in the same place in either window.
+/// </remarks>
+public static class ScriptableObjectCatalog
+{
+    /// <summary>One Create-menu entry: where it appears, what file it starts with, and the type it creates.</summary>
+    /// <param name="MenuPath">The menu path, e.g. <c>"Items/Weapon"</c>, or the class name split into words.</param>
+    /// <param name="FileName">The file name a new asset starts with, without extension.</param>
+    /// <param name="Order">Sort order among entries sharing a folder; lower comes first.</param>
+    /// <param name="AssetType">A concrete <see cref="ScriptableObject"/> type with a parameterless constructor.</param>
+    public sealed record Entry(string MenuPath, string FileName, int Order, Type AssetType);
+
+    /// <summary>Menu entries for a project's data-asset types, sorted by path then order.</summary>
+    /// <param name="assetTypes">Types from a compiled project; anything not a concrete data asset is ignored.</param>
+    public static IReadOnlyList<Entry> ForAssetTypes(IEnumerable<Type> assetTypes)
+    {
+        ArgumentNullException.ThrowIfNull(assetTypes);
+
+        return
+        [
+            .. assetTypes
+                .Where(type => typeof(ScriptableObject).IsAssignableFrom(type) && !type.IsAbstract)
+                .Select(type =>
+                {
+                    Overcore.Attributes.CreateAssetMenuAttribute? menu =
+                        type.GetCustomAttribute<Overcore.Attributes.CreateAssetMenuAttribute>();
+
+                    string path = !string.IsNullOrWhiteSpace(menu?.MenuName)
+                        ? menu!.MenuName
+                        : System.Text.RegularExpressions.Regex.Replace(type.Name, "(?<!^)([A-Z])", " $1");
+                    string fileName = !string.IsNullOrWhiteSpace(menu?.FileName) ? menu!.FileName : $"New{type.Name}";
+                    int order = menu?.Order ?? 0;
+
+                    return new Entry(path, fileName, order, type);
+                })
+                .OrderBy(entry => entry.MenuPath, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(entry => entry.Order)
+                .ThenBy(entry => entry.AssetType.Name, StringComparer.OrdinalIgnoreCase)
+        ];
+    }
+
+    /// <summary>Finds an entry by its menu path, case-sensitive.</summary>
+    /// <param name="menuPath">The path as shown, e.g. <c>"Items/Weapon"</c>.</param>
+    /// <param name="assetTypes">The types to search.</param>
+    public static Entry? Find(string? menuPath, IEnumerable<Type> assetTypes)
+    {
+        if (string.IsNullOrWhiteSpace(menuPath))
+        {
+            return null;
+        }
+
+        return ForAssetTypes(assetTypes)
+            .FirstOrDefault(entry => String.Equals(entry.MenuPath, menuPath, StringComparison.Ordinal));
+    }
 }

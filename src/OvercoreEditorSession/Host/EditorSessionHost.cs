@@ -149,6 +149,18 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     /// </summary>
     public IReadOnlyList<ComponentCatalog.Entry> ScriptComponents => _engine?.ScriptComponents ?? [];
 
+    /// <summary>The open project's data-asset types, compiled with its scripts; empty until compiled.</summary>
+    public IReadOnlyList<Type> ScriptableObjectTypes => _engine?.ScriptableObjectTypes ?? [];
+
+    /// <summary>
+    /// The project-relative path of the data asset the inspector has open; the render thread snapshots it.
+    /// Null opens the scene inspector.
+    /// </summary>
+    public string? SelectedAssetPath
+    {
+        set => _engine?.SelectedAssetPath = value;
+    }
+
     /// <summary>Most recent scene snapshot published by the render thread, or null before the first one.</summary>
     public SceneSnapshot? LatestScene => Volatile.Read(ref _latestScene);
 
