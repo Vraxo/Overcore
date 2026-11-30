@@ -174,7 +174,7 @@ public sealed class ScriptableObjectTests : IDisposable
         yaml.Should().NotContain("Equippable:", "the default true is not written");
         yaml.Should().NotContain("EditorOnly", "HideInInspector keeps the value out of the file");
 
-        ItemData? loaded = new ScriptableObjectSerializer().LoadFromString(yaml, "guid1", "Items/IronSword.asset");
+        ItemData? loaded = new ScriptableObjectSerializer().LoadFromString(yaml, "guid1", "Items/IronSword.asset") as ItemData;
         loaded.Should().NotBeNull();
         loaded!.Name.Should().Be("IronSword");
         loaded.Damage.Should().Be(33);
