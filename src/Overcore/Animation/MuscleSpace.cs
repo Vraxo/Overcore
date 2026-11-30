@@ -34,9 +34,10 @@ public static class MuscleSpace
 
     /// <summary>
     /// The rotation applying <paramref name="first"/> and then <paramref name="second"/>. Every pose composition
-    /// in this layer goes through here; the test suite pins the order.
+    /// in this layer goes through here; the test suite pins the order. System.Numerics' quaternion product is
+    /// written the other way round — its vectors are rows — so the wrapper, not the operator, is the convention.
     /// </summary>
-    public static Quaternion Compose(Quaternion first, Quaternion second) => Quaternion.Multiply(first, second);
+    public static Quaternion Compose(Quaternion first, Quaternion second) => Quaternion.Multiply(second, first);
 
     /// <summary>
     /// Reads a hierarchy pose's local rotations into muscle values, clamped to the avatar's ranges. Clears
