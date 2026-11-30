@@ -141,8 +141,8 @@ public sealed class ScriptableObjectTests : IDisposable
         ScriptableObjectRegistry.TryGet("Unknown", out _).Should().BeFalse();
         ScriptableObjectRegistry.AllTypes.Should().ContainSingle().Which.Should().Be(typeof(ItemData));
 
-        var exception = Record.Exception(() => ScriptableObjectRegistry.Register(typeof(GameObject)));
-        exception.Should().BeOfType<ArgumentException>("only concrete data-asset types may be registered");
+        Action registerNonAsset = () => ScriptableObjectRegistry.Register(typeof(GameObject));
+        registerNonAsset.Should().Throw<ArgumentException>("only concrete data-asset types may be registered");
     }
 
     [Fact]

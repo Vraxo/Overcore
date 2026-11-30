@@ -183,9 +183,9 @@ public static class ObjectReferenceResolver
             if (trimmed.StartsWith(AssetPrefix, StringComparison.Ordinal))
             {
                 string payload = trimmed[AssetPrefix.Length..];
-                string[] parts = payload.Split('|');
-                string guid = parts.Length >= 1 ? parts[0] : string.Empty;
-                string path = parts.Length >= 2 ? parts[1] : string.Empty;
+                string[] assetParts = payload.Split('|');
+                string guid = assetParts.Length >= 1 ? assetParts[0] : string.Empty;
+                string path = assetParts.Length >= 2 ? assetParts[1] : string.Empty;
 
                 ScriptableObjectAsset? asset = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
                 if (asset is null)
@@ -213,9 +213,9 @@ public static class ObjectReferenceResolver
             if (trimmed.StartsWith(AssetPrefix, StringComparison.Ordinal))
             {
                 string payload = trimmed[AssetPrefix.Length..];
-                string[] parts = payload.Split('|');
-                string guid = parts.Length >= 1 ? parts[0] : string.Empty;
-                string path = parts.Length >= 2 ? parts[1] : string.Empty;
+                string[] assetParts = payload.Split('|');
+                string guid = assetParts.Length >= 1 ? assetParts[0] : string.Empty;
+                string path = assetParts.Length >= 2 ? assetParts[1] : string.Empty;
 
                 ScriptableObjectAsset? asset = ScriptableObjectAsset.FromGuidOrPath(guid, path, projectRoot);
                 if (asset is null)

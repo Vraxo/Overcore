@@ -461,7 +461,7 @@ public static class ScriptableObjectProperties
         string token = ObjectReferenceResolver.FormatToken(value);
         (IReadOnlyList<string> tokens, IReadOnlyList<string> labels) = ObjectReferenceResolver.BuildChoices(
             property.PropertyType,
-            candidates: null,
+            sceneObjects: null,
             ProjectFiles.ProjectRoot);
 
         if (token.Length > 0 && !tokens.Contains(token, StringComparer.Ordinal))
