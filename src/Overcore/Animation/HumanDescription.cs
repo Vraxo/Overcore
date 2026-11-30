@@ -88,10 +88,10 @@ public class SkeletonBone
 public class HumanDescription
 {
     /// <summary>The bone mapping, one row per mapped human bone.</summary>
-    public List<HumanBone> Human { get; } = [];
+    public List<HumanBone> Human { get; set; } = [];
 
     /// <summary>The rig's T-pose, one row per skeleton bone, in path addresses.</summary>
-    public List<SkeletonBone> Skeleton { get; } = [];
+    public List<SkeletonBone> Skeleton { get; set; } = [];
 
     /// <summary>How much of the upper arm's twist is distributed down to the forearm. Mecanim default <c>0.5</c>. §8.</summary>
     public float UpperArmTwist { get; set; } = 0.5f;

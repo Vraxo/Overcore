@@ -95,7 +95,7 @@ public static class HumanoidAutoMapper
         for (int row = 0; row < tPose.Count; row++)
         {
             SkeletonBone skeletonBone = tPose[row];
-            (List<string> tokens, int ordinal, bool sideLeft, bool sideRight) = Classify(skeletonBone.Name);
+            (List<string> tokens, int ordinal, bool sideLeft, bool sideRight) = Classify(LeafOf(skeletonBone.Name));
 
             if (tokens.Count == 0)
             {
@@ -164,16 +164,28 @@ public static class HumanoidAutoMapper
         Limit = new HumanLimit(),
     };
 
+    /// <summary>The last path segment — the name the conventions actually speak in.</summary>
+    private static string LeafOf(string name)
+    {
+        int cut = name.LastIndexOfAny(['/', '\\']);
+
+        return cut < 0 ? name : name[(cut + 1)..];
+    }
+
     private static (List<string> Tokens, int Ordinal, bool SideLeft, bool SideRight) Classify(string name)
     {
         List<string> raw = Tokenize(name);
 
-        // Rig prefixes and middle numbering are noise: "Bip001_Pelvis" is a pelvis.
+        // Rig prefixes and middle numbering are noise: "Bip001_Pelvis" is a pelvis. A trailing number is kept —
+        // it is an ordinal, not a name: "spine_01" is spine number 1.
         List<string> tokens = [];
 
-        foreach (string token in raw)
+        for (int i = 0; i < raw.Count; i++)
         {
-            if (Noise.Contains(token) || (IsNumeric(token) && tokens.Count > 0))
+            string token = raw[i];
+            bool trailingNumber = IsNumeric(token) && i == raw.Count - 1;
+
+            if (Noise.Contains(token) || (IsNumeric(token) && !trailingNumber))
             {
                 continue;
             }
@@ -181,7 +193,6 @@ public static class HumanoidAutoMapper
             tokens.Add(token);
         }
 
-        // A trailing number is an ordinal, not a name: "spine_01" is spine number 1.
         int ordinal = 0;
 
         if (tokens.Count > 1 && IsNumeric(tokens[^1]))
