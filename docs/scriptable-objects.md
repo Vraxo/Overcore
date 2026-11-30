@@ -126,7 +126,7 @@ result — a missing registration is a visible failure, not a silent null.
 ### The `[CreateAssetMenu]` attribute
 
 ```csharp
-[CreateAssetMenu(menuName = "Items/Weapon", fileName = "NewWeapon", order = 1)]
+[CreateAssetMenu("Items/Weapon", "NewWeapon", 1)]   // menuName, fileName, order
 public class WeaponData : ScriptableObject { }
 ```
 

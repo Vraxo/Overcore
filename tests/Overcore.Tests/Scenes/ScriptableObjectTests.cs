@@ -30,7 +30,7 @@ public sealed class ScriptableObjectTests : IDisposable
         public PrefabAsset? SpawnPrefab { get; set; }
     }
 
-    [CreateAssetMenu(menuName = "Items/Weapon", fileName = "NewWeapon", order = 1)]
+    [CreateAssetMenu("Items/Weapon", "NewWeapon", 1)]
     private sealed class WeaponData : ScriptableObject
     {
         public float Damage { get; set; }
