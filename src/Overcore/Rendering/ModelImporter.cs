@@ -557,6 +557,26 @@ public static class ModelImporter
         {
             gameObject.AddComponent(new SkinnedMesh(skeleton));
         }
+
+        // Blend shapes ride the same component, bones or no bones: a morph-only mesh is a SkinnedMesh with no
+        // skeleton, and its weights start where the file left them (glTF `weights`).
+        if (mesh.MorphTargets.Count > 0)
+        {
+            SkinnedMesh? skinned = gameObject.GetComponent<SkinnedMesh>();
+
+            if (skinned is null)
+            {
+                skinned = new SkinnedMesh();
+                gameObject.AddComponent(skinned);
+            }
+
+            IReadOnlyList<float> initialWeights = node.Mesh.MorphWeights;
+
+            for (int index = 0; index < mesh.MorphTargets.Count; index++)
+            {
+                skinned.SetBlendShapeWeight(index, index < initialWeights.Count ? initialWeights[index] : 0f);
+            }
+        }
     }
 
     /// <summary>
@@ -571,6 +591,16 @@ public static class ModelImporter
         List<uint> indices = [];
         List<MeshSubmesh> submeshes = [];
         int primitiveIndex = 0;
+
+        // Morph targets weld like the vertices do: one delta list per target, appended per primitive with zero
+        // padding wherever a primitive does not carry that target.
+        string[] targetNames = MorphTargetNames(gltfMesh);
+        List<Vector3>[] targetDeltas = new List<Vector3>[targetNames.Length];
+
+        for (int target = 0; target < targetDeltas.Length; target++)
+        {
+            targetDeltas[target] = [];
+        }
 
         foreach (MeshPrimitive primitive in gltfMesh.Primitives)
         {
@@ -594,6 +624,44 @@ public static class ModelImporter
 
             IList<Vector4>? jointWeights = primitive.GetVertexAccessor("WEIGHTS_0")?.AsVector4Array();
             IList<Vector4>? jointIndices = primitive.GetVertexAccessor("JOINTS_0")?.AsVector4Array();
+
+            // This primitive's morph deltas, in its own vertex order; appended to the welded lists below.
+            List<Vector3>[] primitiveDeltas = new List<Vector3>[targetDeltas.Length];
+
+            for (int target = 0; target < primitiveDeltas.Length; target++)
+            {
+                primitiveDeltas[target] = new List<Vector3>(positions.Count);
+
+                if (target < primitive.MorphTargetsCount
+                    && primitive.GetMorphTargetAccessors(target).TryGetValue("POSITION", out Accessor? deltaAccessor)
+                    && deltaAccessor is not null)
+                {
+                    IList<Vector3> deltas = deltaAccessor.AsVector3Array();
+
+                    for (int vertexIndex = 0; vertexIndex < positions.Count; vertexIndex++)
+                    {
+                        primitiveDeltas[target].Add(vertexIndex < deltas.Count ? deltas[vertexIndex] : Vector3.Zero);
+                    }
+                }
+                else
+                {
+                    for (int vertexIndex = 0; vertexIndex < positions.Count; vertexIndex++)
+                    {
+                        primitiveDeltas[target].Add(Vector3.Zero);
+                    }
+                }
+
+                if (target < primitive.MorphTargetsCount)
+                {
+                    IReadOnlyDictionary<string, Accessor> accessors = primitive.GetMorphTargetAccessors(target);
+
+                    if (accessors.ContainsKey("NORMAL") || accessors.ContainsKey("TANGENT"))
+                    {
+                        result?.Warnings.Add(
+                            $"Mesh '{gltfMesh.Name}' morph target '{targetNames[target]}' has NORMAL/TANGENT deltas; only its POSITION deltas are imported.");
+                    }
+                }
+            }
 
             uint baseVertex = (uint)vertices.Count;
             int indexStart = indices.Count;
@@ -638,9 +706,21 @@ public static class ModelImporter
             int indexCount = indices.Count - indexStart;
             if (indexCount > 0)
                 submeshes.Add(new MeshSubmesh(indexStart, indexCount, materialIndex));
+
+            for (int target = 0; target < targetDeltas.Length; target++)
+            {
+                targetDeltas[target].AddRange(primitiveDeltas[target]);
+            }
         }
 
-        return new Components.Mesh(vertices.ToArray(), indices.ToArray(), submeshes);
+        Components.Mesh imported = new(vertices.ToArray(), indices.ToArray(), submeshes);
+
+        for (int target = 0; target < targetNames.Length; target++)
+        {
+            imported.AddMorphTarget(new MorphTarget(targetNames[target], targetDeltas[target].ToArray()));
+        }
+
+        return imported;
     }
 
     /// <summary>
@@ -922,7 +1002,7 @@ public static class ModelImporter
 
                 if (channel.TargetNodePath == PropertyPath.weights)
                 {
-                    result.Warnings.Add($"Clip '{name}' animates morph weights on '{bonePath}'; morph targets are not supported.");
+                    AddMorphCurves(channel, bonePath, target, clip, result, name);
                     continue;
                 }
 
@@ -935,10 +1015,119 @@ public static class ModelImporter
             }
 
             // Length is the last key of the longest curve the clip actually took. A channel whose keys went nowhere
-            // (a morph target, a node the scene lacks) must not stretch the clip past its content.
+            // (a node the scene lacks) must not stretch the clip past its content.
             clip.Length = MathF.Max(clip.Length, 0f);
             result.Clips[name] = clip;
         }
+    }
+
+    /// <summary>One curve per morph target from a glTF <c>weights</c> channel: each key carries every weight.</summary>
+    private static void AddMorphCurves(
+        AnimationChannel channel,
+        string bonePath,
+        Node target,
+        AnimationClip clip,
+        ImportedModel result,
+        string clipName)
+    {
+        if (target.Mesh is null)
+        {
+            result.Warnings.Add($"Clip '{clipName}' animates morph weights on '{bonePath}', whose node has no mesh.");
+            return;
+        }
+
+        if (channel.GetMorphSampler() is not { } sampler)
+        {
+            result.Warnings.Add(
+                $"Clip '{clipName}' animates morph weights on '{bonePath}' with a sparse sampler, which is not supported.");
+            return;
+        }
+
+        string[] names = MorphTargetNames(target.Mesh);
+        AnimationInterpolation interpolation = InterpolationOf(sampler.InterpolationMode);
+        AnimationCurve[] curves = new AnimationCurve[names.Length];
+
+        for (int index = 0; index < names.Length; index++)
+        {
+            curves[index] = new AnimationCurve(bonePath, AnimationProperty.BlendShape, AnimationAxis.X, names[index])
+            {
+                Interpolation = interpolation
+            };
+        }
+
+        if (sampler.InterpolationMode == AnimationInterpolationMode.CUBICSPLINE)
+        {
+            foreach ((float time, (float[] tangentIn, float[] value, float[] tangentOut)) in sampler.GetCubicKeys())
+            {
+                for (int index = 0; index < curves.Length && index < value.Length; index++)
+                {
+                    curves[index].AddKey(new AnimationKey(
+                        time,
+                        value[index],
+                        index < tangentIn.Length ? tangentIn[index] : 0f,
+                        index < tangentOut.Length ? tangentOut[index] : 0f));
+                }
+            }
+        }
+        else
+        {
+            foreach ((float time, float[] value) in sampler.GetLinearKeys())
+            {
+                for (int index = 0; index < curves.Length && index < value.Length; index++)
+                {
+                    curves[index].AddKey(time, value[index]);
+                }
+            }
+        }
+
+        foreach (AnimationCurve curve in curves)
+        {
+            if (curve.Keys.Count > 0)
+            {
+                clip.AddCurve(curve);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The morph-target names a mesh declares — glTF's <c>extras.targetNames</c> convention — or <c>Target N</c>
+    /// when the file named none. Names are identity for animation and the inspector, not order: the weight index
+    /// is what binds a curve to a target.
+    /// </summary>
+    private static string[] MorphTargetNames(SharpGLTF.Schema2.Mesh gltfMesh)
+    {
+        int count = 0;
+
+        foreach (MeshPrimitive primitive in gltfMesh.Primitives)
+        {
+            count = Math.Max(count, primitive.MorphTargetsCount);
+        }
+
+        string[] names = new string[count];
+
+        if (gltfMesh.Extras is System.Text.Json.Nodes.JsonObject extras
+            && extras.TryGetPropertyValue("targetNames", out System.Text.Json.Nodes.JsonNode? namesNode)
+            && namesNode is System.Text.Json.Nodes.JsonArray namesArray)
+        {
+            for (int index = 0; index < count && index < namesArray.Count; index++)
+            {
+                try
+                {
+                    names[index] = namesArray[index]?.GetValue<string>() ?? $"Target {index}";
+                }
+                catch (InvalidOperationException)
+                {
+                    names[index] = $"Target {index}";
+                }
+            }
+        }
+
+        for (int index = 0; index < count; index++)
+        {
+            names[index] ??= $"Target {index}";
+        }
+
+        return names;
     }
 
     /// <summary>Copies one channel's keys into the clip as per-axis curves.</summary>

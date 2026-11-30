@@ -196,6 +196,7 @@ public class AnimationPlayer : Component
         if (Weight >= 1f && RotationWeight >= 1f)
         {
             _pose.ApplyTo(GameObject.Transform);
+            _pose.ApplyBlendShapesTo(GameObject.Transform);
             return;
         }
 
@@ -213,6 +214,8 @@ public class AnimationPlayer : Component
         {
             blended.ApplyTo(GameObject.Transform);
         }
+
+        blended.ApplyBlendShapesTo(GameObject.Transform);
     }
 
     /// <summary>

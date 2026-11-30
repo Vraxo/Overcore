@@ -12,6 +12,7 @@ public class Mesh
     public uint[] Indices { get; }
     public IReadOnlyList<MeshSubmesh> Submeshes { get; }
     public BoundingBox AABB { get; }
+    private readonly List<MorphTarget> _morphTargets = [];
     private readonly Dictionary<MeshSubmesh, Vector3> _submeshBoundsCenters = [];
 
     public Mesh(Vertex[] vertices, uint[] indices, IReadOnlyList<MeshSubmesh>? submeshes = null)
@@ -27,6 +28,20 @@ public class Mesh
                 ? new[] { new MeshSubmesh(0, indices.Length) }
                 : Array.Empty<MeshSubmesh>();
         AABB = CalculateAABB();
+    }
+
+    /// <summary>
+    /// The mesh's morph targets (blend shapes), in weight order — the order the weights on its
+    /// <see cref="SkinnedMesh"/> address them by. Empty for a mesh with no shapes.
+    /// </summary>
+    public IReadOnlyList<MorphTarget> MorphTargets => _morphTargets;
+
+    /// <summary>Appends a morph target; its index is its weight index and never changes.</summary>
+    public int AddMorphTarget(MorphTarget target)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        _morphTargets.Add(target);
+        return _morphTargets.Count - 1;
     }
 
     /// <summary>

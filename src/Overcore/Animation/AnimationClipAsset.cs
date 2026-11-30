@@ -144,6 +144,9 @@ internal sealed class CurveDocument
 
     public string Axis { get; set; } = "x";
 
+    /// <summary>The morph target's name for a blend-shape curve; absent for transform curves.</summary>
+    public string? Target { get; set; }
+
     public string? Interpolation { get; set; }
 
     public List<KeyDocument> Keys { get; set; } = [];
@@ -155,6 +158,7 @@ internal sealed class CurveDocument
             Path = curve.BonePath,
             Property = AssetEnums.Camel(curve.Property),
             Axis = AssetEnums.Camel(curve.Axis),
+            Target = curve.Target.Length > 0 ? curve.Target : null,
             Interpolation = curve.Interpolation == AnimationInterpolation.Linear
                 ? null
                 : AssetEnums.Name(curve.Interpolation),
@@ -178,7 +182,7 @@ internal sealed class CurveDocument
 
     public AnimationCurve Build()
     {
-        AnimationCurve curve = new(Path, AssetEnums.Read(Property, AnimationProperty.LocalPosition), AssetEnums.Read(Axis, AnimationAxis.X))
+        AnimationCurve curve = new(Path, AssetEnums.Read(Property, AnimationProperty.LocalPosition), AssetEnums.Read(Axis, AnimationAxis.X), Target ?? string.Empty)
         {
             Interpolation = AssetEnums.Read(Interpolation, AnimationInterpolation.Linear),
         };

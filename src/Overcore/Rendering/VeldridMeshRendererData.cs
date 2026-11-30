@@ -10,10 +10,12 @@ namespace Overcore.Core;
 public sealed class VeldridMeshRendererData : IDisposable
 {
     private readonly Dictionary<int, MaterialSlot> _materialSlots = [];
+    private readonly Components.Mesh _mesh;
     private readonly Vertex[] _sourceVertices;
     private readonly Vertex[] _skinnedVertices;
     private Matrix4x4[] _skinMatrices = [];
     private Matrix4x4[] _lastSkinMatrices = [];
+    private int _lastMorphVersion = -1;
     private bool _wasSkinned;
     public readonly DeviceBuffer VertexBuffer;
     public readonly DeviceBuffer IndexBuffer;
@@ -21,6 +23,7 @@ public sealed class VeldridMeshRendererData : IDisposable
 
     public VeldridMeshRendererData(GraphicsDevice gd, Mesh mesh)
     {
+        _mesh = mesh;
         _sourceVertices = mesh.Vertices;
         _skinnedVertices = mesh.Vertices.ToArray();
         ResourceFactory factory = gd.ResourceFactory;
@@ -31,34 +34,61 @@ public sealed class VeldridMeshRendererData : IDisposable
         IndexCount = (uint)mesh.Indices.Length;
     }
 
-    /// <summary>Deforms vertices on the CPU so skinned renderers also animate on the Veldrid backend.</summary>
+    /// <summary>
+    /// Deforms vertices on the CPU so skinned renderers also animate on the Veldrid backend. Morph targets are
+    /// applied first — a blend shape moves the modelled vertex — and the bones move what it became.
+    /// </summary>
     public void UpdateSkinning(CommandList commandList, SkinnedMesh? skinnedMesh, Matrix4x4 rendererWorld)
     {
         Skeleton? skeleton = skinnedMesh?.Skeleton;
-        if (skeleton is null || skeleton.BoneCount == 0)
+        bool hasSkeleton = skeleton is not null && skeleton.BoneCount > 0;
+        bool hasMorphs = _mesh.MorphTargets.Count > 0 && skinnedMesh is { BlendShapeCount: > 0 };
+        int morphVersion = skinnedMesh?.BlendShapeVersion ?? -1;
+
+        if (!hasSkeleton && !hasMorphs)
         {
             if (_wasSkinned)
             {
                 commandList.UpdateBuffer(VertexBuffer, 0, _sourceVertices);
                 _wasSkinned = false;
                 _lastSkinMatrices = [];
+                _lastMorphVersion = -1;
             }
             return;
         }
 
-        if (_skinMatrices.Length != skeleton.BoneCount)
+        if (hasSkeleton && skeleton is not null)
         {
-            _skinMatrices = new Matrix4x4[skeleton.BoneCount];
-            _lastSkinMatrices = new Matrix4x4[skeleton.BoneCount];
-            _wasSkinned = false;
+            if (_skinMatrices.Length != skeleton.BoneCount)
+            {
+                _skinMatrices = new Matrix4x4[skeleton.BoneCount];
+                _lastSkinMatrices = new Matrix4x4[skeleton.BoneCount];
+                _wasSkinned = false;
+            }
+            skeleton.FillJointMatrices(rendererWorld, _skinMatrices);
         }
-        skeleton.FillJointMatrices(rendererWorld, _skinMatrices);
-        if (_wasSkinned && _skinMatrices.AsSpan().SequenceEqual(_lastSkinMatrices))
+
+        if (_wasSkinned
+            && (!hasSkeleton || _skinMatrices.AsSpan().SequenceEqual(_lastSkinMatrices))
+            && morphVersion == _lastMorphVersion)
             return;
 
         for (int i = 0; i < _sourceVertices.Length; i++)
         {
             Vertex source = _sourceVertices[i];
+
+            if (hasMorphs && skinnedMesh is not null)
+            {
+                source.Position = BlendShapes.MorphPosition(
+                    source.Position, _mesh.MorphTargets, skinnedMesh.BlendShapeWeights, i);
+            }
+
+            if (!hasSkeleton)
+            {
+                _skinnedVertices[i] = source;
+                continue;
+            }
+
             float totalWeight = 0f;
             for (int influence = 0; influence < Vertex.MaxBoneInfluences; influence++)
             {
@@ -95,7 +125,9 @@ public sealed class VeldridMeshRendererData : IDisposable
         }
 
         commandList.UpdateBuffer(VertexBuffer, 0, _skinnedVertices);
-        Array.Copy(_skinMatrices, _lastSkinMatrices, _skinMatrices.Length);
+        if (hasSkeleton)
+            Array.Copy(_skinMatrices, _lastSkinMatrices, _skinMatrices.Length);
+        _lastMorphVersion = morphVersion;
         _wasSkinned = true;
 
         static float Component(Vector4 vector, int index) => index switch

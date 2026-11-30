@@ -214,6 +214,7 @@ public class AnimationClip
         target.CaptureFrom(root.Transform);
         Sample(time, target, 1f);
         target.ApplyTo(root.Transform);
+        target.ApplyBlendShapesTo(root.Transform);
     }
 
     /// <summary>
@@ -254,6 +255,17 @@ public class AnimationClip
             }
 
             pose.Blend(path, sampled.Position, sampled.Rotation, sampled.Scale, weight);
+        }
+
+        // Blend-shape curves ride along: one scalar per (path, target), blended by the same clip weight.
+        foreach (AnimationCurve curve in _curves)
+        {
+            if (curve.Property != AnimationProperty.BlendShape || curve.Keys.Count == 0)
+            {
+                continue;
+            }
+
+            pose.Blend(curve.BonePath, curve.Target, curve.Evaluate(time), weight);
         }
     }
 

@@ -32,4 +32,51 @@ public class SkinnedMesh : Component
 
     /// <summary>The bones this mesh follows, or null when the import found no skin for it.</summary>
     public Skeleton? Skeleton { get; set; }
+
+    private readonly List<float> _blendShapeWeights = [];
+    private int _blendShapeVersion;
+
+    /// <summary>
+    /// The blend-shape weights (morph target weights), in the mesh's morph-target order, as 0..1 fractions —
+    /// glTF's unit. Unity's 0..100 percent is a hundred times these. A shorter list than the mesh has targets
+    /// means the missing weights are zero.
+    /// </summary>
+    public IReadOnlyList<float> BlendShapeWeights => _blendShapeWeights;
+
+    public int BlendShapeCount => _blendShapeWeights.Count;
+
+    /// <summary>
+    /// Every weight change bumps this, so a renderer can spot a morph without diffing the weights — the same
+    /// guard the joint matrices have.
+    /// </summary>
+    public int BlendShapeVersion => _blendShapeVersion;
+
+    /// <summary>The weight at <paramref name="index"/>, or zero when unset.</summary>
+    public float GetBlendShapeWeight(int index) =>
+        index >= 0 && index < _blendShapeWeights.Count ? _blendShapeWeights[index] : 0f;
+
+    /// <summary>
+    /// Sets one weight. Setting past the end grows the list with zeros, so a mesh that gains a shape needs no
+    /// bookkeeping here.
+    /// </summary>
+    public void SetBlendShapeWeight(int index, float weight)
+    {
+        if (index < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index), index, "A blend-shape index cannot be negative.");
+        }
+
+        while (_blendShapeWeights.Count <= index)
+        {
+            _blendShapeWeights.Add(0f);
+        }
+
+        if (_blendShapeWeights[index] == weight)
+        {
+            return;
+        }
+
+        _blendShapeWeights[index] = weight;
+        _blendShapeVersion++;
+    }
 }

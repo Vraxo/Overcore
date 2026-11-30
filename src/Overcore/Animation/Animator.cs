@@ -279,6 +279,7 @@ public class Animator : Component
         DispatchAnimatorIK(controller);
 
         _pose.ApplyTo(Transform, warnOnMissing: false);
+        _pose.ApplyBlendShapesTo(Transform, warnOnMissing: false);
 
         // The IK pass runs on the written pose: goals chase their targets through the two-bone chains, planted
         // feet hold the world, and the twist fields distribute each limb's roll (docs/avatar.md §8).

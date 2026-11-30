@@ -37,6 +37,7 @@ skeleton is nothing but a subtree of transforms.
 | `Mesh` + `Primitive` | one `Mesh` per glTF mesh: primitives appended into one vertex buffer, indices widened to `uint`, winding reversed to the engine's clockwise front faces |
 | `NORMAL`, `TEXCOORD_0`, `COLOR_0` | already read; `COLOR_0` is read now instead of a fixed white |
 | `JOINTS_0`, `WEIGHTS_0` | `Mesh.Bones` / `Mesh.Weights`, four per vertex (§3) |
+| `targets` + `weights` + `extras.targetNames` | `Mesh.MorphTargets` and the node's `SkinnedMesh` blend-shape weights (§3.5) |
 | `Skin` + `inverseBindMatrices` | `Skeleton` — the bone transforms and their bind-pose inverses (§3) |
 | `Animation` + channels | `AnimationClip` curves (§2), written to an `.anim` asset on import |
 | node with `mesh` + no skin | `MeshRenderer` |
@@ -66,13 +67,15 @@ public sealed class AnimationClip
 }
 ```
 
-A curve addresses one property of one transform, the same three-part path Unity stores per binding:
+A curve addresses one property of one transform — or one morph target's weight — the same three-part path Unity
+stores per binding:
 
 | Part | Value |
 | :--- | :--- |
 | Bone path | Hierarchy path from the clip's root, `"Hips/Spine/Chest"`, `""` for the root itself |
-| Property | `localPosition`, `localRotation`, `localScale` |
-| Axis | `x`/`y`/`z` for position and scale; `x`/`y`/`z`/`w` for rotation; none for a whole-vector curve |
+| Property | `localPosition`, `localRotation`, `localScale`, `blendShape` |
+| Axis | `x`/`y`/`z` for position and scale; `x`/`y`/`z`/`w` for rotation; `x` by convention for a blend shape |
+| Target | The morph target's name for a `blendShape` curve; empty otherwise |
 
 Keys are `(time, value, inTangent, outTangent)`. Unity's `AnimationClip` is uniform in interpolation mode, but glTF
 puts the mode on each *sampler*, so the mode travels on the curve and the clip carries a default. The importer sets it
@@ -229,6 +232,25 @@ Two programs, not one with a branch. `scene.vert` declares no bone attributes at
 for a fetch it never makes; `skin.vert` is the stage that reads locations four and five. A vertex with no weight at all
 takes the identity rather than a zero matrix, so a mesh with no bone data draws where it was modelled instead of
 collapsing to a point.
+
+### 3.5 Morph targets and blend shapes
+
+A glTF mesh's `targets` become `Mesh.MorphTargets`: one named list of per-vertex POSITION deltas each, in weight
+order — the order the weights address them by. The weights live on the mesh node's `SkinnedMesh`, bones or no
+bones (a morph-only mesh is a `SkinnedMesh` with a null `Skeleton`), as **0..1 fractions** — glTF's unit. Unity's
+0..100 percent is a hundred times these. `SkinnedMesh.SetBlendShapeWeight(index, weight)` grows the list on
+demand, and every change bumps `BlendShapeVersion`, the same guard the joint matrices have.
+
+The deformation is one function — `BlendShapes.Apply`, `base + Σ weight × delta`, weights honored exactly as
+written — shared by every backend and pinned by tests without a graphics context. The Veldrid backend runs it in
+its CPU skinning path, morphs first and bones after: a blend shape moves the modelled vertex, and the bones move
+what it became. The OpenGL path still uploads bind-pose vertices, so a morphed mesh animates on Veldrid and waits
+for the GL buffer update (§9).
+
+A clip animates weights through `blendShape` curves — `AnimationCurve.Target` names the morph — the pose carries
+the weights through its blend-shape channel exactly like its transforms (sampling, blending, masks and copying
+all carry it), and `AnimationPose.ApplyBlendShapesTo` writes them onto the meshes by name. `NORMAL`/`TANGENT`
+deltas are not carried: a target that has them imports with a warning and its position deltas alone.
 
 ## 4. `Animator`: the state machine
 
@@ -550,8 +572,9 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 left exactly as the lower layers put it.
 
 The file formats, the import export and the scene-side links have landed: a scene quotes a `.controller`, `.anim`
-or `.avatar` file by guid and a skeleton's bone list by object id (§6). What the list above still names as missing
-is missing: blend shapes and morph targets, and the Veldrid side of skinning.
+or `.avatar` file by guid and a skeleton's bone list by object id (§6). Blend shapes have landed through the
+engine layer and the Veldrid CPU path (§3.5); what the list above still names as missing is missing: the Veldrid
+side of skinning validation, and morph draws on the OpenGL path.
 
 ### Then: increment 4 — GPU skinning
 
@@ -593,10 +616,12 @@ Three things this increment does **not** do, named so they are not mistaken for 
   paths at play time (§4.3). A mask with no avatar drives nothing.
 - **No 2D blend spaces, no sub-state machines, no Entry/Exit nodes, no `StateMachineBehaviour`.** A state cannot run
   code on entry or exit; a script hears about transitions only by polling.
-- **No animation curves on arbitrary properties.** Only `localPosition`, `localRotation` and `localScale`. Unity animates
-  any serialized field; we animate transforms.
-- **No morph targets / blend shapes.** glTF's `targets` and `WEIGHTS_*` are ignored, and the importer records a
-  warning for a clip that tries to animate them rather than skipping the channel silently.
+- **No animation curves on arbitrary properties.** `localPosition`, `localRotation`, `localScale` and morph weights.
+  Unity animates any serialized field; we animate transforms and blend shapes.
+- **Blend shapes are CPU-side, and only the Veldrid backend draws them.** `BlendShapes.Apply` is the shared seam
+  (§3.5); the Veldrid path runs it before skinning, while the OpenGL path still uploads bind-pose vertices — a
+  morphed mesh animates on Veldrid and waits for the GL buffer update. `NORMAL`/`TANGENT` morph deltas are not
+  carried: a target that has them imports with a warning and its position deltas alone.
 - **Clips are in memory only.** An import produces them, `ModelAssets` holds them by file and name, and nothing writes
   them to `.anim` yet (§6).
 - **A material's base colour has nowhere to go without a texture.** The engine's albedo is vertex colour × texture, so a
@@ -675,6 +700,10 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ A scene round-trips its clip, controller and avatar by asset guid, and re-save keeps the guids | scene-side asset links (§6) |
 | ✔ A skeleton's bone list round-trips by object id, bound to the loaded hierarchy | scene-side asset links (§6) |
 | ✔ A link whose file is missing resolves to null; a value with no file is not written | scene-side asset links (§6) |
+| ✔ A morph vertex lands at base + Σ weight × delta, fractions exactly as written | the deformation seam (§3.5) |
+| ✔ A clip's blend-shape curve round-trips its `Target` and drives the pose channel | §2, §6 |
+| ✔ The importer reads `targets`, `weights` and `extras.targetNames`, and animates `weights` channels | §3.5 |
+| ✔ A morph-only mesh imports as a `SkinnedMesh` with no skeleton and its initial weights | §3.5 |
 
 ## 11. Where the code lives
 
