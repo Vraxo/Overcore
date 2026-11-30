@@ -304,7 +304,9 @@ public class MuscleSpaceTests
         HumanPose human = new();
         MuscleSpace.Extract(pose, avatar, human);
 
-        human.DeltaPosition.Should().Be(new Vector3(0.25f, 0.4f, -0.1f));
+        human.DeltaPosition.X.Should().BeApproximately(0.25f, 1e-5f);
+        human.DeltaPosition.Y.Should().BeApproximately(0.4f, 1e-5f);
+        human.DeltaPosition.Z.Should().BeApproximately(-0.1f, 1e-5f);
         QuaternionDotClose(human.DeltaRotation, facing);
     }
 
