@@ -3,7 +3,7 @@
 > **Status: all four increments are implemented.** The importer, the skeleton data model, clip data, the 32-bit index
 > path, sampling into a pose, blending, wrap arithmetic, event dispatch, the `Animator` state machine, and GPU skinning
 > on the OpenGL backend all exist. Veldrid also deforms skinned vertices on the CPU. §8 says exactly what is and is not
-> there — the `.controller` asset remains — and the rest of this document is the contract those follow: the
+> there — and the rest of this document is the contract those follow: the
 > semantics, the file formats and the API shape, so that the code and its tests have one ground truth to agree on, the
 > way [`prefabs.md`](prefabs.md) and [`physics.md`](physics.md) do for the layers that already exist.
 
@@ -332,14 +332,15 @@ Two hooks join animation to scripting, both through machinery that exists:
 ## 6. Files and identity
 
 Assets follow the prefab conventions already in the tree: YAML inside, a `.meta` sidecar with a guid, links that quote
-the guid (`Scenes/PrefabSource.cs`, `Utils/AssetMeta.cs`). **None of these files are written yet** — the shapes below
-are the contract for the increment that reads and writes them, and clips currently live in memory instead.
+the guid (`Scenes/PrefabSource.cs`, `Utils/AssetMeta.cs`). The `.anim` and `.controller` files are written and read
+now (`AnimationClipAsset`, `AnimatorControllerAsset`) — the shapes below are what they carry, byte for byte. The
+skeletons export is the one from this table still to write.
 
 | Asset | Extension | Contents |
 | :--- | :--- | :--- |
-| Clip | `.anim` | `Name`, `Length`, `FrameRate`, `WrapMode`, `Curves:`, `Events:` |
-| Controller | `.controller` | `Parameters:`, `Layers:` → `States:` / `Transitions:` |
-| Skeletons | `<Model>.skeletons.yaml` | `Bones:` (node paths, in weight order), `BindPoseInverses:` |
+| Clip | `.anim` | `Name`, `Length`, `FrameRate`, `WrapMode`, `Interpolation:`, `Curves:`, `Events:` |
+| Controller | `.controller` | `Parameters:`, `Layers:` → `States:` / `Transitions:` / `AnyStateTransitions:` |
+| Skeletons | `<Model>.skeletons.yaml` | `Bones:` (node paths, in weight order), `BindPoseInverses:` — still to write |
 
 ```yaml
 # Run.anim
@@ -360,6 +361,42 @@ Events:
 - Function: Footstep
   Time: 0.25
   StringParameter: grass
+```
+
+A state's motion is an embedded clip document — Overcore has no sub-assets to reference — and a condition or a blend
+tree persists its parameter's **name** next to the hash, so the file format never trusts a hash alone:
+
+```yaml
+# Locomotion.controller
+Name: Locomotion
+Parameters:
+- Name: Speed
+  Type: Float
+Layers:
+- Name: Base
+  Weight: 1
+  BlendMode: Override
+  DefaultState: Idle
+  States:
+  - Name: Idle
+    Speed: 1
+    Motion:
+      Clip: { Name: Idle, Length: 1, WrapMode: Loop }
+  - Name: Run
+    Motion:
+      BlendTree:
+        Parameter: Speed
+        Entries:
+        - Threshold: 0.5
+          Clip: { Name: Walk, Length: 0.8, WrapMode: Loop }
+  Transitions:
+  - From: Idle
+    To: Run
+    Duration: 0.25
+    Conditions:
+    - Parameter: Speed
+      Mode: Greater
+      Threshold: 0.1
 ```
 
 A clip that came out of a model is written next to it as `<ModelName>@<ClipName>.anim`, so the guid survives the model
@@ -499,8 +536,9 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 (§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
 left exactly as the lower layers put it.
 
-Still not implemented, and named here so it is not mistaken for done: the `.controller` file is still only a
-contract (§6) — controllers live in memory.
+Still not implemented, and named here so it is not mistaken for done: the `<Model>.skeletons.yaml` export (§6), and
+scene-side asset links — `SceneSerializer` still writes no references, so a scene cannot yet point at a `.controller`
+or `.anim` file by guid. Both file formats themselves have landed.
 
 ### Then: increment 4 — GPU skinning
 

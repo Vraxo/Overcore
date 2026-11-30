@@ -312,9 +312,9 @@ translation becomes the straight line to the target, prorated over the window, l
 
 ## 9. Honest gaps
 
-- **Increments 1–6 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
-  auto-mapping, root motion, the IK pass, and the importer/editor wiring.** §8 is a status now, not just a
-  contract.
+- **Increments 1–7 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
+  auto-mapping, root motion, the IK pass, the importer/editor wiring, and the `.controller`/`.anim` files.** §8 is
+  a status now, not just a contract.
 - **Muscle values are Overcore's quarter-turn unit**, not Mecanim's internal muscle normalization — deliberate:
   the mapping is documented and invertible where Mecanim's is opaque. A clip muscle-mapped on one machine means
   the same angles on another.
@@ -421,10 +421,11 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ Root motion — the delta channel, `OnAnimatorMove`, the IK goal API | `src/Overcore/Animation/Animator.cs`, `AvatarIK.cs`, `src/Overcore/Scripting/Script.cs` |
 | ✔ Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/Inspector/AvatarMappingEditor.cs`, `AvatarMappingInspector.cs` |
 | ✔ IK solvers, foot planting, motion warping, twist distribution | `src/Overcore/Animation/TwoBoneIK.cs`, `TwistDistribution.cs`, `Animator.cs` |
-| … The `.controller` and `.anim` files | `src/Overcore/Animation/`, `src/Overcore/Scenes/` |
+| ✔ The `.controller` and `.anim` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `src/Overcore/Scenes/Vector3YamlTypeConverter.cs`, `QuaternionYamlTypeConverter.cs` |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
 | ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
 | ✔ Root motion and the delta channel | `tests/Overcore.Tests/Animation/RootMotionTests.cs`, `MuscleSpaceTests.cs` |
 | ✔ The IK pass: goals, planting, twist, spacing, warping | `tests/Overcore.Tests/Animation/IKTests.cs`, `TwoBoneIKTests.cs`, `TwistDistributionTests.cs` |
 | ✔ Import auto-mapping and the mapping editor | `tests/Overcore.Tests/Rendering/ModelImporterHumanoidTests.cs`, `tests/OvercoreEditor.Tests/Editor/AvatarMappingEditorTests.cs` |
+| ✔ The `.anim`/`.controller` files: round-trips and the documented shape | `tests/Overcore.Tests/Animation/AnimationAssetTests.cs` |
