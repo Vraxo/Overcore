@@ -147,6 +147,15 @@ public sealed class MeshColliderTests
         capsule.Distance.Should().BeApproximately(3.5f, 0.003f);
         VectorShouldBe(new Vector3(2f, 0f, 1f), capsule.Point, 0.003f);
         capsule.TriangleIndex.Should().Be(0);
+
+        Physics.BoxCast(new Vector3(2f, 5f, 1f), new Vector3(0.5f, 0.25f, 0.5f),
+            -Vector3.UnitY, out RaycastHit box, maxDistance: 10f).Should().BeTrue();
+        box.Distance.Should().BeApproximately(4.75f, 0.003f);
+        VectorShouldBe(new Vector3(2f, 0f, 1f), box.Point, 0.003f);
+        VectorShouldBe(Vector3.UnitY, box.Normal);
+        box.TriangleIndex.Should().Be(0);
+        Physics.BoxCastAll(new Vector3(2f, 5f, 1f), new Vector3(0.5f, 0.25f, 0.5f),
+            -Vector3.UnitY, maxDistance: 10f).Should().ContainSingle();
     }
 
     [Fact]

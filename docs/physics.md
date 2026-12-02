@@ -179,6 +179,8 @@ if (Physics.Raycast(origin, direction, out RaycastHit hit, 100f, LayerMask.GetMa
 | `RaycastAll` | Every shape along a ray, nearest first. |
 | `Linecast` | A ray with a fixed end. |
 | `SphereCast` / `SphereCastAll` | A sphere swept along a direction; the hit is where the sphere's surface touches. |
+| `BoxCast` / `BoxCastAll` | An oriented box swept along a direction. |
+| `CapsuleCast` | A capsule swept along a direction. |
 | `OverlapSphere` / `OverlapBox` | The colliders inside a volume. |
 | `CheckSphere` / `CheckBox` | Whether anything is inside a volume. |
 

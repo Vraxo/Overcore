@@ -599,6 +599,110 @@ public static class Physics
         return hitAnything;
     }
 
+    /// <summary>Sweeps an oriented box and reports the nearest collider it touches.</summary>
+    public static bool BoxCast(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        out RaycastHit hit,
+        Quaternion orientation = default,
+        float maxDistance = float.PositiveInfinity,
+        int layerMask = ~0,
+        QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal) =>
+        BoxCastCore(center, halfExtents, direction, orientation, maxDistance, layerMask,
+            queryTriggerInteraction, out hit, null);
+
+    /// <summary>Every collider an oriented box sweep touches, nearest first.</summary>
+    public static RaycastHit[] BoxCastAll(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        Quaternion orientation = default,
+        float maxDistance = float.PositiveInfinity,
+        int layerMask = ~0,
+        QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+    {
+        List<RaycastHit> hits = [];
+        BoxCastCore(center, halfExtents, direction, orientation, maxDistance, layerMask,
+            queryTriggerInteraction, out _, hits);
+        hits.Sort((left, right) => left.Distance.CompareTo(right.Distance));
+        return [.. hits];
+    }
+
+    private static bool BoxCastCore(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        Quaternion orientation,
+        float maxDistance,
+        int layerMask,
+        QueryTriggerInteraction queryTriggerInteraction,
+        out RaycastHit hit,
+        List<RaycastHit>? allHits)
+    {
+        hit = default;
+        if (direction.LengthSquared() < 1e-12f
+            || halfExtents.X <= 0f || halfExtents.Y <= 0f || halfExtents.Z <= 0f
+            || !float.IsFinite(halfExtents.X) || !float.IsFinite(halfExtents.Y) || !float.IsFinite(halfExtents.Z)
+            || !TryGetWorld(out PhysicsSystem? world))
+        {
+            return false;
+        }
+
+        Quaternion rotation = orientation == default ? Quaternion.Identity : orientation;
+        Vector3 unit = Vector3.Normalize(direction);
+        float reach = Limit(maxDistance);
+        float closest = reach;
+        bool found = false;
+        Vector3 x = Vector3.Transform(Vector3.UnitX, rotation) * halfExtents.X;
+        Vector3 y = Vector3.Transform(Vector3.UnitY, rotation) * halfExtents.Y;
+        Vector3 z = Vector3.Transform(Vector3.UnitZ, rotation) * halfExtents.Z;
+        Vector3 extent = Vector3.Abs(x) + Vector3.Abs(y) + Vector3.Abs(z);
+        Vector3 end = float.IsFinite(reach) ? center + unit * reach : center;
+        Vector3 sweepMin = Vector3.Min(center, end) - extent;
+        Vector3 sweepMax = Vector3.Max(center, end) + extent;
+
+        foreach (Collider collider in world.Colliders)
+        {
+            if (!IsCandidate(collider, layerMask, queryTriggerInteraction)) continue;
+            if (float.IsFinite(reach))
+            {
+                BoundingBox bounds = collider.Bounds;
+                if (!BoundsOverlap(sweepMin, sweepMax, bounds.Min, bounds.Max)) continue;
+            }
+
+            if (!ColliderGeometry.BoxCast(ColliderGeometry.From(collider), center, halfExtents, rotation,
+                    unit, allHits is null ? closest : reach,
+                    out float travelled, out Vector3 point, out Vector3 normal, out int triangleIndex)
+                || travelled > closest)
+            {
+                continue;
+            }
+
+            found = true;
+            RaycastHit current = new()
+            {
+                Collider = collider,
+                Distance = travelled,
+                Point = point,
+                Normal = normal,
+                Origin = center,
+                TriangleIndex = triangleIndex
+            };
+            if (allHits is not null)
+            {
+                allHits.Add(current);
+            }
+            else
+            {
+                closest = travelled;
+                hit = current;
+            }
+        }
+
+        return found;
+    }
+
     // ---- Volumes ----------------------------------------------------------------------------------------------
 
     /// <summary>

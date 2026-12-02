@@ -178,6 +178,66 @@ internal static class MeshColliderGeometry
         return closest;
     }
 
+    /// <summary>Builds the broad phase once for an entire capsule sweep, including an unbounded sweep.</summary>
+    public static void CollectCapsuleSweepCandidates(
+        in ShapeInstance shape,
+        Vector3 point1,
+        Vector3 point2,
+        float radius,
+        Vector3 direction,
+        float maximumDistance,
+        List<int> results)
+    {
+        if (!float.IsFinite(maximumDistance))
+        {
+            CollectAll(shape, results);
+            return;
+        }
+
+        Vector3 offset = direction * MathF.Max(0f, maximumDistance);
+        Vector3 extent = new(radius);
+        Vector3 min = Vector3.Min(
+            Vector3.Min(point1, point2), Vector3.Min(point1 + offset, point2 + offset)) - extent;
+        Vector3 max = Vector3.Max(
+            Vector3.Max(point1, point2), Vector3.Max(point1 + offset, point2 + offset)) + extent;
+        CollectCandidates(shape, min, max, results);
+    }
+
+    /// <summary>Builds the broad phase once for an entire oriented-box sweep.</summary>
+    public static void CollectBoxSweepCandidates(
+        in ShapeInstance shape,
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion rotation,
+        Vector3 direction,
+        float maximumDistance,
+        List<int> results)
+    {
+        if (!float.IsFinite(maximumDistance))
+        {
+            CollectAll(shape, results);
+            return;
+        }
+
+        Vector3 x = Vector3.Transform(Vector3.UnitX, rotation) * MathF.Abs(halfExtents.X);
+        Vector3 y = Vector3.Transform(Vector3.UnitY, rotation) * MathF.Abs(halfExtents.Y);
+        Vector3 z = Vector3.Transform(Vector3.UnitZ, rotation) * MathF.Abs(halfExtents.Z);
+        Vector3 extent = Vector3.Abs(x) + Vector3.Abs(y) + Vector3.Abs(z);
+        Vector3 end = center + direction * MathF.Max(0f, maximumDistance);
+        Vector3 min = Vector3.Min(center, end) - extent;
+        Vector3 max = Vector3.Max(center, end) + extent;
+        CollectCandidates(shape, min, max, results);
+    }
+
+    private static void CollectAll(in ShapeInstance shape, List<int> results)
+    {
+        results.Clear();
+        if (shape.CollisionMesh is { } cooked)
+        {
+            results.AddRange(Enumerable.Range(0, cooked.TriangleCount));
+        }
+    }
+
     public static float CapsuleSeparation(
         in ShapeInstance shape,
         Vector3 point1,
@@ -202,7 +262,10 @@ internal static class MeshColliderGeometry
         Vector3 min = Vector3.Min(point1, point2) - extent;
         Vector3 max = Vector3.Max(point1, point2) + extent;
         List<int> candidates = scratch ?? [];
-        CollectCandidates(shape, min, max, candidates);
+        if (scratch is null)
+        {
+            CollectCandidates(shape, min, max, candidates);
+        }
 
         float bestSeparation = float.MaxValue;
         foreach (int index in candidates)
@@ -246,6 +309,129 @@ internal static class MeshColliderGeometry
 
         return bestSeparation;
     }
+
+    /// <summary>Exact box/triangle distance for box casts, with the contacted source triangle preserved.</summary>
+    public static float BoxSeparation(
+        in ShapeInstance shape,
+        Vector3 center,
+        Quaternion rotation,
+        Vector3 halfExtents,
+        Vector3 movementDirection,
+        out Vector3 contactPoint,
+        out Vector3 normal,
+        out int triangleIndex,
+        List<int>? scratch = null,
+        bool oneSided = true)
+    {
+        contactPoint = center;
+        normal = -movementDirection;
+        triangleIndex = -1;
+        if (shape.CollisionMesh is null)
+        {
+            return float.MaxValue;
+        }
+
+        halfExtents = Vector3.Abs(halfExtents);
+        Vector3[] corners = BoxVertices(center, rotation, halfExtents);
+        List<int> candidates = scratch ?? [];
+        if (scratch is null)
+        {
+            Vector3 min = center;
+            Vector3 max = center;
+            foreach (Vector3 corner in corners)
+            {
+                min = Vector3.Min(min, corner);
+                max = Vector3.Max(max, corner);
+            }
+
+            CollectCandidates(shape, min, max, candidates);
+        }
+
+        float best = float.MaxValue;
+        Vector3 bestContact = center;
+        Vector3 bestNormal = -movementDirection;
+        int bestTriangle = -1;
+        Quaternion inverse = Quaternion.Inverse(rotation);
+        foreach (int index in candidates)
+        {
+            CollisionTriangle triangle = WorldTriangle(shape, index);
+            Vector3 localA = Vector3.Transform(triangle.A - center, inverse);
+            Vector3 localB = Vector3.Transform(triangle.B - center, inverse);
+            Vector3 localC = Vector3.Transform(triangle.C - center, inverse);
+            if (TriangleBoxOverlap(localA, localB, localC, halfExtents))
+            {
+                float side = Vector3.Dot(center - triangle.A, triangle.Normal);
+                if (oneSided && side < -Epsilon) continue;
+                best = -Epsilon;
+                bestContact = ClosestPointOnTriangle(center, triangle.A, triangle.B, triangle.C);
+                bestNormal = !oneSided && side < 0f ? -triangle.Normal : triangle.Normal;
+                bestTriangle = triangle.SourceIndex;
+                continue;
+            }
+
+            Consider(ClosestPointOnBox(triangle.A), triangle.A, triangle);
+            Consider(ClosestPointOnBox(triangle.B), triangle.B, triangle);
+            Consider(ClosestPointOnBox(triangle.C), triangle.C, triangle);
+            for (int edge = 0; edge < 12; edge++)
+            {
+                Vector3 edgeA = corners[MeshBoxEdges[edge * 2]];
+                Vector3 edgeB = corners[MeshBoxEdges[edge * 2 + 1]];
+                SegmentTriangleClosest(edgeA, edgeB, triangle,
+                    out Vector3 boxPoint, out Vector3 trianglePoint);
+                Consider(boxPoint, trianglePoint, triangle);
+            }
+        }
+
+        contactPoint = bestContact;
+        normal = bestNormal;
+        triangleIndex = bestTriangle;
+        return best;
+
+        Vector3 ClosestPointOnBox(Vector3 point)
+        {
+            Vector3 local = Vector3.Transform(point - center, inverse);
+            return center + Vector3.Transform(Vector3.Clamp(local, -halfExtents, halfExtents), rotation);
+        }
+
+        void Consider(
+            Vector3 boxPoint,
+            Vector3 trianglePoint,
+            CollisionTriangle triangle)
+        {
+            if (best < 0f) return;
+            float side = Vector3.Dot(boxPoint - triangle.A, triangle.Normal);
+            if (oneSided && side < -Epsilon) return;
+            Vector3 difference = boxPoint - trianglePoint;
+            float distanceSquared = difference.LengthSquared();
+            if (distanceSquared >= best * best) return;
+            float distance = MathF.Sqrt(distanceSquared);
+            best = distance;
+            bestContact = trianglePoint;
+            bestNormal = distance > Epsilon ? difference / distance : triangle.Normal;
+            bestTriangle = triangle.SourceIndex;
+        }
+    }
+
+    private static Vector3[] BoxVertices(Vector3 center, Quaternion rotation, Vector3 halfExtents)
+    {
+        Vector3[] vertices = new Vector3[8];
+        int index = 0;
+        for (int x = -1; x <= 1; x += 2)
+        for (int y = -1; y <= 1; y += 2)
+        for (int z = -1; z <= 1; z += 2)
+        {
+            Vector3 local = new(halfExtents.X * x, halfExtents.Y * y, halfExtents.Z * z);
+            vertices[index++] = center + Vector3.Transform(local, rotation);
+        }
+
+        return vertices;
+    }
+
+    private static readonly int[] MeshBoxEdges =
+    [
+        0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3,
+        2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7
+    ];
 
     private static bool OverlapsMeshes(in ShapeInstance aShape, in ShapeInstance bShape)
     {

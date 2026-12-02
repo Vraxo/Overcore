@@ -56,7 +56,7 @@ and are returned to that shape's `BufferPool` by the existing removal path.
 The BVH is not an editor-only accelerator. It is used by:
 
 - `Physics.Raycast` and `RaycastAll`, including closest-hit ordering and `RaycastHit.TriangleIndex`;
-- sphere and capsule casts;
+- sphere, oriented-box and capsule casts;
 - sphere, box, capsule and mesh overlap checks, including trigger dispatch;
 - `CharacterController.Move`, its downward probes, step attempts and spawn-overlap recovery;
 - `Collider.Bounds`, `ClosestPoint` and `ContainsPoint` for closed meshes.
