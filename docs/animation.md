@@ -252,10 +252,10 @@ demand, and every change bumps `BlendShapeVersion`, the same guard the joint mat
 
 The deformation is one function — `BlendShapes.Apply`, `base + Σ weight × delta`, weights honored exactly as
 written — shared by every backend and pinned by tests without a graphics context. Morph targets stay the one CPU
-deformation on both backends — `VeldridMeshRendererData.UpdateBlendShapes` writes the morphed bind pose into the
-vertex buffer, guarded by `BlendShapeVersion`, and the GPU skinning shader then moves what it became (§3.4). The
-OpenGL path still uploads bind-pose vertices for the GPU palette to move, so a morphed mesh waits for the GL buffer
-update (§9).
+deformation on both backends — `VeldridMeshRendererData.UpdateBlendShapes` and `OpenGLMeshRendererData.UpdateBlendShapes`
+write the morphed bind pose into the vertex buffer, guarded by `BlendShapeVersion`, and the GPU skinning shader then
+moves what it became (§3.4). A morph-only mesh — a `SkinnedMesh` with no skeleton — draws through the static
+programs with its morphs applied, and casts its shadow the same way.
 
 A clip animates weights through `blendShape` curves — `AnimationCurve.Target` names the morph — the pose carries
 the weights through its blend-shape channel exactly like its transforms (sampling, blending, masks and copying
@@ -628,11 +628,10 @@ Three things this increment does **not** do, named so they are not mistaken for 
   code on entry or exit; a script hears about transitions only by polling.
 - **No animation curves on arbitrary properties.** `localPosition`, `localRotation`, `localScale` and morph weights.
   Unity animates any serialized field; we animate transforms and blend shapes.
-- **Blend shapes are CPU-side on both backends, but only the Veldrid path draws them.** `BlendShapes.Apply` is the
-  shared seam (§3.5); `VeldridMeshRendererData.UpdateBlendShapes` writes the morphed bind pose before the GPU
-  skinning moves it (§3.4), while the OpenGL path still uploads bind-pose vertices — a morphed mesh waits for the GL
-  buffer update. `NORMAL`/`TANGENT` morph deltas are not carried: a target that has them imports with a warning and
-  its position deltas alone.
+- **Blend shapes are CPU-side on both backends, and both draw them.** `BlendShapes.Apply` is the shared seam
+  (§3.5); `UpdateBlendShapes` writes the morphed bind pose before the GPU skinning moves it (§3.4), on Veldrid and
+  on OpenGL alike, and a morph-only mesh draws and casts shadows through the static passes. `NORMAL`/`TANGENT` morph
+  deltas are not carried: a target that has them imports with a warning and its position deltas alone.
 - **A material's base colour has nowhere to go without a texture.** The engine's albedo is vertex colour × texture, so a
   file's base colour is carried in the emissive slot when no texture names one. That is a compromise the lighting model
   will outgrow.
@@ -717,6 +716,8 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ The Veldrid skinning stages share one `SkinMatrix`, and it is still `skin.vert`'s math | the one implementation (§3.4) |
 | ✔ The Veldrid stages read `bone * 3`, reassemble the columns, and reconstruct `(0, 0, 0, 1)` | the CPU/GPU contract on the Veldrid side (§3.4) |
 | ✔ The bones sit at Veldrid locations 5 and 6, one past the two UV sets | the Veldrid vertex layout (§3.4) |
+| ✔ The morphed bind pose uploads on both backends, and returns when the morphs go away | the buffer contract (§3.5) |
+| ✔ A morph-only mesh draws and casts shadows through the static passes | the pass split (§3.5) |
 
 ## 11. Where the code lives
 
@@ -744,6 +745,7 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ The bone texture and its upload | `src/Overcore/Rendering/OpenTK/OpenGLBoneTexture.cs` |
 | ✔ The Veldrid skinning stages (scene, shadow, outline) | `src/Overcore/Rendering/VeldridSkinShaders.cs` |
 | ✔ The Veldrid palette texture, the morphed-vertex upload, the bone resource set | `src/Overcore/Rendering/VeldridMeshRendererData.cs` |
+| ✔ The OpenGL morphed-vertex upload, forwarded by the skinned data | `src/Overcore/Rendering/OpenTK/OpenGLMeshRendererData.cs`, `OpenGLSkinnedMeshData.cs` |
 | ✔ Skinned draw state, palette rebuilt only when the pose moved | `src/Overcore/Rendering/OpenTK/OpenGLSkinnedMeshData.cs` |
 | ✔ The skinning shaders | `src/OvercoreEditor/EditorResources/Shaders/skin.vert`, `skin.frag` |
 | ✔ The static-then-skinned passes | `src/Overcore/Rendering/OpenTK/OpenGLSceneRenderer.cs` |

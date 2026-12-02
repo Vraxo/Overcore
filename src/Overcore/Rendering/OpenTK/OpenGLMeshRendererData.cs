@@ -9,10 +9,19 @@ internal class OpenGLMeshRendererData : IDisposable
     public readonly int VboHandle;
     public readonly int EboHandle;
     public readonly int IndexCount;
+
+    private readonly Mesh _mesh;
+    private readonly Vertex[] _sourceVertices;
+    private readonly Vertex[] _drawnVertices;
+    private int _lastMorphVersion = int.MinValue;
+    private bool _bufferHoldsDrawn;
     private bool _disposed;
 
     public OpenGLMeshRendererData(Mesh mesh)
     {
+        _mesh = mesh;
+        _sourceVertices = mesh.Vertices;
+        _drawnVertices = mesh.Vertices.ToArray();
         IndexCount = mesh.Indices.Length;
 
         VaoHandle = GL.GenVertexArray();
@@ -68,6 +77,53 @@ internal class OpenGLMeshRendererData : IDisposable
             posBytes + normalBytes + colorBytes + (2 * texCoordBytes) + boneIndicesBytes);
 
         GL.BindVertexArray(0);
+    }
+
+    /// <summary>
+    /// The one CPU deformation: blend shapes. A morph target moves the modelled vertex on the CPU and the bones
+    /// move what it became on the GPU, so the buffer carries the morphed bind pose. The upload is guarded by
+    /// <see cref="SkinnedMesh.BlendShapeVersion"/> — a frame with unchanged weights does not touch the buffer —
+    /// and a mesh that loses its morphs gets its bind pose back rather than keeping the last deformed buffer.
+    /// </summary>
+    public void UpdateBlendShapes(SkinnedMesh? skinnedMesh)
+    {
+        bool hasMorphs = _mesh.MorphTargets.Count > 0 && skinnedMesh is { BlendShapeCount: > 0 };
+        int morphVersion = skinnedMesh?.BlendShapeVersion ?? int.MinValue;
+
+        if (!hasMorphs)
+        {
+            if (_bufferHoldsDrawn)
+            {
+                Upload(_sourceVertices);
+                _bufferHoldsDrawn = false;
+                _lastMorphVersion = int.MinValue;
+            }
+
+            return;
+        }
+
+        if (_bufferHoldsDrawn && morphVersion == _lastMorphVersion)
+        {
+            return;
+        }
+
+        for (int i = 0; i < _sourceVertices.Length; i++)
+        {
+            Vertex source = _sourceVertices[i];
+            source.Position = BlendShapes.MorphPosition(source.Position, _mesh.MorphTargets, skinnedMesh!.BlendShapeWeights, i);
+            _drawnVertices[i] = source;
+        }
+
+        Upload(_drawnVertices);
+        _lastMorphVersion = morphVersion;
+        _bufferHoldsDrawn = true;
+    }
+
+    private void Upload(Vertex[] vertices)
+    {
+        GL.BindBuffer(BufferTarget.ArrayBuffer, VboHandle);
+        GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero,
+            (IntPtr)(Vertex.SizeInBytes * vertices.Length), vertices);
     }
 
     public void Dispose()

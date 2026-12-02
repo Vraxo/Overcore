@@ -242,9 +242,10 @@ internal sealed class OpenGLShadowRenderer : IDisposable
                 continue;
             }
 
-            if (gameObject.GetComponent<SkinnedMesh>() is not null)
+            if (gameObject.GetComponent<SkinnedMesh>()?.Skeleton is not null)
             {
-                // The skinned pass draws it, through the program that reads its bones.
+                // The skinned pass draws it, through the program that reads its bones. A morph-only mesh has no
+                // skeleton and casts its shadow here, with its blend shapes applied.
                 continue;
             }
 
@@ -255,6 +256,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             SetShadowFaceCulling(ShadowCasters.CullsFrontFaces(gameObject));
 
             OpenGLMeshRendererData data = rendererData(renderer);
+            data.UpdateBlendShapes(gameObject.GetComponent<SkinnedMesh>());
             Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
 
             GL.UniformMatrix4(_staticModel, false, ref model);
@@ -288,7 +290,8 @@ internal sealed class OpenGLShadowRenderer : IDisposable
                 continue;
             }
 
-            if (gameObject.GetComponent<SkinnedMesh>()?.Skeleton is not { } skeleton
+            if (gameObject.GetComponent<SkinnedMesh>() is not { } skinned
+                || skinned.Skeleton is not { } skeleton
                 || gameObject.GetComponent<MeshRenderer>() is not { } renderer)
             {
                 continue;
@@ -297,6 +300,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             SetShadowFaceCulling(ShadowCasters.CullsFrontFaces(gameObject));
 
             OpenGLSkinnedMeshData data = skinnedData(renderer, skeleton);
+            data.UpdateBlendShapes(skinned);
 
             // The palette is resolved against the renderer's world, exactly as the colour pass does it, so a caster's
             // shadow is the deformed mesh and not its bind pose.
