@@ -96,6 +96,15 @@ public sealed class Avatar
     /// <summary>The avatar's name, for the inspector and asset identity.</summary>
     public string Name { get; }
 
+    /// <summary>
+    /// The guid of the <c>.avatar</c> asset this avatar was loaded from (or saved to), or empty for one with no
+    /// file. A scene links an Animator's avatar by this guid — see <c>docs/animation.md</c> §6.
+    /// </summary>
+    public string AssetGuid { get; set; } = string.Empty;
+
+    /// <summary>Where the <c>.avatar</c> file lives, as the writer knew it; empty for an avatar with no file.</summary>
+    public string AssetPath { get; set; } = string.Empty;
+
     /// <summary>The description this avatar was built from — the T-pose and the mapping it validates.</summary>
     public HumanDescription Description => _description;
 
@@ -277,6 +286,34 @@ public sealed class Avatar
     /// </summary>
     public int GetSkeletonIndex(HumanBodyBones bone) =>
         _bindings.TryGetValue(bone, out Binding binding) ? binding.SkeletonIndex : -1;
+
+    /// <summary>
+    /// The skeleton bone root motion is read from — <see cref="HumanDescription.RootMotionBoneName"/> when it is
+    /// set, the mapped hips otherwise. This is the bone whose translation and facing become the frame's root
+    /// motion (§7 of <c>docs/avatar.md</c>), and its T-pose row is the reference that displacement is measured
+    /// against.
+    /// </summary>
+    public bool TryGetRootMotionBone(out string path, out SkeletonBone bone)
+    {
+        if (!string.IsNullOrEmpty(Description.RootMotionBoneName))
+        {
+            string named = Description.RootMotionBoneName;
+            path = named;
+            bone = Description.Skeleton.Find(row => row.Name == named)!;
+
+            return bone is not null;
+        }
+
+        if (TryGetSkeletonPath(HumanBodyBones.Hips, out path))
+        {
+            bone = Description.Skeleton[GetSkeletonIndex(HumanBodyBones.Hips)];
+            return true;
+        }
+
+        path = string.Empty;
+        bone = null!;
+        return false;
+    }
 
     /// <summary>
     /// The effective range of one muscle: the mapped bone's <see cref="HumanLimit"/> when

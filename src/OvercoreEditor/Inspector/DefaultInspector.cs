@@ -49,6 +49,10 @@ public sealed class DefaultInspector(Editor editor, EditorTextureManager texture
         {
             DrawParticleSystemControls(particleSystem);
         }
+        else if (component is Animator animator)
+        {
+            dirty |= AvatarMappingInspector.Draw(animator);
+        }
         else if (component is NavMeshSurface navMeshSurface)
         {
             DrawNavMeshSurfaceControls(navMeshSurface);

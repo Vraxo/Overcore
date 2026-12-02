@@ -2,12 +2,16 @@ using System.Numerics;
 
 namespace Overcore.Animation;
 
-/// <summary>Which property of a bone a curve drives — the three glTF paths.</summary>
+/// <summary>
+/// Which property of a bone a curve drives — the three glTF paths, plus a morph target's weight
+/// (<see cref="BlendShape"/>), which glTF animates through its <c>weights</c> channels.
+/// </summary>
 public enum AnimationProperty
 {
     LocalPosition,
     LocalRotation,
-    LocalScale
+    LocalScale,
+    BlendShape
 }
 
 /// <summary>Which component of that property a curve drives. Component curves are how a glTF channel is stored.</summary>
@@ -82,11 +86,17 @@ public class AnimationCurve
     /// <param name="bonePath">Hierarchy path from the clip's root; empty for the root.</param>
     /// <param name="property">Which transform property is driven.</param>
     /// <param name="axis">Which component of it is driven.</param>
-    public AnimationCurve(string bonePath, AnimationProperty property, AnimationAxis axis)
+    /// <param name="target">
+    /// The morph target's name when <paramref name="property"/> is <see cref="AnimationProperty.BlendShape"/>;
+    /// empty otherwise. A blend-shape curve drives one scalar — its <paramref name="axis"/> is X by convention and
+    /// carries no meaning.
+    /// </param>
+    public AnimationCurve(string bonePath, AnimationProperty property, AnimationAxis axis, string target = "")
     {
         BonePath = bonePath ?? string.Empty;
         Property = property;
         Axis = axis;
+        Target = target ?? string.Empty;
     }
 
     /// <summary>Creates a standalone scalar curve (used by VFX, UI, or gameplay curves not bound to a glTF bone).</summary>
@@ -113,6 +123,11 @@ public class AnimationCurve
     public AnimationProperty Property { get; }
 
     public AnimationAxis Axis { get; }
+
+    /// <summary>
+    /// The morph target's name for a <see cref="AnimationProperty.BlendShape"/> curve, empty for transform curves.
+    /// </summary>
+    public string Target { get; }
 
     /// <summary>
     /// How this curve's keys are interpolated. glTF puts the mode on the sampler, so it travels with the channel: one

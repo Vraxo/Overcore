@@ -3,7 +3,7 @@
 > **Status: all four increments are implemented.** The importer, the skeleton data model, clip data, the 32-bit index
 > path, sampling into a pose, blending, wrap arithmetic, event dispatch, the `Animator` state machine, and GPU skinning
 > on the OpenGL backend all exist. Veldrid also deforms skinned vertices on the CPU. §8 says exactly what is and is not
-> there — root motion and the `.controller` asset remain — and the rest of this document is the contract those follow: the
+> there — and the rest of this document is the contract those follow: the
 > semantics, the file formats and the API shape, so that the code and its tests have one ground truth to agree on, the
 > way [`prefabs.md`](prefabs.md) and [`physics.md`](physics.md) do for the layers that already exist.
 
@@ -37,6 +37,7 @@ skeleton is nothing but a subtree of transforms.
 | `Mesh` + `Primitive` | one `Mesh` per glTF mesh: primitives appended into one vertex buffer, indices widened to `uint`, winding reversed to the engine's clockwise front faces |
 | `NORMAL`, `TEXCOORD_0`, `COLOR_0` | already read; `COLOR_0` is read now instead of a fixed white |
 | `JOINTS_0`, `WEIGHTS_0` | `Mesh.Bones` / `Mesh.Weights`, four per vertex (§3) |
+| `targets` + `weights` + `extras.targetNames` | `Mesh.MorphTargets` and the node's `SkinnedMesh` blend-shape weights (§3.5) |
 | `Skin` + `inverseBindMatrices` | `Skeleton` — the bone transforms and their bind-pose inverses (§3) |
 | `Animation` + channels | `AnimationClip` curves (§2), written to an `.anim` asset on import |
 | node with `mesh` + no skin | `MeshRenderer` |
@@ -66,13 +67,15 @@ public sealed class AnimationClip
 }
 ```
 
-A curve addresses one property of one transform, the same three-part path Unity stores per binding:
+A curve addresses one property of one transform — or one morph target's weight — the same three-part path Unity
+stores per binding:
 
 | Part | Value |
 | :--- | :--- |
 | Bone path | Hierarchy path from the clip's root, `"Hips/Spine/Chest"`, `""` for the root itself |
-| Property | `localPosition`, `localRotation`, `localScale` |
-| Axis | `x`/`y`/`z` for position and scale; `x`/`y`/`z`/`w` for rotation; none for a whole-vector curve |
+| Property | `localPosition`, `localRotation`, `localScale`, `blendShape` |
+| Axis | `x`/`y`/`z` for position and scale; `x`/`y`/`z`/`w` for rotation; `x` by convention for a blend shape |
+| Target | The morph target's name for a `blendShape` curve; empty otherwise |
 
 Keys are `(time, value, inTangent, outTangent)`. Unity's `AnimationClip` is uniform in interpolation mode, but glTF
 puts the mode on each *sampler*, so the mode travels on the curve and the clip carries a default. The importer sets it
@@ -230,6 +233,35 @@ for a fetch it never makes; `skin.vert` is the stage that reads locations four a
 takes the identity rather than a zero matrix, so a mesh with no bone data draws where it was modelled instead of
 collapsing to a point.
 
+The Veldrid backend runs the same contract on its own stages: `VeldridSkinShaders` holds the scene, shadow and
+outline skinning shaders in GLSL 450, all sharing one `SkinMatrix`, and the tests assert that function is still
+literally `skin.vert`'s. The palette is the same `RGBA32F` texture — `VeldridMeshRendererData.UpdatePalette` packs
+with `BonePalette` and uploads only when a joint moved, mirroring `OpenGLSkinnedMeshData.UpdatePalette` — bound at
+the last resource slot of each skinned pipeline (5 for the scene pass, 3 for shadows, 1 for the outline). Skinning
+has to reach the shadow and outline stages too: the shadow pass draws the same buffer, and a skinned-only shadow
+shader would throw animated shadows back to the bind pose. The bones live at locations 5 and 6 on this backend's
+vertex layout, one past the two UV sets.
+
+### 3.5 Morph targets and blend shapes
+
+A glTF mesh's `targets` become `Mesh.MorphTargets`: one named list of per-vertex POSITION deltas each, in weight
+order — the order the weights address them by. The weights live on the mesh node's `SkinnedMesh`, bones or no
+bones (a morph-only mesh is a `SkinnedMesh` with a null `Skeleton`), as **0..1 fractions** — glTF's unit. Unity's
+0..100 percent is a hundred times these. `SkinnedMesh.SetBlendShapeWeight(index, weight)` grows the list on
+demand, and every change bumps `BlendShapeVersion`, the same guard the joint matrices have.
+
+The deformation is one function — `BlendShapes.Apply`, `base + Σ weight × delta`, weights honored exactly as
+written — shared by every backend and pinned by tests without a graphics context. Morph targets stay the one CPU
+deformation on both backends — `VeldridMeshRendererData.UpdateBlendShapes` and `OpenGLMeshRendererData.UpdateBlendShapes`
+write the morphed bind pose into the vertex buffer, guarded by `BlendShapeVersion`, and the GPU skinning shader then
+moves what it became (§3.4). A morph-only mesh — a `SkinnedMesh` with no skeleton — draws through the static
+programs with its morphs applied, and casts its shadow the same way.
+
+A clip animates weights through `blendShape` curves — `AnimationCurve.Target` names the morph — the pose carries
+the weights through its blend-shape channel exactly like its transforms (sampling, blending, masks and copying
+all carry it), and `AnimationPose.ApplyBlendShapesTo` writes them onto the meshes by name. `NORMAL`/`TANGENT`
+deltas are not carried: a target that has them imports with a warning and its position deltas alone.
+
 ## 4. `Animator`: the state machine
 
 `Animator` owns a controller asset, a set of parameters, and the state machine that decides which clips run and how
@@ -324,20 +356,24 @@ inspector's scrubber uses. Neither needs the state machine, so neither needs the
 Two hooks join animation to scripting, both through machinery that exists:
 
 - **Animation events** → a reflected call on the object, exactly as `Invoke(nameof(...), delay)` resolves now.
-- **`OnAnimatorMove`** → called on scripts before the Animator writes its pose, for the root-motion case. Root motion
-  itself (`applyRootMotion`, `deltaPosition`, `deltaRotation`) is **not** implemented; §9.
+- **`OnAnimatorMove`** → called on scripts before the Animator writes its pose, for the root-motion case:
+  `Animator.ApplyRootMotion` (Unity's `applyRootMotion`) extracts the frame's travel into
+  `Animator.DeltaPosition`/`DeltaRotation` (Unity's `deltaPosition`/`deltaRotation`), a script that implements the
+  hook decides what consumes it, and with none the delta moves the animator's object ([`avatar.md`](avatar.md) §7).
 
 ## 6. Files and identity
 
 Assets follow the prefab conventions already in the tree: YAML inside, a `.meta` sidecar with a guid, links that quote
-the guid (`Scenes/PrefabSource.cs`, `Utils/AssetMeta.cs`). **None of these files are written yet** — the shapes below
-are the contract for the increment that reads and writes them, and clips currently live in memory instead.
+the guid (`Scenes/PrefabSource.cs`, `Utils/AssetMeta.cs`). The `.anim` and `.controller` files are written and read
+now (`AnimationClipAsset`, `AnimatorControllerAsset`, `SkeletonAsset`) — the shapes below are what they carry,
+byte for byte. `ModelImporter.WriteAssets` writes them next to the model on import: the skeletons export, then one
+`<ModelName>@<ClipName>.anim` per clip — re-import overwrites the files and keeps their guids.
 
 | Asset | Extension | Contents |
 | :--- | :--- | :--- |
-| Clip | `.anim` | `Name`, `Length`, `FrameRate`, `WrapMode`, `Curves:`, `Events:` |
-| Controller | `.controller` | `Parameters:`, `Layers:` → `States:` / `Transitions:` |
-| Skeletons | `<Model>.skeletons.yaml` | `Bones:` (node paths, in weight order), `BindPoseInverses:` |
+| Clip | `.anim` | `Name`, `Length`, `FrameRate`, `WrapMode`, `Interpolation:`, `Curves:`, `Events:` |
+| Controller | `.controller` | `Parameters:`, `Layers:` → `States:` / `Transitions:` / `AnyStateTransitions:` |
+| Skeletons | `<Model>.skeletons.yaml` | `Skeletons:` → `Name`, `RootBone:`, `Bones:` (node paths, in weight order), `BindPoseInverses:` |
 
 ```yaml
 # Run.anim
@@ -360,15 +396,63 @@ Events:
   StringParameter: grass
 ```
 
+A state's motion is an embedded clip document — Overcore has no sub-assets to reference — and a condition or a blend
+tree persists its parameter's **name** next to the hash, so the file format never trusts a hash alone:
+
+```yaml
+# Locomotion.controller
+Name: Locomotion
+Parameters:
+- Name: Speed
+  Type: Float
+Layers:
+- Name: Base
+  Weight: 1
+  BlendMode: Override
+  DefaultState: Idle
+  States:
+  - Name: Idle
+    Speed: 1
+    Motion:
+      Clip: { Name: Idle, Length: 1, WrapMode: Loop }
+  - Name: Run
+    Motion:
+      BlendTree:
+        Parameter: Speed
+        Entries:
+        - Threshold: 0.5
+          Clip: { Name: Walk, Length: 0.8, WrapMode: Loop }
+  Transitions:
+  - From: Idle
+    To: Run
+    Duration: 0.25
+    Conditions:
+    - Parameter: Speed
+      Mode: Greater
+      Threshold: 0.1
+```
+
 A clip that came out of a model is written next to it as `<ModelName>@<ClipName>.anim`, so the guid survives the model
 being re-imported. Unity keeps clips as sub-assets of the model; Overcore has no sub-assets, so it writes sibling files
 and reuses their `.meta` guids instead. Re-import overwrites the file and **keeps** the guid — a scene that referenced
 `Run` keeps referencing it.
 
-Object references inside components (bone lists, the Animator's controller) serialize by the scene's own object `Id`,
-which every scene YAML already carries, or by asset guid when the target is a file. That is a new capability for
-`SceneSerializer`, whose property walk today hands every public read/write value straight to YamlDotNet: there is no
-scheme for a reference, so a `Transform` would be written as a structural copy rather than a link.
+Object references inside components serialize as links, never as structural copies (`Scenes/ObjectReferenceResolver.cs`).
+A reference to a scene object — a `GameObject`, a `Transform`, any `Component` — quotes the scene's own object `Id`,
+which every scene YAML already carries. A reference to a file quotes its guid:
+
+```yaml
+Clip:
+  Asset: 8f0c1a2b3c4d5e6f0011223344556677
+  Path: Assets/Hero@Run.anim
+  Type: AnimationClip
+```
+
+`AnimationPlayer.Clip`, `Animator.Controller` and `Animator.Avatar` link their `.anim`/`.controller`/`.avatar` files
+this way — by guid first, by path second, and a missing file resolves to null rather than to a broken value. A clip,
+controller or avatar with no file has no link and is not written; `ModelImporter.WriteAssets` (or
+`AnimationClipAsset.Save` and friends) gives it one. A `Skeleton` is the one structured link: its name and bind-pose
+inverses travel in the scene, and its bone list and root quote object ids.
 
 ## 7. What a script sees
 
@@ -497,8 +581,10 @@ reaches the end, wraps to near zero, and never shows the crossing. And **layers 
 (§4.3) — the mask names human bones, the animator's `Avatar` resolves them to rig paths, and a masked-out bone is
 left exactly as the lower layers put it.
 
-Still not implemented, and named here so it is not mistaken for done: **root motion**, and the `OnAnimatorMove` hook
-that would drive it (§5). The `.controller` file is still only a contract (§6) — controllers live in memory.
+The file formats, the import export and the scene-side links have landed: a scene quotes a `.controller`, `.anim`
+or `.avatar` file by guid and a skeleton's bone list by object id (§6). Blend shapes have landed through the
+engine layer and the Veldrid CPU path (§3.5); what the list above still names as missing is missing: the Veldrid
+side of skinning validation, and morph draws on the OpenGL path.
 
 ### Then: increment 4 — GPU skinning
 
@@ -532,20 +618,20 @@ Three things this increment does **not** do, named so they are not mistaken for 
 
 - **Humanoid retargeting lives in its own layer.** A humanoid clip authored for one skeleton does not fit another,
   so the `Avatar`/muscle-space machinery is contracted in [`avatar.md`](avatar.md) — the description, trait tables,
-  muscle space, retargeting, masks, `.avatar` assets and auto-mapping have landed; root motion and IK have not.
-- **No root motion.** `applyRootMotion` is accepted and ignored; a walk cycle slides on the spot until a script drives
-  the transform.
+  muscle space, retargeting, masks, `.avatar` assets, auto-mapping, root motion and the IK pass have landed.
+- **Root motion's edges are honest** ([`avatar.md`](avatar.md) §9): a loop wrap where the root curve resets shows a
+  one-frame backward delta, and the deltas assume the root bone hangs under the animator's object.
 - **Four influences per vertex.** Extra weights are dropped and re-normalized (§3.2).
 - **No Avatar masks on layers without an `Avatar`.** A mask is human bones; `Animator.Avatar` resolves them to rig
   paths at play time (§4.3). A mask with no avatar drives nothing.
 - **No 2D blend spaces, no sub-state machines, no Entry/Exit nodes, no `StateMachineBehaviour`.** A state cannot run
   code on entry or exit; a script hears about transitions only by polling.
-- **No animation curves on arbitrary properties.** Only `localPosition`, `localRotation` and `localScale`. Unity animates
-  any serialized field; we animate transforms.
-- **No morph targets / blend shapes.** glTF's `targets` and `WEIGHTS_*` are ignored, and the importer records a
-  warning for a clip that tries to animate them rather than skipping the channel silently.
-- **Clips are in memory only.** An import produces them, `ModelAssets` holds them by file and name, and nothing writes
-  them to `.anim` yet (§6).
+- **No animation curves on arbitrary properties.** `localPosition`, `localRotation`, `localScale` and morph weights.
+  Unity animates any serialized field; we animate transforms and blend shapes.
+- **Blend shapes are CPU-side on both backends, and both draw them.** `BlendShapes.Apply` is the shared seam
+  (§3.5); `UpdateBlendShapes` writes the morphed bind pose before the GPU skinning moves it (§3.4), on Veldrid and
+  on OpenGL alike, and a morph-only mesh draws and casts shadows through the static passes. `NORMAL`/`TANGENT` morph
+  deltas are not carried: a target that has them imports with a warning and its position deltas alone.
 - **A material's base colour has nowhere to go without a texture.** The engine's albedo is vertex colour × texture, so a
   file's base colour is carried in the emissive slot when no texture names one. That is a compromise the lighting model
   will outgrow.
@@ -553,9 +639,10 @@ Three things this increment does **not** do, named so they are not mistaken for 
 - **Packed assets** (`Assets.pak`) can carry `.anim`/`.controller`, but a model imported from a pack gets no sibling
   files written — clips for a packed model must be packed alongside it, authored separately.
 - **No frustum culling**, so `UpdateWhenOffscreen` has nothing to skip (§3.3). When culling arrives, it belongs here.
-- **Veldrid skinning is CPU-deformed.** It uses the shared skeleton joint matrices and updates the dynamic vertex buffer,
-  while OpenGL uses the GPU bone palette. Both paths need a real graphics-context run to validate deformation, normals,
-  and animated shadows; source tests alone do not prove the result (§3.4).
+- **Veldrid skinning is GPU-deformed now** (`VeldridSkinShaders`, the palette texture — §3.4): scene, shadow and
+  outline stages share one `SkinMatrix`, pinned to `skin.vert`'s math by the tests. Both backends still need a real
+  graphics-context run to validate deformation, normals, and animated shadows; source tests alone do not prove the
+  result (§3.4).
 - **The shaders are never executed by the tests.** The stride, the column order, the translation and the bind-pose
   identity are all asserted against the packing code and the shader source, but a draw needs a context. That is the one
   part of this layer a green CI run does not prove.
@@ -619,6 +706,18 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ A frame that wrapped fires the events on both sides of the loop | loop dispatch (§2.4) |
 | ✔ A missing handler is logged once, not once per frame | diagnostic economy (§2.4) |
 | … Re-import keeps a clip's guid | asset identity (§6) |
+| ✔ A scene round-trips its clip, controller and avatar by asset guid, and re-save keeps the guids | scene-side asset links (§6) |
+| ✔ A skeleton's bone list round-trips by object id, bound to the loaded hierarchy | scene-side asset links (§6) |
+| ✔ A link whose file is missing resolves to null; a value with no file is not written | scene-side asset links (§6) |
+| ✔ A morph vertex lands at base + Σ weight × delta, fractions exactly as written | the deformation seam (§3.5) |
+| ✔ A clip's blend-shape curve round-trips its `Target` and drives the pose channel | §2, §6 |
+| ✔ The importer reads `targets`, `weights` and `extras.targetNames`, and animates `weights` channels | §3.5 |
+| ✔ A morph-only mesh imports as a `SkinnedMesh` with no skeleton and its initial weights | §3.5 |
+| ✔ The Veldrid skinning stages share one `SkinMatrix`, and it is still `skin.vert`'s math | the one implementation (§3.4) |
+| ✔ The Veldrid stages read `bone * 3`, reassemble the columns, and reconstruct `(0, 0, 0, 1)` | the CPU/GPU contract on the Veldrid side (§3.4) |
+| ✔ The bones sit at Veldrid locations 5 and 6, one past the two UV sets | the Veldrid vertex layout (§3.4) |
+| ✔ The morphed bind pose uploads on both backends, and returns when the morphs go away | the buffer contract (§3.5) |
+| ✔ A morph-only mesh draws and casts shadows through the static passes | the pass split (§3.5) |
 
 ## 11. Where the code lives
 
@@ -644,6 +743,9 @@ today (`✔`) and what the remaining increments add (`…`):
 | … Controller asset (YAML) | `src/Overcore/Scenes/SceneSerializer.cs`, `SceneLoader.cs` |
 | ✔ The palette packing — texel stride, column order, identity fill | `src/Overcore/Animation/BonePalette.cs` |
 | ✔ The bone texture and its upload | `src/Overcore/Rendering/OpenTK/OpenGLBoneTexture.cs` |
+| ✔ The Veldrid skinning stages (scene, shadow, outline) | `src/Overcore/Rendering/VeldridSkinShaders.cs` |
+| ✔ The Veldrid palette texture, the morphed-vertex upload, the bone resource set | `src/Overcore/Rendering/VeldridMeshRendererData.cs` |
+| ✔ The OpenGL morphed-vertex upload, forwarded by the skinned data | `src/Overcore/Rendering/OpenTK/OpenGLMeshRendererData.cs`, `OpenGLSkinnedMeshData.cs` |
 | ✔ Skinned draw state, palette rebuilt only when the pose moved | `src/Overcore/Rendering/OpenTK/OpenGLSkinnedMeshData.cs` |
 | ✔ The skinning shaders | `src/OvercoreEditor/EditorResources/Shaders/skin.vert`, `skin.frag` |
 | ✔ The static-then-skinned passes | `src/Overcore/Rendering/OpenTK/OpenGLSceneRenderer.cs` |

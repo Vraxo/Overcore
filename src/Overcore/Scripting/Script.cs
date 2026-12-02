@@ -1,4 +1,4 @@
-﻿using Overcore.Core;
+using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Utils;
 using System.Collections;
@@ -81,6 +81,22 @@ public abstract class Script : Component
 
     /// <summary>Runs once per frame, after every <see cref="Update"/> and every coroutine has had its turn.</summary>
     public virtual void LateUpdate() { }
+
+    /// <summary>
+    /// Runs every frame an animator with <c>ApplyRootMotion</c> on has evaluated, before the animator writes its
+    /// pose. The frame's root motion is on <c>Animator.DeltaPosition</c>/<c>Animator.DeltaRotation</c>; the script
+    /// decides what happens to it — a <c>CharacterController.Move</c>, a transform nudge, or nothing at all.
+    /// Implementing this hook also turns off the animator's default of moving its own object by the delta.
+    /// </summary>
+    public virtual void OnAnimatorMove() { }
+
+    /// <summary>
+    /// Runs every frame per controller layer, after <see cref="OnAnimatorMove"/> and before the pose is written:
+    /// the hook §8's IK solvers run behind. Set goals with the animator's <c>SetIKPosition</c> family; until the
+    /// solvers land, the goals are recorded and read back, and nothing chases them.
+    /// </summary>
+    /// <param name="layerIndex">Which controller layer is being solved, in order.</param>
+    public virtual void OnAnimatorIK(int layerIndex) { }
 
     /// <summary>Runs when a CharacterController on this object touches a collider while moving.</summary>
     /// <param name="hit">The controller's contact with the touched collider.</param>

@@ -51,6 +51,12 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("NavMeshSurface", CreateAndPopulateComponent<NavMeshSurface>);
         sceneLoader.RegisterComponentFactory("NavMeshAgent", CreateAndPopulateComponent<NavMeshAgent>);
         sceneLoader.RegisterComponentFactory("NavMeshObstacle", CreateAndPopulateComponent<NavMeshObstacle>);
+
+        // The animation layer: these carry references the deferred pass resolves (a clip/controller/avatar by
+        // asset guid, a skeleton's bones by object id), so they load as ordinary generic components.
+        sceneLoader.RegisterComponentFactory("AnimationPlayer", CreateAndPopulateComponent<AnimationPlayer>);
+        sceneLoader.RegisterComponentFactory("Animator", CreateAndPopulateComponent<Animator>);
+        sceneLoader.RegisterComponentFactory("SkinnedMesh", CreateAndPopulateComponent<SkinnedMesh>);
     }
 
     private static MeshRenderer? CreateMeshRendererComponent(object properties, IResourceManager resourceManager)

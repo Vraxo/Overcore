@@ -287,6 +287,61 @@ public class MuscleSpaceTests
         outOfRange.Should().Throw<ArgumentOutOfRangeException>();
     }
 
+    [Fact]
+    public void Extract_FillsTheRootMotionDeltas()
+    {
+        // §7: the root-motion bone's travel rides the delta fields — measured from its T-pose, in the T-pose's
+        // frame, so a turn means the same thing on any rig.
+        HumanDescription description = HumanoidFixtures.StraightRig();
+        Quaternion hipsT = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.5f);
+        description.Skeleton.Find(bone => bone.Name == "Hips")!.Rotation = hipsT;
+        Avatar avatar = HumanoidFixtures.BuildAvatar(description);
+
+        Quaternion facing = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.3f);
+        AnimationPose pose = new();
+        pose.Set("Hips", new Vector3(0.25f, 1.4f, -0.1f), MuscleSpace.Compose(hipsT, facing), Vector3.One);
+
+        HumanPose human = new();
+        MuscleSpace.Extract(pose, avatar, human);
+
+        human.DeltaPosition.X.Should().BeApproximately(0.25f, 1e-5f);
+        human.DeltaPosition.Y.Should().BeApproximately(0.4f, 1e-5f);
+        human.DeltaPosition.Z.Should().BeApproximately(-0.1f, 1e-5f);
+        QuaternionDotClose(human.DeltaRotation, facing);
+    }
+
+    [Fact]
+    public void Extract_LeavesTheDeltasAtTheirIdentity_WhenThePoseDrivesNoRoot()
+    {
+        Avatar avatar = HumanoidFixtures.BuildAvatar(HumanoidFixtures.StraightRig());
+
+        HumanPose human = new();
+        MuscleSpace.Extract(new AnimationPose(), avatar, human);
+
+        human.DeltaPosition.Should().Be(Vector3.Zero);
+        human.DeltaRotation.Should().Be(Quaternion.Identity);
+    }
+
+    [Fact]
+    public void Apply_WritesTheRootTranslation_OnlyWhenTheDescriptionCallsItADof()
+    {
+        HumanDescription description = HumanoidFixtures.StraightRig();
+        Avatar avatar = HumanoidFixtures.BuildAvatar(description);
+
+        HumanPose human = new();
+        human.DeltaPosition = new Vector3(0f, 0f, 0.5f);
+
+        // Default: the translation is root motion's business, and apply leaves positions alone.
+        AnimationPose pose = new();
+        MuscleSpace.Apply(human, avatar, pose);
+        pose.GetPosition("Hips").Should().Be(Vector3.Zero);
+
+        // HasTranslationDoF: muscle space carries the hips translation, and it lands T-pose-relative.
+        description.HasTranslationDoF = true;
+        MuscleSpace.Apply(human, avatar, pose);
+        pose.GetPosition("Hips").Should().Be(new Vector3(0f, 1f, 0.5f));
+    }
+
     private static void QuaternionDotClose(Quaternion actual, Quaternion expected)
     {
         MathF.Abs(Quaternion.Dot(actual, expected)).Should().BeApproximately(1f, 1e-4f);

@@ -15,9 +15,27 @@ using Material = Overcore.Core.Material;
 
 namespace Overcore.Rendering;
 
+/// <summary>
+/// The humanoid reading of one imported skeleton (docs/avatar.md §6): the T-pose rows the auto-mapper saw —
+/// every joint named by its node path, posed by its imported local transform — and the human description it
+/// proposed from the names. A proposal is a starting point; the inspector's mapping editor corrects it.
+/// </summary>
+/// <param name="SkeletonName">The skin's skeleton this reading is for.</param>
+/// <param name="TPose">The joints as T-pose rows, named by node path.</param>
+/// <param name="Description">The mapping <see cref="HumanoidAutoMapper"/> proposed from the names.</param>
+public sealed record ImportedHumanoid(
+    string SkeletonName,
+    IReadOnlyList<SkeletonBone> TPose,
+    HumanDescription Description)
+{
+    /// <summary>Builds the avatar this proposal describes — the mapping editor's corrections included.</summary>
+    public AvatarBuildResult BuildAvatar(string name) => Avatar.BuildHumanAvatar(Description, name);
+}
+
 /// <summary>One imported object: the handle a caller needs to place, and to link, what the file described.</summary>
 /// <param name="GameObject">The object built for a glTF node.</param>
 /// <param name="Node">Its array index in the file's <c>nodes</c>, for diagnostics.</param>
+
 public readonly record struct ImportedObject(GameObject GameObject, int Node);
 
 /// <summary>
@@ -53,6 +71,12 @@ public sealed class ImportedModel
 
     /// <summary>Objects built but not reachable from a root — a skin joint the file's scene never lists.</summary>
     public List<GameObject> Orphans { get; } = [];
+
+    /// <summary>
+    /// The humanoid auto-mapping proposed for each skinned skeleton, in the file's skin order (docs/avatar.md
+    /// §6): what the joints' names said, ready for the inspector's mapping editor to correct.
+    /// </summary>
+    public List<ImportedHumanoid> HumanoidProposals { get; } = [];
 
     /// <summary>Why parts of the file were skipped, one readable line each. Empty when the import was complete.</summary>
     public List<string> Warnings { get; } = [];
@@ -152,7 +176,99 @@ public static class ModelImporter
 
         ImportClips(model, result);
 
+        ProposeHumanoids(result);
+
         return result;
+    }
+
+    /// <summary>
+    /// Writes what the import found as assets next to the model (docs/animation.md §6): the
+    /// <c>&lt;Model&gt;.skeletons.yaml</c> skeleton export, then one <c>&lt;Model&gt;@&lt;Clip&gt;.anim</c> per
+    /// clip. Re-import overwrites the files and keeps their <c>.meta</c> guids, so a scene that referenced a clip
+    /// keeps referencing it.
+    /// </summary>
+    /// <returns>The files written, in order: the skeletons file first, then the clips by name.</returns>
+    public static IReadOnlyList<string> WriteAssets(ImportedModel model, string modelPath)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        ArgumentException.ThrowIfNullOrWhiteSpace(modelPath);
+
+        List<string> written = [];
+        string directory = Path.GetDirectoryName(modelPath) ?? string.Empty;
+        string baseName = Path.GetFileNameWithoutExtension(modelPath);
+        Dictionary<GameObject, string> paths = InvertPaths(model);
+
+        List<SkeletonData> skeletons = [];
+
+        foreach ((string _, Skeleton skeleton) in model.Skeletons)
+        {
+            if (skeleton.BoneCount == 0)
+            {
+                continue;
+            }
+
+            skeletons.Add(SkeletonData.From(skeleton, bone => paths.GetValueOrDefault(bone) ?? bone.Name));
+        }
+
+        string skeletonsPath = Path.Combine(directory, baseName + ".skeletons.yaml");
+        SkeletonAsset.Save(skeletonsPath, skeletons);
+        written.Add(skeletonsPath);
+
+        foreach ((string _, AnimationClip clip) in model.Clips)
+        {
+            string clipPath = Path.Combine(directory, baseName + "@" + clip.Name + ".anim");
+            AnimationClipAsset.Save(clipPath, clip);
+            written.Add(clipPath);
+        }
+
+        return written;
+    }
+
+    /// <summary>The node path each imported object was built at.</summary>
+    private static Dictionary<GameObject, string> InvertPaths(ImportedModel result)
+    {
+        Dictionary<GameObject, string> paths = [];
+
+        foreach ((string path, ImportedObject imported) in result.ObjectsByPath)
+        {
+            paths[imported.GameObject] = path;
+        }
+
+        return paths;
+    }
+
+    /// <summary>
+    /// Auto-maps every skinned skeleton to a human description from its joints' names (docs/avatar.md §6). The
+    /// proposal lands on the result whether or not it validates, so the inspector's mapping editor always has a
+    /// starting point to correct — Unity's Configure step, minus the ceremony.
+    /// </summary>
+    private static void ProposeHumanoids(ImportedModel result)
+    {
+        Dictionary<GameObject, string> paths = InvertPaths(result);
+
+        foreach ((string name, Skeleton skeleton) in result.Skeletons)
+        {
+            if (skeleton.BoneCount == 0)
+            {
+                continue;
+            }
+
+            // The rows are named by node path — that is the addressing the avatar resolves bones by — and posed
+            // by the imported local transforms, which is the rig's T-pose as the file exported it.
+            List<SkeletonBone> rows = new(skeleton.BoneCount);
+
+            foreach (GameObject bone in skeleton.Bones)
+            {
+                rows.Add(new SkeletonBone
+                {
+                    Name = paths.TryGetValue(bone, out string? path) ? path : bone.Name,
+                    Position = bone.Transform.Position,
+                    Rotation = bone.Transform.Rotation,
+                });
+            }
+
+            result.HumanoidProposals.Add(new ImportedHumanoid(name, rows, HumanoidAutoMapper.Propose(rows)));
+        }
     }
 
     /// <summary>
@@ -441,6 +557,26 @@ public static class ModelImporter
         {
             gameObject.AddComponent(new SkinnedMesh(skeleton));
         }
+
+        // Blend shapes ride the same component, bones or no bones: a morph-only mesh is a SkinnedMesh with no
+        // skeleton, and its weights start where the file left them (glTF `weights`).
+        if (mesh.MorphTargets.Count > 0)
+        {
+            SkinnedMesh? skinned = gameObject.GetComponent<SkinnedMesh>();
+
+            if (skinned is null)
+            {
+                skinned = new SkinnedMesh();
+                gameObject.AddComponent(skinned);
+            }
+
+            IReadOnlyList<float> initialWeights = node.Mesh.MorphWeights;
+
+            for (int index = 0; index < mesh.MorphTargets.Count; index++)
+            {
+                skinned.SetBlendShapeWeight(index, index < initialWeights.Count ? initialWeights[index] : 0f);
+            }
+        }
     }
 
     /// <summary>
@@ -455,6 +591,16 @@ public static class ModelImporter
         List<uint> indices = [];
         List<MeshSubmesh> submeshes = [];
         int primitiveIndex = 0;
+
+        // Morph targets weld like the vertices do: one delta list per target, appended per primitive with zero
+        // padding wherever a primitive does not carry that target.
+        string[] targetNames = MorphTargetNames(gltfMesh);
+        List<Vector3>[] targetDeltas = new List<Vector3>[targetNames.Length];
+
+        for (int target = 0; target < targetDeltas.Length; target++)
+        {
+            targetDeltas[target] = [];
+        }
 
         foreach (MeshPrimitive primitive in gltfMesh.Primitives)
         {
@@ -478,6 +624,44 @@ public static class ModelImporter
 
             IList<Vector4>? jointWeights = primitive.GetVertexAccessor("WEIGHTS_0")?.AsVector4Array();
             IList<Vector4>? jointIndices = primitive.GetVertexAccessor("JOINTS_0")?.AsVector4Array();
+
+            // This primitive's morph deltas, in its own vertex order; appended to the welded lists below.
+            List<Vector3>[] primitiveDeltas = new List<Vector3>[targetDeltas.Length];
+
+            for (int target = 0; target < primitiveDeltas.Length; target++)
+            {
+                primitiveDeltas[target] = new List<Vector3>(positions.Count);
+
+                if (target < primitive.MorphTargetsCount
+                    && primitive.GetMorphTargetAccessors(target).TryGetValue("POSITION", out Accessor? deltaAccessor)
+                    && deltaAccessor is not null)
+                {
+                    IList<Vector3> deltas = deltaAccessor.AsVector3Array();
+
+                    for (int vertexIndex = 0; vertexIndex < positions.Count; vertexIndex++)
+                    {
+                        primitiveDeltas[target].Add(vertexIndex < deltas.Count ? deltas[vertexIndex] : Vector3.Zero);
+                    }
+                }
+                else
+                {
+                    for (int vertexIndex = 0; vertexIndex < positions.Count; vertexIndex++)
+                    {
+                        primitiveDeltas[target].Add(Vector3.Zero);
+                    }
+                }
+
+                if (target < primitive.MorphTargetsCount)
+                {
+                    IReadOnlyDictionary<string, Accessor> accessors = primitive.GetMorphTargetAccessors(target);
+
+                    if (accessors.ContainsKey("NORMAL") || accessors.ContainsKey("TANGENT"))
+                    {
+                        result?.Warnings.Add(
+                            $"Mesh '{gltfMesh.Name}' morph target '{targetNames[target]}' has NORMAL/TANGENT deltas; only its POSITION deltas are imported.");
+                    }
+                }
+            }
 
             uint baseVertex = (uint)vertices.Count;
             int indexStart = indices.Count;
@@ -522,9 +706,21 @@ public static class ModelImporter
             int indexCount = indices.Count - indexStart;
             if (indexCount > 0)
                 submeshes.Add(new MeshSubmesh(indexStart, indexCount, materialIndex));
+
+            for (int target = 0; target < targetDeltas.Length; target++)
+            {
+                targetDeltas[target].AddRange(primitiveDeltas[target]);
+            }
         }
 
-        return new Components.Mesh(vertices.ToArray(), indices.ToArray(), submeshes);
+        Components.Mesh imported = new(vertices.ToArray(), indices.ToArray(), submeshes);
+
+        for (int target = 0; target < targetNames.Length; target++)
+        {
+            imported.AddMorphTarget(new MorphTarget(targetNames[target], targetDeltas[target].ToArray()));
+        }
+
+        return imported;
     }
 
     /// <summary>
@@ -806,7 +1002,7 @@ public static class ModelImporter
 
                 if (channel.TargetNodePath == PropertyPath.weights)
                 {
-                    result.Warnings.Add($"Clip '{name}' animates morph weights on '{bonePath}'; morph targets are not supported.");
+                    AddMorphCurves(channel, bonePath, target, clip, result, name);
                     continue;
                 }
 
@@ -819,10 +1015,119 @@ public static class ModelImporter
             }
 
             // Length is the last key of the longest curve the clip actually took. A channel whose keys went nowhere
-            // (a morph target, a node the scene lacks) must not stretch the clip past its content.
+            // (a node the scene lacks) must not stretch the clip past its content.
             clip.Length = MathF.Max(clip.Length, 0f);
             result.Clips[name] = clip;
         }
+    }
+
+    /// <summary>One curve per morph target from a glTF <c>weights</c> channel: each key carries every weight.</summary>
+    private static void AddMorphCurves(
+        AnimationChannel channel,
+        string bonePath,
+        Node target,
+        AnimationClip clip,
+        ImportedModel result,
+        string clipName)
+    {
+        if (target.Mesh is null)
+        {
+            result.Warnings.Add($"Clip '{clipName}' animates morph weights on '{bonePath}', whose node has no mesh.");
+            return;
+        }
+
+        if (channel.GetMorphSampler() is not { } sampler)
+        {
+            result.Warnings.Add(
+                $"Clip '{clipName}' animates morph weights on '{bonePath}' with a sparse sampler, which is not supported.");
+            return;
+        }
+
+        string[] names = MorphTargetNames(target.Mesh);
+        AnimationInterpolation interpolation = InterpolationOf(sampler.InterpolationMode);
+        AnimationCurve[] curves = new AnimationCurve[names.Length];
+
+        for (int index = 0; index < names.Length; index++)
+        {
+            curves[index] = new AnimationCurve(bonePath, AnimationProperty.BlendShape, AnimationAxis.X, names[index])
+            {
+                Interpolation = interpolation
+            };
+        }
+
+        if (sampler.InterpolationMode == AnimationInterpolationMode.CUBICSPLINE)
+        {
+            foreach ((float time, (float[] tangentIn, float[] value, float[] tangentOut)) in sampler.GetCubicKeys())
+            {
+                for (int index = 0; index < curves.Length && index < value.Length; index++)
+                {
+                    curves[index].AddKey(new AnimationKey(
+                        time,
+                        value[index],
+                        index < tangentIn.Length ? tangentIn[index] : 0f,
+                        index < tangentOut.Length ? tangentOut[index] : 0f));
+                }
+            }
+        }
+        else
+        {
+            foreach ((float time, float[] value) in sampler.GetLinearKeys())
+            {
+                for (int index = 0; index < curves.Length && index < value.Length; index++)
+                {
+                    curves[index].AddKey(time, value[index]);
+                }
+            }
+        }
+
+        foreach (AnimationCurve curve in curves)
+        {
+            if (curve.Keys.Count > 0)
+            {
+                clip.AddCurve(curve);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The morph-target names a mesh declares — glTF's <c>extras.targetNames</c> convention — or <c>Target N</c>
+    /// when the file named none. Names are identity for animation and the inspector, not order: the weight index
+    /// is what binds a curve to a target.
+    /// </summary>
+    private static string[] MorphTargetNames(SharpGLTF.Schema2.Mesh gltfMesh)
+    {
+        int count = 0;
+
+        foreach (MeshPrimitive primitive in gltfMesh.Primitives)
+        {
+            count = Math.Max(count, primitive.MorphTargetsCount);
+        }
+
+        string[] names = new string[count];
+
+        if (gltfMesh.Extras is System.Text.Json.Nodes.JsonObject extras
+            && extras.TryGetPropertyValue("targetNames", out System.Text.Json.Nodes.JsonNode? namesNode)
+            && namesNode is System.Text.Json.Nodes.JsonArray namesArray)
+        {
+            for (int index = 0; index < count && index < namesArray.Count; index++)
+            {
+                try
+                {
+                    names[index] = namesArray[index]?.GetValue<string>() ?? $"Target {index}";
+                }
+                catch (InvalidOperationException)
+                {
+                    names[index] = $"Target {index}";
+                }
+            }
+        }
+
+        for (int index = 0; index < count; index++)
+        {
+            names[index] ??= $"Target {index}";
+        }
+
+        return names;
     }
 
     /// <summary>Copies one channel's keys into the clip as per-axis curves.</summary>

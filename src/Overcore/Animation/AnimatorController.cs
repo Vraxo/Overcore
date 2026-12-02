@@ -459,6 +459,15 @@ public class AnimatorController
 
     public string Name { get; set; }
 
+    /// <summary>
+    /// The guid of the <c>.controller</c> asset this controller was loaded from (or saved to), or empty for one
+    /// with no file. A scene links an Animator's controller by this guid — see <c>docs/animation.md</c> §6.
+    /// </summary>
+    public string AssetGuid { get; set; } = string.Empty;
+
+    /// <summary>Where the <c>.controller</c> file lives, as the writer knew it; empty for a controller with no file.</summary>
+    public string AssetPath { get; set; } = string.Empty;
+
     public IReadOnlyList<AnimatorLayer> Layers => _layers;
 
     private readonly List<AnimatorLayer> _layers = [];

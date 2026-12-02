@@ -1,12 +1,12 @@
 # Avatar & Humanoid Retargeting
 
-> **Status: increments 1, 2 and 3 have landed.** The humanoid description (`HumanDescription`, `HumanBone`,
+> **Status: increments 1–4 have landed.** The humanoid description (`HumanDescription`, `HumanBone`,
 > `HumanLimit`, `SkeletonBone`), the trait tables (`HumanBodyBones`, `HumanTrait` — 55 bones, 55 muscles),
 > `Avatar.BuildHumanAvatar` with its validation, muscle space (`HumanPose`, `MuscleAxes`, `MuscleSpace` — the
-> extract/apply round trip), and retargeting (`Retargeter`, `AvatarMask`, `HumanoidAutoMapper`, `AvatarAsset`) all
-> exist and are pinned by tests. Everything from §7 on is the contract the next
-> increments follow — retargeting (§6), root motion (§7), IK (§8) — and none of it is implemented yet. §9 says so
-> again, in one list.
+> extract/apply round trip), retargeting (`Retargeter`, `AvatarMask`, `HumanoidAutoMapper`, `AvatarAsset`),
+> root motion (`ApplyRootMotion`, `OnAnimatorMove`/`OnAnimatorIK`, the delta channel), and the IK pass
+> (`TwoBoneIK`, `TwistDistribution`, foot planting, motion warping) all exist and are pinned by tests. §9 says
+> what remains honest, in one list.
 
 [`animation.md`](animation.md) §9 names this layer the largest omission in the engine: **a humanoid clip authored for
 one skeleton does not fit another.** The four animation increments rebuilt Unity's clip model, pose blending, state
@@ -59,7 +59,7 @@ validation rule below is a string comparison a test can make.
 | `ArmStretch` | `float` | `0.05` | Bend compensation, §8. Reserved until then. |
 | `LegStretch` | `float` | `0.05` | Bend compensation, §8. Reserved until then. |
 | `FeetSpacing` | `float` | `0` | Foot separation correction, §8. Reserved until then. |
-| `HasTranslationDoF` | `bool` | `false` | Whether the root carries translation DoF, §7. Reserved until then. |
+| `HasTranslationDoF` | `bool` | `false` | Whether the hips translation is muscle space's own DoF (§7) or root motion's. |
 | `RootMotionBoneName` | `string` | `""` | The skeleton bone root motion is extracted from — normally the hips. |
 
 `HumanBone` is one mapping row; `SkeletonBone` is one T-pose row; `HumanLimit` is a bone's DoF range in muscle units:
@@ -203,7 +203,7 @@ The conversion is pure functions over a pose and an avatar — no renderer, no s
 the whole layer is measured by. The tests measure it exactly.
 
 - **`HumanPose`** — the 55 muscle values, plus `DeltaPosition`/`DeltaRotation` (the root motion §7 extracts with
-  them; extract clears them today). A muscle value is **quarter-turns**: `0` is the T-pose and `1` is a
+  them; extract fills them from the root-motion bone). A muscle value is **quarter-turns**: `0` is the T-pose and `1` is a
   right-handed 90° rotation about the DoF's axis, clamped to `Avatar.GetMuscleRange`. Mecanim's muscle→angle
   mapping is an internal normalization with no public table; ours is exact, documented and invertible.
 - **`MuscleAxes`** — per mapped bone, a right-handed orthonormal frame in the bone's T-pose local space, derived
@@ -263,21 +263,28 @@ the whole layer is measured by. The tests measure it exactly.
 - **Honest specifics.** The hips carry zero muscles, so their motion transfers T-pose-relative — the bob keeps its
   source amplitude until §7's root motion scales it. Zero-muscle bones the retargeter cannot transfer (fingers)
   stay at the target's T-pose. Re-sampling flattens interpolation: retargeted keys are linear. The inspector's
-  mapping editor is still ahead; a `.avatar` is corrected by editing its YAML today.
+  mapping editor landed with increment 6 — the importer proposes on glTF import, the inspector corrects.
 
-## 7. Root motion — increment 4
+## 7. Root motion — increment 4 (landed)
 
-`applyRootMotion` is accepted and ignored today (`animation.md` §9). This increment is where it stops being ignored:
+`applyRootMotion` stopped being ignored: `Animator.ApplyRootMotion` (Unity's `applyRootMotion`) turns the channel on,
+and everything below is what it does.
 
-- The hips' translation and body-facing rotation are extracted per frame into `HumanPose.DeltaPosition`/
-  `DeltaRotation` instead of sliding the root (a walk cycle that slides on the spot is the current, documented
-  failure).
-- **`OnAnimatorMove`** on scripts — `animation.md` §5 already reserves the hook — decides what happens to the delta:
-  consume it on a `CharacterController`, on a `Transform`, or not at all. `Animator.deltaPosition`/
-  `deltaRotation` are readable either way, exactly as in Unity.
-- **`OnAnimatorIK`** is the hook §8's solvers run behind, so the API shape lands here even though the solvers do not.
-- `HasTranslationDoF` stops being reserved: it is whether the description's muscle space carries hips translation
-  as DoF or leaves it to the root curves.
+- **The delta channel.** The hips' translation and body-facing rotation are extracted per frame into
+  `HumanPose.DeltaPosition`/`DeltaRotation` — the root-motion bone's offset from its T-pose, in the T-pose's frame —
+  instead of sliding the root. `MuscleSpace.Extract` fills the fields, the retargeter re-keys them T-pose-relative
+  onto the target's root-motion bone, and the animator turns consecutive frames into per-frame movement
+  (`Animator.DeltaPosition`/`DeltaRotation`, Unity's `deltaPosition`/`deltaRotation`). With the channel on, the
+  root-motion bone keeps the pose the frame started from: a walk cycle travels instead of sliding the skeleton.
+- **`OnAnimatorMove`** on scripts (`Script.OnAnimatorMove`) decides what happens to the delta: consume it on a
+  `CharacterController`, on a `Transform`, or not at all. `Animator.DeltaPosition`/`DeltaRotation` are readable
+  either way. With no script implementing the hook, the delta moves the animator's own object — Unity's default.
+- **`OnAnimatorIK`** is the hook §8's solvers run behind: `Script.OnAnimatorIK(int layerIndex)` fires per controller
+  layer every frame, and the `AvatarIKGoal`/`AvatarIKHint` API (`SetIKPosition`, `SetIKRotation`, the weights, the
+  hints) lands with it. The goals are recorded and readable; §8's pass makes them chase.
+- **`HasTranslationDoF`** is no longer reserved: it says whether the hips translation is muscle space's own DoF —
+  extracted and applied T-pose-relative, staying on the skeleton — or root motion's, riding the delta channel to
+  move the object. The body-facing rotation is root motion either way.
 
 ## 8. IK and where we beat Unity — increment 5
 
@@ -294,16 +301,30 @@ not a boast here but a checklist:
   forearm's twist muscle splits between forearm and hand, so a wrist does not turn inside-out when the elbow
   rotates. `ArmStretch`/`LegStretch` compensate bent limbs; `FeetSpacing` separates feet.
 
+**Landed (increment 5).** The pass runs inside `Animator.Advance`, after `OnAnimatorIK` has fired and the frame's
+pose is on the bones, before the events fire: planted feet first (`Animator.PlantFoot`/`UnplantFoot` — the ground
+is raycast at plant time and the pelvis drops with the terrain), then each weighted goal through its two-bone
+chain (`TwoBoneIK.Solve` — the pole hint steers the bend plane, `ArmStretch`/`LegStretch` the reach), the end
+bones' goal rotations, the twist split (`TwistDistribution.Split` — T-pose-relative roll about the limb line,
+hands the fraction to the next bone without moving anything on the line), and `FeetSpacing` last. Motion warping
+is the delta channel's own overlay (`Animator.WarpRootMotion`/`ClearMotionWarp`): each frame's delivered
+translation becomes the straight line to the target, prorated over the window, landing exactly as it closes.
+
 ## 9. Honest gaps
 
-- **Increments 1–3 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets
-  and auto-mapping.** No root motion, no IK. §7–§8 are a contract, not a status.
+- **Increments 1–12 have landed: the description, the tables, muscle space, retargeting, masks, `.avatar` assets,
+  auto-mapping, root motion, the IK pass, the importer/editor wiring, the `.controller`/`.anim`/`.skeletons.yaml`
+  files, the scene-side asset links, morph targets/blend shapes, Veldrid GPU skinning (scene, shadow and
+  outline stages over the shared palette texture), and the OpenGL blend-shape buffer update — both backends draw
+  morphs now, and a morph-only mesh draws and casts shadows through the static passes.** §8 is a status now, not
+  just a contract.
 - **Muscle values are Overcore's quarter-turn unit**, not Mecanim's internal muscle normalization — deliberate:
   the mapping is documented and invertible where Mecanim's is opaque. A clip muscle-mapped on one machine means
   the same angles on another.
-- **`.avatar` files round-trip through `AvatarAsset`, and that is all that touches them.** Nothing imports them
-  from DCC tools, `ModelImporter` does not auto-map on glTF import, and no inspector edits them — a mapping is
-  corrected by editing the YAML until the editor side exists.
+- **`.avatar` files round-trip through `AvatarAsset`, and two things touch them now.** `ModelImporter` proposes a
+  mapping on glTF import and the inspector's mapping editor corrects, validates and re-saves it (increment 6).
+  What remains honest: DCC formats beyond glTF are out of scope, the mapping table carries no undo, and an
+  imported proposal is a name-guess the rules check — not a T-pose analysis.
 - **The trait tables are pinned by our tests, not by a Unity install.** Bone names, muscle names, counts and
   ordering follow `UnityEngine.HumanTrait`'s public API; the default muscle ranges (§3) are Overcore's table —
   correct in shape (one-way joints `[0, 1]`), not claimed byte-identical to Unity's internal limits. A per-avatar
@@ -313,12 +334,19 @@ not a boast here but a checklist:
 - **`HumanName` is an enum, not Unity's strings.** YAML writes the enum name (`LeftThumbProximal`); the spaced
   Unity spelling (`"Left Thumb Proximal"`) lives in `HumanTrait.GetBoneName`/`TryGetBone` for importer interop. A
   file written by hand with Unity's spelling for a finger bone does not parse until the asset reader maps it.
-- **The twist/stretch/spacing/DoF fields are accepted and ignored** until §7–§8.
-- **The retargeter's stopgaps, said plainly**: the hips' motion transfers T-pose-relative and keeps the source's
-  bob amplitude until §7 (the base height is the target's, so the feet do not sink — but a giant retargeting a
-  child's hop hops like a giant); zero-muscle bones (fingers) stay at the target's T-pose; and re-sampled keys are
-  linear even when the source was cubic. Quaternion sign continuity is enforced between output keys so evaluation
-  never slerps the long way.
+- **The twist/stretch/spacing fields are live** (`HasTranslationDoF` landed with §7; the twist fields and
+  `FeetSpacing` with §8) — and so are §8's honest edges: IK runs on two-bone chains only (hips, spine and fingers
+  have no goal); `ArmStretch`/`LegStretch` grow the chain's bones rather than lengthening a lattice; a planted
+  foot holds its ground point but the ankle does not pitch to the slope's normal; and motion warping steers the
+  translation channel only — a clip's body-facing turn passes through.
+- **The retargeter's limits, said plainly**: zero-muscle bones (fingers) stay at the target's T-pose; re-sampled
+  keys are linear even when the source was cubic; and the root-motion channel keeps the source's bob amplitude
+  (the base height is the target's, so the feet do not sink — but a giant retargeting a child's hop hops like a
+  giant). Quaternion sign continuity is enforced between output keys so evaluation never slerps the long way.
+- **Root motion's honest edges**: a loop wrap where the root curve resets shows a one-frame backward delta (the
+  raw difference is reported; wrap compensation is not); the deltas are measured in the root-motion bone's parent
+  space, and the no-script default moves the animator's object on that same assumption (the standard rig — the
+  root bone directly under the animator — and deeper nesting applies the turn in the wrong frame).
 
 ## 10. What the tests pin
 
@@ -359,6 +387,22 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ Auto-mapping reads Mixamo/Biped prefixes, Unreal ordinals and side markers; a bare "Arm" maps to neither arm | `HumanoidAutoMapper` (§6) |
 | ✔ An auto-mapped Mixamo rig builds a valid avatar | the guess passes the check (§6) |
 | ✔ `.avatar` YAML round-trips a description — custom limits included — and writes its `.meta` | `AvatarAsset` (§6) |
+| ✔ Extract fills the root deltas T-pose-relative; a pose with no root keeps their identity | the §7 carrier |
+| ✔ `HasTranslationDoF` routes the hips translation to the skeleton; the default routes it to the root | the §7 channel split |
+| ✔ A root-motion walk moves the object and leaves the hips bone still — and off, still slides | the §7 fix, and the opt-out |
+| ✔ A script's `OnAnimatorMove` owns the delta; without one the animator moves its object | Unity's dispatch rule (§7) |
+| ✔ The body-facing turn lands on the object's facing | the §7 rotation channel |
+| ✔ `OnAnimatorIK` fires per layer and the goal/hint API round-trips and clamps | the §8 hook shape (§7) |
+| ✔ A weighted goal pulls its limb to its world target; half weight lands halfway between clip and goal | the §8 two-bone pass |
+| ✔ The solver keeps the bones' lengths on the way and stretches only within the budget | `TwoBoneIK` (§8) |
+| ✔ The twist split reads a quarter turn as a signed roll, composes back to its input, and keeps the aim out | `TwistDistribution` (§8) |
+| ✔ The twist fields hand the limb roll down the bones exactly | twist distribution on the rig (§8) |
+| ✔ A planted foot holds its ground point while the pelvis drops to the terrain; unplanted, the clip drives it | foot planting (§8) |
+| ✔ `FeetSpacing` separates the feet along the pelvis | the §8 field, live |
+| ✔ Motion warping lands the root exactly on its target as the window closes | the §8 overlay |
+| ✔ An imported Mixamo-style rig comes back with its mapping proposed — rows named by node path — and building | import auto-mapping (§6) |
+| ✔ Gibberish joint names propose nothing to map, and the proposal says so by failing the rules | the honest partial (§6) |
+| ✔ The mapping editor assigns, clears, auto-maps, validates, saves and reads back | `AvatarMappingEditor` (§6) |
 
 ## 11. Where the code lives
 
@@ -377,9 +421,23 @@ Everything here is deterministic table-and-string arithmetic, so the assertions 
 | ✔ `AvatarMask` — human-bone layer gates | `src/Overcore/Animation/AvatarMask.cs`, `AnimatorController.cs`, `Animator.cs` |
 | ✔ `AvatarAsset` — `.avatar` YAML and `.meta` | `src/Overcore/Animation/AvatarAsset.cs`, `src/Overcore/Scenes/QuaternionYamlTypeConverter.cs` |
 | ✔ `HumanoidAutoMapper` — the name heuristics | `src/Overcore/Animation/HumanoidAutoMapper.cs` |
-| … Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/` |
-| … Root motion, `OnAnimatorMove`, `OnAnimatorIK` | `src/Overcore/Animation/Animator.cs`, `AnimationPlayer.cs` |
-| … Two-bone IK, foot planting, motion warping, twist distribution | `src/Overcore/Animation/` |
+| ✔ Root motion — the delta channel, `OnAnimatorMove`, the IK goal API | `src/Overcore/Animation/Animator.cs`, `AvatarIK.cs`, `src/Overcore/Scripting/Script.cs` |
+| ✔ Import auto-mapping wired into the importer, and the inspector's mapping editor | `src/Overcore/Rendering/ModelImporter.cs`, `src/OvercoreEditor/Inspector/AvatarMappingEditor.cs`, `AvatarMappingInspector.cs` |
+| ✔ IK solvers, foot planting, motion warping, twist distribution | `src/Overcore/Animation/TwoBoneIK.cs`, `TwistDistribution.cs`, `Animator.cs` |
+| ✔ The `.controller`, `.anim` and `.skeletons.yaml` files | `src/Overcore/Animation/AnimationClipAsset.cs`, `AnimatorControllerAsset.cs`, `SkeletonAsset.cs`, `SkeletonData.cs`, `src/Overcore/Rendering/ModelImporter.cs` (`WriteAssets`) |
+| ✔ Scene-side asset links — clips/controllers/avatars by guid, skeleton bones by object id | `src/Overcore/Scenes/ObjectReferenceResolver.cs`, `SceneLoader.cs`, `ComponentDeserializer.cs` |
+| ✔ Morph targets and blend shapes — data, weights, animation, the CPU seam | `src/Overcore/Rendering/MorphTarget.cs`, `BlendShapes.cs`, `src/Overcore/Components/SkinnedMesh.cs`, `src/Overcore/Animation/AnimationPose.cs` |
+| ✔ Veldrid GPU skinning — the palette texture and the skinned scene/shadow/outline stages | `src/Overcore/Rendering/VeldridSkinShaders.cs`, `VeldridMeshRendererData.cs`, `SceneRenderer.cs`, `VeldridShadowRenderer.cs` |
+| ✔ The OpenGL blend-shape buffer update and the morph-only pass split | `src/Overcore/Rendering/OpenTK/OpenGLMeshRendererData.cs`, `OpenGLSceneRenderer.cs`, `OpenGLShadowRenderer.cs` |
 | ✔ Tables, validation, limits, parents | `tests/Overcore.Tests/Animation/HumanTraitTests.cs`, `AvatarTests.cs` |
 | ✔ Axes, the round trip, clamping, the gimbal | `tests/Overcore.Tests/Animation/MuscleAxesTests.cs`, `MuscleSpaceTests.cs`, `HumanoidFixtures.cs` |
 | ✔ Retargeting, masks, auto-mapping, `.avatar` round-trip | `tests/Overcore.Tests/Animation/RetargeterTests.cs`, `AvatarMaskTests.cs`, `AnimatorMaskTests.cs`, `HumanoidAutoMapperTests.cs`, `AvatarAssetTests.cs` |
+| ✔ Root motion and the delta channel | `tests/Overcore.Tests/Animation/RootMotionTests.cs`, `MuscleSpaceTests.cs` |
+| ✔ The IK pass: goals, planting, twist, spacing, warping | `tests/Overcore.Tests/Animation/IKTests.cs`, `TwoBoneIKTests.cs`, `TwistDistributionTests.cs` |
+| ✔ Import auto-mapping and the mapping editor | `tests/Overcore.Tests/Rendering/ModelImporterHumanoidTests.cs`, `tests/OvercoreEditor.Tests/Editor/AvatarMappingEditorTests.cs` |
+| ✔ The Veldrid skinning shader/packing contract | `tests/Overcore.Tests/Rendering/VeldridSkinningShaderTests.cs` |
+| ✔ The OpenGL blend-shape buffer contract | `tests/Overcore.Tests/Rendering/OpenGLMorphSourceTests.cs` |
+| ✔ The `.anim`/`.controller` files: round-trips and the documented shape | `tests/Overcore.Tests/Animation/AnimationAssetTests.cs` |
+| ✔ The skeletons export, path binding, and re-import keeping guids | `tests/Overcore.Tests/Animation/SkeletonAssetTests.cs`, `tests/Overcore.Tests/Rendering/ModelImporterAssetTests.cs` |
+| ✔ The scene-side links: round-trips by guid and object id, guids kept on re-save, missing files | `tests/Overcore.Tests/Scenes/AnimationAssetReferenceTests.cs` |
+| ✔ Blend shapes: the deformation math, the pose channel, the import | `tests/Overcore.Tests/Rendering/BlendShapeTests.cs`, `tests/Overcore.Tests/Animation/BlendShapeAnimationTests.cs`, `tests/Overcore.Tests/Rendering/ModelImporterMorphTests.cs` |

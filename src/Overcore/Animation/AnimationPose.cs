@@ -49,6 +49,12 @@ public class AnimationPose
 
     private readonly Dictionary<string, BonePose> _bones = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The pose's blend-shape channel: a morph weight per (bone path, morph target name). It rides along with the
+    /// transforms through sampling and blending, and <see cref="ApplyBlendShapesTo"/> writes it onto the meshes.
+    /// </summary>
+    private readonly Dictionary<(string Path, string Target), float> _blendShapes = new();
+
     /// <summary>The paths the pose actually holds a value for, in no particular order.</summary>
     public IEnumerable<string> BonePaths => _bones.Keys;
 
@@ -91,6 +97,47 @@ public class AnimationPose
         ArgumentNullException.ThrowIfNull(transform);
 
         Set(bonePath, transform.Position, transform.Rotation, transform.Scale);
+    }
+
+    /// <summary>
+    /// The (path, target) pairs the pose holds a blend-shape weight for, in no particular order.
+    /// </summary>
+    public IEnumerable<(string Path, string Target)> BlendShapeBindings => _blendShapes.Keys;
+
+    /// <summary>True when the pose has been given a weight for this morph target.</summary>
+    public bool ContainsBlendShape(string bonePath, string target) =>
+        _blendShapes.ContainsKey((bonePath ?? string.Empty, target ?? string.Empty));
+
+    /// <summary>The weight the pose holds for a morph target, or zero when it holds none.</summary>
+    public float GetBlendShape(string bonePath, string target) =>
+        _blendShapes.TryGetValue((bonePath ?? string.Empty, target ?? string.Empty), out float weight) ? weight : 0f;
+
+    /// <summary>Sets a morph weight outright, replacing whatever the pose held.</summary>
+    public void SetBlendShape(string bonePath, string target, float weight) =>
+        _blendShapes[(bonePath ?? string.Empty, target ?? string.Empty)] = weight;
+
+    /// <summary>
+    /// Blends a sampled morph weight in: <paramref name="blendWeight"/> of one overwrites, zero is a no-op, and
+    /// anything between lands proportionally — the same contract as the transform blend below.
+    /// </summary>
+    public void Blend(string bonePath, string target, float weight, float blendWeight)
+    {
+        if (!(blendWeight > 0f) || !float.IsFinite(blendWeight))
+        {
+            return;
+        }
+
+        string path = bonePath ?? string.Empty;
+        string name = target ?? string.Empty;
+
+        if (blendWeight >= 1f)
+        {
+            _blendShapes[(path, name)] = weight;
+            return;
+        }
+
+        float current = GetBlendShape(path, name);
+        _blendShapes[(path, name)] = current + ((weight - current) * blendWeight);
     }
 
     /// <summary>
@@ -151,6 +198,11 @@ public class AnimationPose
         {
             Blend(path, bone.Position, bone.Rotation, bone.Scale, weight);
         }
+
+        foreach (var ((path, target), blendShape) in other._blendShapes)
+        {
+            Blend(path, target, blendShape, weight);
+        }
     }
 
     /// <summary>
@@ -176,6 +228,17 @@ public class AnimationPose
 
             Blend(path, bone.Position, bone.Rotation, bone.Scale, weight);
         }
+
+        foreach (var ((path, target), blendShape) in other._blendShapes)
+        {
+            // The mask gates blend shapes by the path they ride on, the same path their transforms use.
+            if (!boneFilter.Contains(path))
+            {
+                continue;
+            }
+
+            Blend(path, target, blendShape, weight);
+        }
     }
 
     /// <summary>Copies another pose into this one outright, replacing every bone the other pose holds.</summary>
@@ -189,10 +252,21 @@ public class AnimationPose
         {
             _bones[path] = bone;
         }
+
+        _blendShapes.Clear();
+
+        foreach (var ((path, target), blendShape) in other._blendShapes)
+        {
+            _blendShapes[(path, target)] = blendShape;
+        }
     }
 
     /// <summary>Forgets every bone, leaving the pose empty rather than filled with identities.</summary>
-    public void Clear() => _bones.Clear();
+    public void Clear()
+    {
+        _bones.Clear();
+        _blendShapes.Clear();
+    }
 
     /// <summary>
     /// Writes the pose onto a hierarchy: every path it holds is resolved from <paramref name="root"/> and the matching
@@ -229,6 +303,71 @@ public class AnimationPose
             target.Rotation = bone.Rotation;
             target.Scale = bone.Scale;
 
+            applied++;
+        }
+
+        return applied;
+    }
+
+    /// <summary>
+    /// Writes the pose's blend-shape channel onto the meshes it addresses: a path resolves to an object's
+    /// <see cref="SkinnedMesh"/>, and the target name to that mesh's morph-target index. Weights are 0..1
+    /// fractions, written exactly as the pose holds them.
+    /// </summary>
+    /// <param name="root">The object the paths are relative to.</param>
+    /// <param name="warnOnMissing">
+    /// True to log a path that resolves to no mesh with that morph target. The same reasoning as
+    /// <see cref="ApplyTo"/>'s flag.
+    /// </param>
+    /// <returns>How many weights were written.</returns>
+    public int ApplyBlendShapesTo(Transform root, bool warnOnMissing = true)
+    {
+        ArgumentNullException.ThrowIfNull(root);
+
+        int applied = 0;
+
+        foreach (var ((path, target), weight) in _blendShapes)
+        {
+            Transform? node = Resolve(root, path);
+
+            if (node is null)
+            {
+                if (warnOnMissing)
+                {
+                    Logger.Warning($"[AnimationPose] No transform at '{path}' under '{root.GameObject.Name}'.");
+                }
+
+                continue;
+            }
+
+            SkinnedMesh? skinned = node.GameObject.GetComponent<SkinnedMesh>();
+            Mesh? mesh = node.GameObject.GetComponent<MeshRenderer>()?.Mesh;
+            int index = -1;
+
+            if (mesh is not null)
+            {
+                for (int candidate = 0; candidate < mesh.MorphTargets.Count; candidate++)
+                {
+                    if (string.Equals(mesh.MorphTargets[candidate].Name, target, StringComparison.Ordinal))
+                    {
+                        index = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (skinned is null || index < 0)
+            {
+                if (warnOnMissing)
+                {
+                    Logger.Warning(
+                        $"[AnimationPose] No morph target '{target}' on the mesh at '{path}' under '{root.GameObject.Name}'.");
+                }
+
+                continue;
+            }
+
+            skinned.SetBlendShapeWeight(index, weight);
             applied++;
         }
 

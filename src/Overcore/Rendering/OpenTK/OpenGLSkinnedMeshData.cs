@@ -60,6 +60,11 @@ internal sealed class OpenGLSkinnedMeshData : IDisposable
     public OpenGLBoneTexture BoneTexture => _boneTexture;
 
     /// <summary>
+    /// The one CPU deformation — blend shapes morph the buffer, the palette's shader stage moves what it became.
+    /// </summary>
+    public void UpdateBlendShapes(SkinnedMesh? skinnedMesh) => _geometry.UpdateBlendShapes(skinnedMesh);
+
+    /// <summary>
     /// Rebuilds the palette from the skeleton and uploads it if any joint moved. Returns true when something was
     /// uploaded, which is what the renderer reports for a frame that cost GPU traffic.
     /// </summary>

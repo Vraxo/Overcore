@@ -791,9 +791,10 @@ internal class OpenGLSceneRenderer : IDisposable
         foreach (GameObject go in objects)
         {
             // A skinned mesh is drawn by the other pass, through the program that reads its bones. A ShadowsOnly
-            // caster is drawn by the depth pass alone, which is the entire meaning of that mode.
+            // caster is drawn by the depth pass alone, which is the entire meaning of that mode. A morph-only mesh
+            // has a SkinnedMesh but no skeleton, and draws here with its blend shapes applied.
             if (!ShadowCasters.IsVisible(go)
-                || go.GetComponent<SkinnedMesh>() is not null
+                || go.GetComponent<SkinnedMesh>()?.Skeleton is not null
                 || go.GetComponent<MeshRenderer>() is not { } renderer
                 || renderer.Mesh is null
                 || !renderer.Enabled
@@ -821,7 +822,8 @@ internal class OpenGLSceneRenderer : IDisposable
         foreach (GameObject go in objects)
         {
             if (!ShadowCasters.IsVisible(go)
-                || go.GetComponent<SkinnedMesh>()?.Skeleton is not { } skeleton
+                || go.GetComponent<SkinnedMesh>() is not { } skinned
+                || skinned.Skeleton is not { } skeleton
                 || go.GetComponent<MeshRenderer>() is not { } renderer
                 || renderer.Mesh is null
                 || !renderer.Enabled
@@ -832,6 +834,9 @@ internal class OpenGLSceneRenderer : IDisposable
             }
 
             OpenGLSkinnedMeshData data = GetOrCreateSkinnedData(renderer, skeleton);
+
+            // Blend shapes morph the buffer on the CPU; the palette's shader stage moves what it became.
+            data.UpdateBlendShapes(skinned);
 
             // The skeleton resolves its joint matrices against the renderer's world, which is what puts the palette
             // in the renderer's parent space and lets the vertex take the ordinary model path afterwards.
@@ -892,11 +897,13 @@ internal class OpenGLSceneRenderer : IDisposable
         {
             GameObject gameObject = item.GameObject;
             MeshRenderer renderer = item.Renderer;
-            if (gameObject.GetComponent<SkinnedMesh>()?.Skeleton is { } skeleton)
+            SkinnedMesh? morphSource = gameObject.GetComponent<SkinnedMesh>();
+            if (morphSource?.Skeleton is { } skeleton)
             {
                 Program program = _skinned;
                 program.Use();
                 OpenGLSkinnedMeshData skinnedData = GetOrCreateSkinnedData(renderer, skeleton);
+                skinnedData.UpdateBlendShapes(morphSource);
                 skinnedData.UpdatePalette(skeleton, gameObject.Transform.GetModelMatrix());
                 skinnedData.BoneTexture.Bind();
                 DrawBound(program, gameObject, renderer, skinnedData.VaoHandle,
@@ -907,6 +914,7 @@ internal class OpenGLSceneRenderer : IDisposable
                 Program program = _static;
                 program.Use();
                 OpenGLMeshRendererData data = GetOrCreateBackendData(renderer);
+                data.UpdateBlendShapes(morphSource);
                 DrawBound(program, gameObject, renderer, data.VaoHandle,
                     shadows, shadowTexture, cameraForward, resourceManager, transparentPass: true, submeshOnly: item.Submesh);
             }
@@ -926,6 +934,7 @@ internal class OpenGLSceneRenderer : IDisposable
         IResourceManager? resourceManager)
     {
         OpenGLMeshRendererData data = GetOrCreateBackendData(renderer);
+        data.UpdateBlendShapes(go.GetComponent<SkinnedMesh>());
 
         DrawBound(_static, go, renderer, data.VaoHandle, shadows, shadowTexture, cameraForward, resourceManager);
 
