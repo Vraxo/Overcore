@@ -29,7 +29,7 @@ internal readonly struct ShapeInstance
     public CookedCollisionMesh? CollisionMesh { get; init; }
 
     /// <summary>Signed mesh scale. Other shape kinds bake scale into their primitive dimensions.</summary>
-    public Vector3 MeshScale { get; init; } = Vector3.One;
+    public Vector3 MeshScale { get; init; }
 
     /// <summary>Half the box's size along its own axes.</summary>
     public Vector3 HalfExtents { get; init; }

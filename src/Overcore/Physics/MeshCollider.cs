@@ -3,6 +3,7 @@ using BepuPhysics.Collidables;
 using BepuUtilities.Memory;
 using Overcore.Attributes;
 using Overcore.Core.Logging;
+using Overcore.Core.Physics;
 using Overcore.Utils;
 using System.Numerics;
 

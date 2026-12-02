@@ -34,8 +34,15 @@ public readonly struct RaycastHit
     /// <summary>Where the query started, which is the origin of <see cref="Point"/>'s ray.</summary>
     public Vector3 Origin { get; init; }
 
-    /// <summary>The source mesh triangle that was hit, or -1 when the collider is not a mesh.</summary>
-    public int TriangleIndex { get; init; } = -1;
+    /// <summary>The source mesh triangle that was hit, or -1 for primitives and generated convex-hull faces.</summary>
+    public int TriangleIndex
+    {
+        get => _triangleIndex ?? -1;
+        init => _triangleIndex = value;
+    }
+
+    // Nullable backing makes default(RaycastHit), not just a constructed hit, follow the primitive/no-triangle contract.
+    private readonly int? _triangleIndex;
 
     /// <summary>The collider that was hit.</summary>
     public Collider Collider { get; init; }

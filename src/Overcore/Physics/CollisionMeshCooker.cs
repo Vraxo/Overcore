@@ -3,6 +3,7 @@ using BepuUtilities.Memory;
 using Overcore.Components;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using Mesh = Overcore.Components.Mesh;
 
 namespace Overcore.Core.Physics;
 
