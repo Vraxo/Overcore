@@ -249,6 +249,31 @@ public sealed class MeshColliderTests
     }
 
     [Fact]
+    public void CharacterControllerGroundsAndClimbsAMeshSlope()
+    {
+        Mesh slope = MakeMesh(
+            [
+                new Vector3(-10f, -2.5f, -10f), new Vector3(10f, -2.5f, -10f),
+                new Vector3(10f, 7.5f, 10f), new Vector3(-10f, 7.5f, 10f)
+            ],
+            [0, 1, 2, 0, 2, 3]);
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        GameObject actor = new("Player");
+        actor.Transform.Position = new Vector3(0f, 0f, -5f);
+        CharacterController controller = actor.AddComponent(new CharacterController());
+        _ = StartScene(physics, audio, WithMesh(slope, "Slope"), actor);
+
+        controller.Move(Vector3.Zero);
+        controller.IsGrounded.Should().BeTrue();
+        controller.Move(new Vector3(0f, 0f, 1f));
+
+        actor.Transform.WorldPosition.Z.Should().BeGreaterThan(-4.1f);
+        actor.Transform.WorldPosition.Y.Should().BeGreaterThan(0.35f);
+        controller.IsGrounded.Should().BeTrue();
+    }
+
+    [Fact]
     public void ConvexQueriesHitTheGeneratedHullNotMissingSourceFaces()
     {
         Mesh source = Mesh.CreateCube();
@@ -276,6 +301,27 @@ public sealed class MeshColliderTests
         hit.TriangleIndex.Should().Be(-1, "generated hull faces are not source-mesh triangles");
         Physics.OverlapSphere(Vector3.Zero, 0.05f).Should().ContainSingle(
             "a volume wholly inside the closed hull need not touch its surface");
+    }
+
+    [Fact]
+    public void DynamicSphereRestsAndRollsOnAConcaveMesh()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        GameObject floor = WithMesh(Floor(), "Concave floor");
+        GameObject ball = new("Ball");
+        ball.Transform.Position = new Vector3(0f, 3f, 0f);
+        ball.AddComponent(new SphereCollider { Radius = 0.5f });
+        RigidBody body = ball.AddComponent(new RigidBody());
+        _ = StartScene(physics, audio, floor, ball);
+
+        for (int index = 0; index < 180; index++) physics.Update(1f / 60f);
+        ball.Transform.WorldPosition.Y.Should().BeApproximately(0.5f, 0.08f);
+
+        body.Velocity = new Vector3(2f, 0f, 0f);
+        for (int index = 0; index < 120; index++) physics.Update(1f / 60f);
+        ball.Transform.WorldPosition.X.Should().BeGreaterThan(1f);
+        ball.Transform.WorldPosition.Y.Should().BeApproximately(0.5f, 0.08f);
     }
 
     [Fact]

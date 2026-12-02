@@ -926,8 +926,8 @@ internal static class ColliderGeometry
         out Vector3 queryPoint,
         out Vector3 targetPoint)
     {
-        queryPoint = query.Center;
-        targetPoint = target.Center;
+        Vector3 bestQueryPoint = query.Center;
+        Vector3 bestTargetPoint = target.Center;
         float best = float.MaxValue;
         Vector3[] queryVertices = BoxVertices(query);
         Vector3[] targetVertices = BoxVertices(target);
@@ -952,13 +952,16 @@ internal static class ColliderGeometry
             Consider(onQuery, onTarget);
         }
 
+        queryPoint = bestQueryPoint;
+        targetPoint = bestTargetPoint;
+
         void Consider(Vector3 onQuery, Vector3 onTarget)
         {
             float distance = Vector3.DistanceSquared(onQuery, onTarget);
             if (distance >= best) return;
             best = distance;
-            queryPoint = onQuery;
-            targetPoint = onTarget;
+            bestQueryPoint = onQuery;
+            bestTargetPoint = onTarget;
         }
 
         static Vector3[] BoxVertices(in ShapeInstance box)
