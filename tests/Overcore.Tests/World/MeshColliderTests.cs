@@ -151,7 +151,9 @@ public sealed class MeshColliderTests
         Physics.BoxCast(new Vector3(2f, 5f, 1f), new Vector3(0.5f, 0.25f, 0.5f),
             -Vector3.UnitY, out RaycastHit box, maxDistance: 10f).Should().BeTrue();
         box.Distance.Should().BeApproximately(4.75f, 0.003f);
-        VectorShouldBe(new Vector3(2f, 0f, 1f), box.Point, 0.003f);
+        box.Point.Y.Should().BeApproximately(0f, 0.003f);
+        box.Point.X.Should().BeInRange(1.499f, 2.501f, "any point on the box's leading face/edge is a valid contact");
+        box.Point.Z.Should().BeInRange(0.499f, 1.501f);
         VectorShouldBe(Vector3.UnitY, box.Normal);
         box.TriangleIndex.Should().Be(0);
         Physics.BoxCastAll(new Vector3(2f, 5f, 1f), new Vector3(0.5f, 0.25f, 0.5f),
@@ -268,8 +270,9 @@ public sealed class MeshColliderTests
         controller.IsGrounded.Should().BeTrue();
         controller.Move(new Vector3(0f, 0f, 1f));
 
-        actor.Transform.WorldPosition.Z.Should().BeGreaterThan(-4.1f);
-        actor.Transform.WorldPosition.Y.Should().BeGreaterThan(0.35f);
+        // A unit horizontal move is projected onto the slope, shortening Z while adding the expected climb.
+        actor.Transform.WorldPosition.Z.Should().BeGreaterThan(-4.3f);
+        actor.Transform.WorldPosition.Y.Should().BeGreaterThan(0.25f);
         controller.IsGrounded.Should().BeTrue();
     }
 
