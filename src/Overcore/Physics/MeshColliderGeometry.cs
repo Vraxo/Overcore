@@ -144,7 +144,7 @@ internal static class MeshColliderGeometry
             ShapeKind.Box => OverlapsBox(meshShape, other.Center, other.Rotation, other.HalfExtents),
             ShapeKind.Sphere => OverlapsSphere(meshShape, other.Center, other.Radius),
             ShapeKind.Capsule => CapsuleSeparation(meshShape, other.SegmentA, other.SegmentB, other.Radius,
-                Vector3.UnitY, out _, out _, out _, out _, oneSided: false) <= Epsilon,
+                Vector3.UnitY, out _, out _, out _, oneSided: false) <= Epsilon,
             _ => false
         };
     }
@@ -361,8 +361,8 @@ internal static class MeshColliderGeometry
         out Vector3 segmentPoint,
         out Vector3 trianglePoint)
     {
-        segmentPoint = segmentA;
-        trianglePoint = triangle.A;
+        Vector3 bestSegmentPoint = segmentA;
+        Vector3 bestTrianglePoint = triangle.A;
         float best = float.MaxValue;
 
         // Crossing the triangle's interior is the zero-distance case and also handles a segment passing through a face.
@@ -389,6 +389,8 @@ internal static class MeshColliderGeometry
         ConsiderEdges(segmentA, segmentB, triangle.A, triangle.B);
         ConsiderEdges(segmentA, segmentB, triangle.B, triangle.C);
         ConsiderEdges(segmentA, segmentB, triangle.C, triangle.A);
+        segmentPoint = bestSegmentPoint;
+        trianglePoint = bestTrianglePoint;
 
         void ConsiderPoint(Vector3 point)
         {
@@ -397,8 +399,8 @@ internal static class MeshColliderGeometry
             if (distance < best)
             {
                 best = distance;
-                segmentPoint = point;
-                trianglePoint = closest;
+                bestSegmentPoint = point;
+                bestTrianglePoint = closest;
             }
         }
 
@@ -409,8 +411,8 @@ internal static class MeshColliderGeometry
             if (distance < best)
             {
                 best = distance;
-                segmentPoint = onSegment;
-                trianglePoint = onEdge;
+                bestSegmentPoint = onSegment;
+                bestTrianglePoint = onEdge;
             }
         }
     }

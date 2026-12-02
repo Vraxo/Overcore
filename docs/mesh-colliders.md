@@ -41,14 +41,17 @@ private data structures. Overcore always builds an acceleration structure for it
 
 `Physics.BakeMesh(mesh, convex, options, submeshMask)` prepares the shared CPU cooking result before play or during a
 loading screen. `MeshCollider.Recook()` invalidates a procedural mesh's cached result after its arrays are edited in
-place. Assigning another mesh or changing cooking settings invalidates the component automatically.
+place and rebuilds every live collider sharing that mesh. Assigning another mesh or changing cooking settings
+invalidates the component automatically.
 
 ## One geometry, every consumer
 
 Cooking produces immutable, shared CPU data: cleaned points, source-mapped triangles, local bounds, topology
 information, and a triangle BVH. A `ConditionalWeakTable` shares that result between components using the same `Mesh`
-instance and options without keeping an otherwise-unused asset alive. Native Bepu buffers belong to each registered
-shape and are returned to that shape's `BufferPool` by the existing removal path.
+instance, options, submesh selection and convexity without keeping an otherwise-unused asset alive. Convex cooking uses
+Bepu to generate the hull, copies its faces into this managed geometry, and releases the temporary native pool. Queries
+therefore test the hull rather than hidden source-mesh concavities. Native Bepu buffers belong to each registered shape
+and are returned to that shape's `BufferPool` by the existing removal path.
 
 The BVH is not an editor-only accelerator. It is used by:
 
@@ -65,14 +68,17 @@ broad phases transform the query's world bounds into mesh-local space before wal
 posed triangles in world space, which keeps rotated and non-uniformly scaled meshes consistent.
 
 Non-mesh colliders retain their existing query implementations. A hit on any primitive reports `TriangleIndex == -1`.
+Concave mesh hits report the original source triangle; generated convex-hull faces report `-1` because they need not
+correspond to any single source triangle. Closed meshes also handle volumes wholly contained inside them, where no
+surface triangle crosses the query.
 
 ## Lifecycle and limits
 
 - Empty meshes, empty submesh selections and meshes with no usable triangles register as queryable components but do
   not create a Bepu shape. They collide with nothing.
 - Scale is applied by Bepu and by the query pose rather than destructive vertex baking. Zero scale components are
-  clamped to a tiny magnitude to keep inverse transforms finite. Negative scale follows the same inverse-transpose
-  normal rule as the solver.
+  clamped to a tiny magnitude to keep inverse transforms finite. Negative scale uses inverse-transpose normals and,
+  for an odd number of reflected axes, reverses one-sided winding just as the posed Bepu triangles do.
 - Convex hulls need a non-degenerate three-dimensional point set. A planar or point-like hull is rejected with a
   warning rather than handing Bepu invalid inertia.
 - Concave moving triangle soup is deliberately not a dynamic-body feature. Use convex pieces or compound primitive
@@ -83,6 +89,18 @@ Non-mesh colliders retain their existing query implementations. A hit on any pri
   `SharedMesh` needs no manual step. Cooked data is shared; mutable source arrays are not copied back or rewritten.
 - There is no binary PhysX cooked-data compatibility claim. The cooked format is Overcore/Bepu data, and runtime
   serialization stores the mesh asset reference and cooking settings, not native pointers.
+
+## Editor and import integration
+
+**Add Component → Mesh Collider** creates the component. Its inspector exposes the asset key, convex/cooking/submesh
+settings, a **Recook Mesh** action, source/degenerate/closed-surface diagnostics, and warnings for dynamic concavity or
+skinned bind-pose geometry. Dropping a mesh asset onto `MeshName` resolves `SharedMesh`. The viewport's physics
+wireframes draw the posed cooked triangles rather than renderer bounds.
+
+`ModelImporter.Import(path, generateColliders: true)` opts each imported render node into mesh collision;
+`convexColliders: true` selects hulls instead. `GenerateMeshColliders(importedModel)` applies the same operation after
+import and is idempotent for objects that already have a `MeshCollider`. Skinned meshes remain bind-pose collision;
+they do not automatically follow animation.
 
 ## Acceptance coverage
 
