@@ -155,7 +155,7 @@ public sealed class MeshColliderTests
         box.Point.X.Should().BeInRange(1.499f, 2.501f, "any point on the box's leading face/edge is a valid contact");
         box.Point.Z.Should().BeInRange(0.499f, 1.501f);
         VectorShouldBe(Vector3.UnitY, box.Normal);
-        box.TriangleIndex.Should().Be(0);
+        box.TriangleIndex.Should().BeOneOf(0, 1); // the leading edge lies on the two triangles' shared diagonal
         Physics.BoxCastAll(new Vector3(2f, 5f, 1f), new Vector3(0.5f, 0.25f, 0.5f),
             -Vector3.UnitY, maxDistance: 10f).Should().ContainSingle();
     }
