@@ -65,6 +65,22 @@ public static class Physics
         set => Time.FixedDeltaTime = value;
     }
 
+    /// <summary>
+    /// Prepares a mesh's shared cooking result during a loading screen. Concave cooking validates and indexes the
+    /// source triangles; convex cooking also computes and copies the hull used by queries. Registered Bepu shapes
+    /// still allocate their own native buffers.
+    /// </summary>
+    /// <returns>True when the selection produced at least one usable triangle.</returns>
+    public static bool BakeMesh(
+        Mesh mesh,
+        bool convex,
+        MeshColliderCookingOptions cookingOptions = MeshColliderCookingOptions.Everything,
+        int submeshMask = ~0)
+    {
+        ArgumentNullException.ThrowIfNull(mesh);
+        return CollisionMeshCooker.Cook(mesh, cookingOptions, submeshMask, convex).TriangleCount > 0;
+    }
+
     // ---- Rays -------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -105,7 +121,8 @@ public static class Physics
             }
 
             if (!ColliderGeometry.Raycast(
-                ColliderGeometry.From(collider), origin, unit, closest, out float distance, out Vector3 point, out Vector3 normal))
+                ColliderGeometry.From(collider), origin, unit, closest,
+                out float distance, out Vector3 point, out Vector3 normal, out int triangleIndex))
             {
                 continue;
             }
@@ -123,7 +140,8 @@ public static class Physics
                 Point = point,
                 Normal = normal,
                 Distance = distance,
-                Origin = origin
+                Origin = origin,
+                TriangleIndex = triangleIndex
             };
         }
 
@@ -182,7 +200,8 @@ public static class Physics
             }
 
             if (!ColliderGeometry.Raycast(
-                ColliderGeometry.From(collider), origin, unit, reach, out float distance, out Vector3 point, out Vector3 normal))
+                ColliderGeometry.From(collider), origin, unit, reach,
+                out float distance, out Vector3 point, out Vector3 normal, out int triangleIndex))
             {
                 continue;
             }
@@ -193,7 +212,8 @@ public static class Physics
                 Point = point,
                 Normal = normal,
                 Distance = distance,
-                Origin = origin
+                Origin = origin,
+                TriangleIndex = triangleIndex
             });
         }
 
@@ -267,11 +287,29 @@ public static class Physics
                 continue;
             }
 
-            ShapeInstance shape = Inflate(ColliderGeometry.From(collider), radius);
-
-            if (!ColliderGeometry.Raycast(shape, origin, unit, closest, out float distance, out Vector3 point, out Vector3 normal))
+            ShapeInstance originalShape = ColliderGeometry.From(collider);
+            float distance;
+            Vector3 point;
+            Vector3 normal;
+            int triangleIndex = -1;
+            if (originalShape.Kind == ShapeKind.Mesh)
             {
-                continue;
+                if (!ColliderGeometry.CapsuleCast(originalShape, origin, origin, radius, unit, closest,
+                        out distance, out Vector3 surfacePoint, out normal, out triangleIndex))
+                {
+                    continue;
+                }
+
+                // The common hit construction below subtracts the radius to recover the surface point.
+                point = surfacePoint + normal * radius;
+            }
+            else
+            {
+                ShapeInstance shape = Inflate(originalShape, radius);
+                if (!ColliderGeometry.Raycast(shape, origin, unit, closest, out distance, out point, out normal))
+                {
+                    continue;
+                }
             }
 
             if (distance > closest)
@@ -287,7 +325,8 @@ public static class Physics
                 Point = point - (normal * radius),
                 Normal = normal,
                 Distance = distance,
-                Origin = origin
+                Origin = origin,
+                TriangleIndex = triangleIndex
             };
         }
 
@@ -325,11 +364,28 @@ public static class Physics
                 continue;
             }
 
-            ShapeInstance shape = Inflate(ColliderGeometry.From(collider), radius);
-
-            if (!ColliderGeometry.Raycast(shape, origin, unit, reach, out float distance, out Vector3 point, out Vector3 normal))
+            ShapeInstance originalShape = ColliderGeometry.From(collider);
+            float distance;
+            Vector3 point;
+            Vector3 normal;
+            int triangleIndex = -1;
+            if (originalShape.Kind == ShapeKind.Mesh)
             {
-                continue;
+                if (!ColliderGeometry.CapsuleCast(originalShape, origin, origin, radius, unit, reach,
+                        out distance, out Vector3 surfacePoint, out normal, out triangleIndex))
+                {
+                    continue;
+                }
+
+                point = surfacePoint + normal * radius;
+            }
+            else
+            {
+                ShapeInstance shape = Inflate(originalShape, radius);
+                if (!ColliderGeometry.Raycast(shape, origin, unit, reach, out distance, out point, out normal))
+                {
+                    continue;
+                }
             }
 
             hits.Add(new RaycastHit
@@ -338,7 +394,8 @@ public static class Physics
                 Point = point - (normal * radius),
                 Normal = normal,
                 Distance = distance,
-                Origin = origin
+                Origin = origin,
+                TriangleIndex = triangleIndex
             });
         }
 
@@ -524,7 +581,7 @@ public static class Physics
 
             ShapeInstance shape = ColliderGeometry.From(collider);
             if (!ColliderGeometry.CapsuleCast(shape, point1, point2, radius, unit, closest,
-                out float travelled, out Vector3 point, out Vector3 normal)) continue;
+                out float travelled, out Vector3 point, out Vector3 normal, out int triangleIndex)) continue;
             if (travelled > closest) continue;
 
             closest = travelled;
@@ -535,10 +592,115 @@ public static class Physics
                 Distance = travelled,
                 Point = point,
                 Normal = normal,
-                Origin = point1
+                Origin = point1,
+                TriangleIndex = triangleIndex
             };
         }
         return hitAnything;
+    }
+
+    /// <summary>Sweeps an oriented box and reports the nearest collider it touches.</summary>
+    public static bool BoxCast(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        out RaycastHit hit,
+        Quaternion orientation = default,
+        float maxDistance = float.PositiveInfinity,
+        int layerMask = ~0,
+        QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal) =>
+        BoxCastCore(center, halfExtents, direction, orientation, maxDistance, layerMask,
+            queryTriggerInteraction, out hit, null);
+
+    /// <summary>Every collider an oriented box sweep touches, nearest first.</summary>
+    public static RaycastHit[] BoxCastAll(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        Quaternion orientation = default,
+        float maxDistance = float.PositiveInfinity,
+        int layerMask = ~0,
+        QueryTriggerInteraction queryTriggerInteraction = QueryTriggerInteraction.UseGlobal)
+    {
+        List<RaycastHit> hits = [];
+        BoxCastCore(center, halfExtents, direction, orientation, maxDistance, layerMask,
+            queryTriggerInteraction, out _, hits);
+        hits.Sort((left, right) => left.Distance.CompareTo(right.Distance));
+        return [.. hits];
+    }
+
+    private static bool BoxCastCore(
+        Vector3 center,
+        Vector3 halfExtents,
+        Vector3 direction,
+        Quaternion orientation,
+        float maxDistance,
+        int layerMask,
+        QueryTriggerInteraction queryTriggerInteraction,
+        out RaycastHit hit,
+        List<RaycastHit>? allHits)
+    {
+        hit = default;
+        if (direction.LengthSquared() < 1e-12f
+            || halfExtents.X <= 0f || halfExtents.Y <= 0f || halfExtents.Z <= 0f
+            || !float.IsFinite(halfExtents.X) || !float.IsFinite(halfExtents.Y) || !float.IsFinite(halfExtents.Z)
+            || !TryGetWorld(out PhysicsSystem? world))
+        {
+            return false;
+        }
+
+        Quaternion rotation = orientation == default ? Quaternion.Identity : orientation;
+        Vector3 unit = Vector3.Normalize(direction);
+        float reach = Limit(maxDistance);
+        float closest = reach;
+        bool found = false;
+        Vector3 x = Vector3.Transform(Vector3.UnitX, rotation) * halfExtents.X;
+        Vector3 y = Vector3.Transform(Vector3.UnitY, rotation) * halfExtents.Y;
+        Vector3 z = Vector3.Transform(Vector3.UnitZ, rotation) * halfExtents.Z;
+        Vector3 extent = Vector3.Abs(x) + Vector3.Abs(y) + Vector3.Abs(z);
+        Vector3 end = float.IsFinite(reach) ? center + unit * reach : center;
+        Vector3 sweepMin = Vector3.Min(center, end) - extent;
+        Vector3 sweepMax = Vector3.Max(center, end) + extent;
+
+        foreach (Collider collider in world.Colliders)
+        {
+            if (!IsCandidate(collider, layerMask, queryTriggerInteraction)) continue;
+            if (float.IsFinite(reach))
+            {
+                BoundingBox bounds = collider.Bounds;
+                if (!BoundsOverlap(sweepMin, sweepMax, bounds.Min, bounds.Max)) continue;
+            }
+
+            if (!ColliderGeometry.BoxCast(ColliderGeometry.From(collider), center, halfExtents, rotation,
+                    unit, allHits is null ? closest : reach,
+                    out float travelled, out Vector3 point, out Vector3 normal, out int triangleIndex)
+                || travelled > closest)
+            {
+                continue;
+            }
+
+            found = true;
+            RaycastHit current = new()
+            {
+                Collider = collider,
+                Distance = travelled,
+                Point = point,
+                Normal = normal,
+                Origin = center,
+                TriangleIndex = triangleIndex
+            };
+            if (allHits is not null)
+            {
+                allHits.Add(current);
+            }
+            else
+            {
+                closest = travelled;
+                hit = current;
+            }
+        }
+
+        return found;
     }
 
     // ---- Volumes ----------------------------------------------------------------------------------------------

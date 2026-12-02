@@ -57,6 +57,10 @@ public sealed class DefaultInspector(Editor editor, EditorTextureManager texture
         {
             DrawNavMeshSurfaceControls(navMeshSurface);
         }
+        else if (component is MeshCollider meshCollider)
+        {
+            DrawMeshColliderControls(meshCollider);
+        }
         return dirty;
     }
 
@@ -85,6 +89,41 @@ public sealed class DefaultInspector(Editor editor, EditorTextureManager texture
         }
         ImGui.SameLine();
         ImGui.TextDisabled($"Alive: {ps.ParticleCount}/{ps.MaxParticles}");
+    }
+
+    private static void DrawMeshColliderControls(MeshCollider collider)
+    {
+        ImGui.Spacing();
+        if (ImGui.Button("Recook Mesh"))
+        {
+            collider.Recook();
+        }
+
+        Mesh? source = collider.ResolveMesh();
+        if (source is null)
+        {
+            ImGui.TextDisabled("No collision mesh assigned");
+            return;
+        }
+
+        Overcore.Core.Physics.CookedCollisionMesh? cooked = collider.GetCookedMesh();
+        ImGui.TextDisabled($"Source: {collider.MeshName} | Vertices: {source.Vertices.Length}");
+        if (cooked is not null)
+        {
+            ImGui.TextDisabled($"Triangles: {cooked.TriangleCount} | Degenerate: {cooked.DegenerateTriangleCount}");
+            ImGui.TextDisabled(cooked.IsClosed ? "Closed surface (point containment enabled)" : "Open/non-manifold surface");
+        }
+
+        if (collider.GameObject?.GetComponent<SkinnedMesh>() is not null)
+        {
+            ImGui.TextWrapped("Mesh colliders use the bind-pose mesh. They do not follow animated skinned vertices.");
+        }
+
+        RigidBody? body = collider.GameObject?.GetComponent<RigidBody>();
+        if (!collider.Convex && body is { IsStatic: false, IsKinematic: false })
+        {
+            ImGui.TextWrapped("A dynamic rigid body cannot use a concave mesh. Enable Convex or make the body kinematic/static.");
+        }
     }
 
     private static void DrawNavMeshSurfaceControls(NavMeshSurface surface)

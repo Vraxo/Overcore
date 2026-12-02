@@ -15,6 +15,7 @@ physics and lifecycle tests in `tests/Overcore.Tests/World` and `tests/Overcore.
 | `BoxCollider` | `Size` (full extents), `Center` | `Size` is the whole box, as in Unity, not half of it. |
 | `SphereCollider` | `Radius`, `Center` | Radius is local; the object's scale multiplies it. |
 | `CapsuleCollider` | `Radius`, `Height`, `Center` | `Height` includes both rounded ends, as in Unity. The capsule stands along the object's Y axis. |
+| `MeshCollider` | `MeshName`/`SharedMesh`, `Convex`, `CookingOptions`, `SubmeshMask`, `UseRenderMesh` | Concave environment triangles or a dynamic convex hull, with source-mapped triangle hits. See [Mesh colliders](mesh-colliders.md). |
 
 Every collider also has:
 
@@ -178,6 +179,8 @@ if (Physics.Raycast(origin, direction, out RaycastHit hit, 100f, LayerMask.GetMa
 | `RaycastAll` | Every shape along a ray, nearest first. |
 | `Linecast` | A ray with a fixed end. |
 | `SphereCast` / `SphereCastAll` | A sphere swept along a direction; the hit is where the sphere's surface touches. |
+| `BoxCast` / `BoxCastAll` | An oriented box swept along a direction. |
+| `CapsuleCast` | A capsule swept along a direction. |
 | `OverlapSphere` / `OverlapBox` | The colliders inside a volume. |
 | `CheckSphere` / `CheckBox` | Whether anything is inside a volume. |
 
@@ -188,7 +191,9 @@ shapes that have just been moved. They take a layer mask and a `QueryTriggerInte
 - `Ignore` / `Collide` — per-call override.
 
 `RaycastHit` reports `Point`, `Normal`, `Distance`, `Origin`, `Collider`, and the `GameObject`/`Transform` behind
-that collider.
+that collider. Mesh hits additionally report `TriangleIndex`, the triangle's index in the source mesh; primitive hits
+use `-1`. Mesh triangles are one-sided for rays. Sphere and capsule casts use the same cooked triangle geometry as
+rays and controller movement, so a mesh is not merely a solver-only shape.
 
 `Physics.Gravity` (default `(0, -9.81, 0)`) and `Physics.FixedDeltaTime` (default `1/60`) are settable and apply to
 the whole world.
@@ -293,7 +298,7 @@ starts. `OnActiveSceneChanged` announces every switch, and `Scene.Active` always
 
 - No continuous collision detection: a fast, small body can tunnel through a thin wall in one step. Use thicker
   colliders, or sweep with `Physics.SphereCast` yourself.
-- No joints, no character controller, no mesh (concave) colliders. Convex shapes only, in the three forms above.
+- No joints. Concave meshes support static and supported kinematic environments; dynamic mesh bodies must use a convex hull (or compound convex pieces).
 - A moving fixed shape is refreshed at the start of each step by comparing poses; thousands of them are cheap but
   not free.
 - A trigger reports everything overlapping it, including colliders with no body — a deviation from Unity that

@@ -112,7 +112,7 @@ public static class ModelImporter
     /// <summary>Reads a model from disk or from the project's asset bundle.</summary>
     /// <param name="path">Project-relative or absolute path to a <c>.gltf</c> or <c>.glb</c>.</param>
     /// <returns>What the file described, or null when it could not be read at all.</returns>
-    public static ImportedModel? Import(string path)
+    public static ImportedModel? Import(string path, bool generateColliders = false, bool convexColliders = false)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -121,11 +121,17 @@ public static class ModelImporter
 
         ModelRoot? model = LoadModel(path);
 
-        return model is null ? null : Import(model, path);
+        return model is null ? null : Import(model, path, generateColliders, convexColliders);
     }
 
     /// <summary>Reads an already-parsed model. The path is carried into the clips' <c>SourcePath</c>.</summary>
-    public static ImportedModel Import(ModelRoot model, string path)
+    /// <param name="generateColliders">Add a MeshCollider beside every imported MeshRenderer.</param>
+    /// <param name="convexColliders">Generate convex hulls rather than concave environment surfaces.</param>
+    public static ImportedModel Import(
+        ModelRoot model,
+        string path,
+        bool generateColliders = false,
+        bool convexColliders = false)
     {
         ArgumentNullException.ThrowIfNull(model);
 
@@ -178,7 +184,46 @@ public static class ModelImporter
 
         ProposeHumanoids(result);
 
+        if (generateColliders)
+        {
+            GenerateMeshColliders(result, convexColliders);
+        }
+
         return result;
+    }
+
+    /// <summary>Adds mesh collision to every imported render object, returning the number of components created.</summary>
+    /// <remarks>
+    /// This is an explicit import choice rather than an unconditional default: detailed skinned characters and foliage
+    /// often want primitives or no collision, while static architecture benefits from exact triangles. The generated
+    /// component references the same immutable mesh instance as its renderer, so CPU cooking can be shared.
+    /// </remarks>
+    public static int GenerateMeshColliders(ImportedModel model, bool convex = false)
+    {
+        ArgumentNullException.ThrowIfNull(model);
+        int created = 0;
+        IEnumerable<GameObject> objects = model.ObjectsByPath.Values.Select(value => value.GameObject)
+            .Concat(model.Orphans)
+            .Distinct();
+        foreach (GameObject gameObject in objects)
+        {
+            if (gameObject.GetComponent<MeshCollider>() is not null
+                || gameObject.GetComponent<MeshRenderer>() is not { } renderer)
+            {
+                continue;
+            }
+
+            gameObject.AddComponent(new MeshCollider
+            {
+                SharedMesh = renderer.Mesh,
+                MeshName = renderer.MeshName,
+                UseRenderMesh = true,
+                Convex = convex
+            });
+            created++;
+        }
+
+        return created;
     }
 
     /// <summary>

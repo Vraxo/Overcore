@@ -1,5 +1,6 @@
 using BepuPhysics;
 using BepuPhysics.Collidables;
+using BepuUtilities.Memory;
 using Overcore.Core;
 using Overcore.Core.Physics;
 using Overcore.Core.Logging;
@@ -398,7 +399,7 @@ public sealed class CharacterController : Collider
 
     internal override string ShapeName => "Character controller";
 
-    internal override TypedIndex AddBepuShape(Shapes shapes, Vector3 scale)
+    internal override TypedIndex? AddBepuShape(Shapes shapes, BufferPool pool, Vector3 scale)
     {
         GetScaledCapsule(scale, out float radius, out float length);
         return shapes.Add(new Capsule(radius, length));

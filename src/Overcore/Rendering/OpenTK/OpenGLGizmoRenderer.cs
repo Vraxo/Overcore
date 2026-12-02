@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Navigation;
+using Overcore.Core.Physics;
 using System.Numerics;
 
 namespace Overcore.Rendering.OpenTK;
@@ -68,6 +69,37 @@ internal class OpenGLGizmoRenderer
         foreach (GameObject gameObject in gameObjects)
         {
             DrawRigidBodyGizmo(gameObject);
+            foreach (MeshCollider meshCollider in gameObject.GetComponents<MeshCollider>())
+            {
+                DrawMeshColliderGizmo(meshCollider);
+            }
+        }
+    }
+
+    private void DrawMeshColliderGizmo(MeshCollider collider)
+    {
+        if (collider.GameObject is not { } gameObject || collider.GetCookedMesh() is not { } cooked)
+        {
+            return;
+        }
+
+        RigidBody? body = gameObject.GetComponent<RigidBody>();
+        Vector3 color = body is null ? StaticBodyColor : GetRigidBodyGizmoColor(body);
+        Transform transform = gameObject.Transform;
+        transform.GetWorldTransform(out Vector3 position, out Quaternion rotation, out Vector3 scale);
+        scale = MeshCollider.SafeScale(scale);
+
+        Vector3 TransformPoint(Vector3 point) => position + Vector3.Transform(
+            (point + collider.Center) * scale, rotation);
+
+        foreach (CollisionTriangle triangle in cooked.Triangles)
+        {
+            Vector3 a = TransformPoint(triangle.A);
+            Vector3 b = TransformPoint(triangle.B);
+            Vector3 c = TransformPoint(triangle.C);
+            _debugRenderer.AddLine(a, b, color);
+            _debugRenderer.AddLine(b, c, color);
+            _debugRenderer.AddLine(c, a, color);
         }
     }
 

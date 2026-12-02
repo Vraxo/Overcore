@@ -8,7 +8,8 @@ internal enum ShapeKind
 {
     Box,
     Sphere,
-    Capsule
+    Capsule,
+    Mesh
 }
 
 /// <summary>
@@ -23,6 +24,12 @@ internal readonly struct ShapeInstance
     public Vector3 Center { get; init; }
 
     public Quaternion Rotation { get; init; }
+
+    /// <summary>The unscaled cooking result when <see cref="Kind"/> is <see cref="ShapeKind.Mesh"/>.</summary>
+    public CookedCollisionMesh? CollisionMesh { get; init; }
+
+    /// <summary>Signed mesh scale. Other shape kinds bake scale into their primitive dimensions.</summary>
+    public Vector3 MeshScale { get; init; }
 
     /// <summary>Half the box's size along its own axes.</summary>
     public Vector3 HalfExtents { get; init; }
@@ -92,6 +99,18 @@ internal static class ColliderGeometry
                 };
             }
 
+            case MeshCollider mesh:
+            {
+                return new ShapeInstance
+                {
+                    Kind = ShapeKind.Mesh,
+                    Center = position,
+                    Rotation = rotation,
+                    MeshScale = MeshCollider.SafeScale(scale),
+                    CollisionMesh = mesh.GetCookedMesh()
+                };
+            }
+
             case CharacterController controller:
             {
                 controller.GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
@@ -141,6 +160,9 @@ internal static class ColliderGeometry
     {
         switch (shape.Kind)
         {
+            case ShapeKind.Mesh:
+                return MeshColliderGeometry.Bounds(shape);
+
             case ShapeKind.Box:
             {
                 Vector3 x = shape.AxisX * shape.HalfExtents.X;
@@ -176,6 +198,9 @@ internal static class ColliderGeometry
     {
         switch (shape.Kind)
         {
+            case ShapeKind.Mesh:
+                return MeshColliderGeometry.Contains(shape, point);
+
             case ShapeKind.Box:
             {
                 Vector3 local = ToLocal(shape, point);
@@ -210,8 +235,27 @@ internal static class ColliderGeometry
         float maxDistance,
         out float distance,
         out Vector3 point,
-        out Vector3 normal)
+        out Vector3 normal) =>
+        Raycast(shape, origin, direction, maxDistance, out distance, out point, out normal, out _);
+
+    /// <summary>Raycast overload which also identifies the source triangle, or -1 for a primitive.</summary>
+    public static bool Raycast(
+        in ShapeInstance shape,
+        Vector3 origin,
+        Vector3 direction,
+        float maxDistance,
+        out float distance,
+        out Vector3 point,
+        out Vector3 normal,
+        out int triangleIndex)
     {
+        if (shape.Kind == ShapeKind.Mesh)
+        {
+            return MeshColliderGeometry.Raycast(
+                shape, origin, direction, maxDistance, out distance, out point, out normal, out triangleIndex);
+        }
+
+        triangleIndex = -1;
         return shape.Kind switch
         {
             ShapeKind.Box => RaycastBox(shape, origin, direction, maxDistance, out distance, out point, out normal),
@@ -234,22 +278,45 @@ internal static class ColliderGeometry
         float maxDistance,
         out float distance,
         out Vector3 point,
-        out Vector3 normal)
+        out Vector3 normal) =>
+        CapsuleCast(target, point1, point2, radius, direction, maxDistance,
+            out distance, out point, out normal, out _);
+
+    /// <summary>Capsule cast overload which also identifies the contacted source triangle.</summary>
+    public static bool CapsuleCast(
+        in ShapeInstance target,
+        Vector3 point1,
+        Vector3 point2,
+        float radius,
+        Vector3 direction,
+        float maxDistance,
+        out float distance,
+        out Vector3 point,
+        out Vector3 normal,
+        out int triangleIndex)
     {
         distance = 0f;
         point = point1;
         normal = -direction;
+        triangleIndex = -1;
         Vector3 axis = Vector3.Normalize(direction);
         const float contactTolerance = 1e-4f;
         const float minimumAdvance = 1e-5f;
         float travelled = 0f;
+        List<int>? meshCandidates = target.Kind == ShapeKind.Mesh ? [] : null;
+        if (target.Kind == ShapeKind.Mesh)
+        {
+            MeshColliderGeometry.CollectCapsuleSweepCandidates(
+                target, point1, point2, radius, axis, maxDistance, meshCandidates!);
+        }
 
         for (int iteration = 0; iteration < 64; iteration++)
         {
             Vector3 offset = axis * travelled;
             GetCapsuleSeparation(
                 target, point1 + offset, point2 + offset, radius, axis,
-                out float separation, out Vector3 contact, out Vector3 surfaceNormal);
+                out float separation, out Vector3 contact, out Vector3 surfaceNormal,
+                out int sourceTriangle, meshCandidates);
 
             float approachSpeed = -Vector3.Dot(axis, surfaceNormal);
             bool initiallyOverlappingAndLeaving = travelled == 0f && separation < -contactTolerance && approachSpeed <= 0f;
@@ -265,6 +332,7 @@ internal static class ColliderGeometry
                     distance = travelled;
                     point = contact;
                     normal = surfaceNormal;
+                    triangleIndex = sourceTriangle;
                     return travelled <= maxDistance;
                 }
                 return false;
@@ -289,6 +357,74 @@ internal static class ColliderGeometry
         return false;
     }
 
+    /// <summary>Sweeps an oriented box using the same conservative-advancement contract as capsule casts.</summary>
+    public static bool BoxCast(
+        in ShapeInstance target,
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion orientation,
+        Vector3 direction,
+        float maxDistance,
+        out float distance,
+        out Vector3 point,
+        out Vector3 normal,
+        out int triangleIndex)
+    {
+        distance = 0f;
+        point = center;
+        normal = -direction;
+        triangleIndex = -1;
+        Vector3 axis = Vector3.Normalize(direction);
+        const float contactTolerance = 1e-4f;
+        float travelled = 0f;
+        List<int>? meshCandidates = target.Kind == ShapeKind.Mesh ? [] : null;
+        if (target.Kind == ShapeKind.Mesh)
+        {
+            MeshColliderGeometry.CollectBoxSweepCandidates(
+                target, center, halfExtents, orientation, axis, maxDistance, meshCandidates!);
+        }
+
+        for (int iteration = 0; iteration < 64; iteration++)
+        {
+            Vector3 offset = axis * travelled;
+            GetBoxSeparation(target, center + offset, halfExtents, orientation, axis,
+                out float separation, out Vector3 contact, out Vector3 surfaceNormal,
+                out int sourceTriangle, meshCandidates);
+            float approachSpeed = -Vector3.Dot(axis, surfaceNormal);
+            if (travelled == 0f && separation < -contactTolerance && approachSpeed <= 0f)
+            {
+                return false;
+            }
+
+            if (separation <= contactTolerance)
+            {
+                if (travelled > 0f || approachSpeed > 1e-5f || separation < -contactTolerance)
+                {
+                    distance = travelled;
+                    point = contact;
+                    normal = surfaceNormal;
+                    triangleIndex = sourceTriangle;
+                    return travelled <= maxDistance;
+                }
+
+                return false;
+            }
+
+            if (approachSpeed <= 1e-6f)
+            {
+                return false;
+            }
+
+            travelled += MathF.Max(separation, 1e-5f);
+            if (travelled > maxDistance)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>True when a sphere overlaps the shape.</summary>
     /// <param name="shape">The shape to test.</param>
     /// <param name="center">The sphere's centre, in world space.</param>
@@ -297,6 +433,9 @@ internal static class ColliderGeometry
     {
         switch (shape.Kind)
         {
+            case ShapeKind.Mesh:
+                return MeshColliderGeometry.OverlapsSphere(shape, center, radius);
+
             case ShapeKind.Box:
             {
                 Vector3 closest = ClosestPoint(shape, center);
@@ -336,6 +475,9 @@ internal static class ColliderGeometry
 
         switch (shape.Kind)
         {
+            case ShapeKind.Mesh:
+                return MeshColliderGeometry.OverlapsBox(shape, center, rotation, halfExtents);
+
             case ShapeKind.Box:
                 return OverlapsBoxShape(shape, box);
 
@@ -354,6 +496,8 @@ internal static class ColliderGeometry
     {
         return (shape.Kind, other.Kind) switch
         {
+            (ShapeKind.Mesh, _) => MeshColliderGeometry.Overlaps(shape, other),
+            (_, ShapeKind.Mesh) => MeshColliderGeometry.Overlaps(other, shape),
             (ShapeKind.Box, ShapeKind.Box) => OverlapsBoxShape(shape, other),
             (ShapeKind.Box, ShapeKind.Sphere) => OverlapsSphere(shape, other.Center, other.Radius),
             (ShapeKind.Box, ShapeKind.Capsule) =>
@@ -383,6 +527,9 @@ internal static class ColliderGeometry
     {
         switch (shape.Kind)
         {
+            case ShapeKind.Mesh:
+                return MeshColliderGeometry.ClosestPoint(shape, point);
+
             case ShapeKind.Box:
             {
                 Vector3 local = ToLocal(shape, point);
@@ -717,9 +864,127 @@ internal static class ColliderGeometry
         out Vector3 normal)
     {
         GetCapsuleSeparation(target, point1, point2, radius, Vector3.UnitY,
-            out float separation, out _, out normal);
+            out float separation, out _, out normal, out _);
         return separation;
     }
+
+    private static void GetBoxSeparation(
+        in ShapeInstance target,
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion orientation,
+        Vector3 movementDirection,
+        out float separation,
+        out Vector3 contactPoint,
+        out Vector3 normal,
+        out int triangleIndex,
+        List<int>? meshCandidates)
+    {
+        triangleIndex = -1;
+        if (target.Kind == ShapeKind.Mesh)
+        {
+            separation = MeshColliderGeometry.BoxSeparation(target, center, orientation, halfExtents,
+                movementDirection, out contactPoint, out normal, out triangleIndex, meshCandidates);
+            return;
+        }
+
+        ShapeInstance box = new()
+        {
+            Kind = ShapeKind.Box,
+            Center = center,
+            Rotation = orientation,
+            HalfExtents = Vector3.Abs(halfExtents)
+        };
+        Vector3 queryPoint;
+        Vector3 targetPoint;
+        switch (target.Kind)
+        {
+            case ShapeKind.Sphere:
+                queryPoint = ClosestPoint(box, target.Center);
+                targetPoint = target.Center;
+                break;
+            case ShapeKind.Capsule:
+                ClosestSegmentBox(target.SegmentA, target.SegmentB, box, out targetPoint, out queryPoint);
+                break;
+            default:
+                BoxBoxSeparation(box, target, out queryPoint, out targetPoint);
+                break;
+        }
+
+        Vector3 difference = queryPoint - targetPoint;
+        float distance = difference.Length();
+        normal = distance > Epsilon ? difference / distance : -movementDirection;
+        float targetRadius = target.Kind == ShapeKind.Sphere || target.Kind == ShapeKind.Capsule
+            ? target.Radius : 0f;
+        separation = distance - targetRadius;
+        contactPoint = targetPoint + normal * targetRadius;
+    }
+
+    private static void BoxBoxSeparation(
+        in ShapeInstance query,
+        in ShapeInstance target,
+        out Vector3 queryPoint,
+        out Vector3 targetPoint)
+    {
+        Vector3 bestQueryPoint = query.Center;
+        Vector3 bestTargetPoint = target.Center;
+        float best = float.MaxValue;
+        Vector3[] queryVertices = BoxVertices(query);
+        Vector3[] targetVertices = BoxVertices(target);
+
+        foreach (Vector3 vertex in targetVertices)
+        {
+            Consider(ClosestPoint(query, vertex), vertex);
+        }
+
+        foreach (Vector3 vertex in queryVertices)
+        {
+            Vector3 onTarget = ClosestPoint(target, vertex);
+            Consider(vertex, onTarget);
+        }
+
+        for (int edge = 0; edge < 12; edge++)
+        {
+            int a = BoxEdges[edge * 2];
+            int b = BoxEdges[edge * 2 + 1];
+            ClosestSegmentBox(targetVertices[a], targetVertices[b], query,
+                out Vector3 onTarget, out Vector3 onQuery);
+            Consider(onQuery, onTarget);
+        }
+
+        queryPoint = bestQueryPoint;
+        targetPoint = bestTargetPoint;
+
+        void Consider(Vector3 onQuery, Vector3 onTarget)
+        {
+            float distance = Vector3.DistanceSquared(onQuery, onTarget);
+            if (distance >= best) return;
+            best = distance;
+            bestQueryPoint = onQuery;
+            bestTargetPoint = onTarget;
+        }
+
+        static Vector3[] BoxVertices(in ShapeInstance box)
+        {
+            Vector3[] vertices = new Vector3[8];
+            int index = 0;
+            for (int x = -1; x <= 1; x += 2)
+            for (int y = -1; y <= 1; y += 2)
+            for (int z = -1; z <= 1; z += 2)
+            {
+                Vector3 local = new(box.HalfExtents.X * x, box.HalfExtents.Y * y, box.HalfExtents.Z * z);
+                vertices[index++] = box.Center + Vector3.Transform(local, box.Rotation);
+            }
+
+            return vertices;
+        }
+    }
+
+    private static readonly int[] BoxEdges =
+    [
+        0, 1, 0, 2, 0, 4, 1, 3, 1, 5, 2, 3,
+        2, 6, 3, 7, 4, 5, 4, 6, 5, 7, 6, 7
+    ];
 
     private static void GetCapsuleSeparation(
         in ShapeInstance target,
@@ -729,8 +994,19 @@ internal static class ColliderGeometry
         Vector3 movementDirection,
         out float separation,
         out Vector3 contactPoint,
-        out Vector3 normal)
+        out Vector3 normal,
+        out int triangleIndex,
+        List<int>? meshCandidates = null)
     {
+        triangleIndex = -1;
+        if (target.Kind == ShapeKind.Mesh)
+        {
+            separation = MeshColliderGeometry.CapsuleSeparation(
+                target, point1, point2, radius, movementDirection,
+                out contactPoint, out normal, out triangleIndex, meshCandidates);
+            return;
+        }
+
         switch (target.Kind)
         {
             case ShapeKind.Box:

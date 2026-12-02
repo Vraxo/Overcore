@@ -23,6 +23,10 @@ public sealed class ResourceNameSynchronizer
 
         string targetPropertyName = namePropertyName[..^4];
         PropertyInfo? targetProp = component.GetType().GetProperty(targetPropertyName);
+        if (component is MeshCollider && namePropertyName == nameof(MeshCollider.MeshName))
+        {
+            targetProp = typeof(MeshCollider).GetProperty(nameof(MeshCollider.SharedMesh));
+        }
 
         if (targetProp == null)
         {

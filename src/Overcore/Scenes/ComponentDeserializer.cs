@@ -44,6 +44,7 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("BoxCollider", CreateAndPopulateComponent<BoxCollider>);
         sceneLoader.RegisterComponentFactory("SphereCollider", CreateAndPopulateComponent<SphereCollider>);
         sceneLoader.RegisterComponentFactory("CapsuleCollider", CreateAndPopulateComponent<CapsuleCollider>);
+        sceneLoader.RegisterComponentFactory("MeshCollider", props => CreateMeshColliderComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("LanguageScript", _ => new LanguageScript());
         sceneLoader.RegisterComponentFactory("AudioSource", props => CreateAudioSourceComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("AudioListener", CreateAndPopulateComponent<AudioListener>);
@@ -104,6 +105,24 @@ public static class ComponentDeserializer
         PopulateComponentProperties(renderer, propsDict, nameof(MeshRenderer.Material), nameof(MeshRenderer.Mesh));
 
         return renderer;
+    }
+
+    private static MeshCollider CreateMeshColliderComponent(object properties, IResourceManager resourceManager)
+    {
+        MeshCollider collider = CreateAndPopulateComponent<MeshCollider>(properties);
+        if (properties is not Dictionary<object, object> props)
+        {
+            return collider;
+        }
+
+        string meshName = GetString(props, "Mesh", GetString(props, nameof(MeshCollider.MeshName), collider.MeshName));
+        collider.MeshName = meshName;
+        if (!string.IsNullOrWhiteSpace(meshName) && resourceManager is not null)
+        {
+            collider.SharedMesh = resourceManager.GetMesh(meshName);
+        }
+
+        return collider;
     }
 
     private static AudioSource CreateAudioSourceComponent(object properties, IResourceManager resourceManager)

@@ -383,7 +383,13 @@ public partial class PhysicsSystem : IDisposable
     private void AddStaticShape(Collider collider)
     {
         collider.GetWorldPose(out Vector3 center, out Quaternion rotation, out Vector3 scale);
-        TypedIndex shape = collider.AddBepuShape(Simulation.Shapes, scale);
+        if (collider.AddBepuShape(Simulation.Shapes, BufferPool, scale) is not { } shape)
+        {
+            // An unassigned or empty mesh remains a registered component for queries, but has no native surface.
+            return;
+        }
+
+        center += Vector3.Transform(collider.BepuShapeCenterOffset, rotation);
         StaticHandle handle = Simulation.Statics.Add(new StaticDescription(new RigidPose(center, rotation), shape));
 
         collider.StaticBody = handle;
@@ -438,6 +444,7 @@ public partial class PhysicsSystem : IDisposable
             }
 
             Simulation.Statics.GetDescription(handle, out StaticDescription current);
+            center += Vector3.Transform(collider.BepuShapeCenterOffset, rotation);
 
             bool samePlace = (current.Pose.Position - center).LengthSquared() <= 1.0e-8f;
             bool sameTurn = MathF.Abs(Quaternion.Dot(current.Pose.Orientation, rotation)) >= 0.9999995f;

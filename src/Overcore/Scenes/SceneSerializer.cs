@@ -188,6 +188,10 @@ public class SceneSerializer
                 // MeshRenderer requires special handling for its nested Material object.
                 MeshRenderer mr => SerializeMeshRenderer(mr),
 
+                // MeshCollider quotes its mesh by asset key under Unity's familiar `Mesh` field; the runtime mesh and
+                // native cooking data never enter YAML.
+                MeshCollider meshCollider => SerializeMeshCollider(meshCollider, prefabLocalIds),
+
                 // Named properties rather than reflection, and only the script's own: the editor's hold on it
                 // (Script.IsSuspended) is never written, so it cannot disable the script in a saved scene or a
                 // play-mode snapshot. The author's toggle is written below, with everyone else's.
@@ -279,6 +283,20 @@ public class SceneSerializer
             }
 
             data["Bursts"] = burstsData;
+        }
+
+        return data;
+    }
+
+    private static Dictionary<string, object> SerializeMeshCollider(
+        MeshCollider collider,
+        IReadOnlyDictionary<GameObject, int>? prefabLocalIds)
+    {
+        Dictionary<string, object> data = SerializeComponentProperties(collider, prefabLocalIds);
+        data.Remove(nameof(MeshCollider.MeshName));
+        if (!string.IsNullOrWhiteSpace(collider.MeshName))
+        {
+            data["Mesh"] = collider.MeshName;
         }
 
         return data;
