@@ -1,5 +1,6 @@
 using BepuPhysics;
 using BepuPhysics.Collidables;
+using BepuUtilities.Memory;
 using Overcore.Core;
 using Overcore.Core.Physics;
 using Overcore.Utils;
@@ -98,6 +99,12 @@ public abstract class Collider : Component
     /// <summary>The public name of the shape, for messages and the inspector.</summary>
     internal abstract string ShapeName { get; }
 
+    /// <summary>
+    /// A shape-local recentering translation supplied by Bepu. Convex hulls use this; primitives stay at their collider
+    /// center. The value is already scaled and is rotated into world space by the body/static registration path.
+    /// </summary>
+    internal virtual Vector3 BepuShapeCenterOffset => Vector3.Zero;
+
     /// <summary>Reads the shape's place in the world: where its centre is, how it is turned and how it is scaled.</summary>
     /// <param name="center">Receives the world centre, with <see cref="Center"/> applied.</param>
     /// <param name="rotation">Receives the world rotation.</param>
@@ -143,8 +150,10 @@ public abstract class Collider : Component
 
     /// <summary>The collider's shape as the physics world wants it, scaled to the object's world size.</summary>
     /// <param name="shapes">The simulation's shape set, which takes ownership of the shape.</param>
+    /// <param name="pool">The pool native mesh and hull allocations come from.</param>
     /// <param name="scale">The object's world scale.</param>
-    internal abstract TypedIndex AddBepuShape(Shapes shapes, Vector3 scale);
+    /// <returns>Null when the collider has no usable geometry.</returns>
+    internal abstract TypedIndex? AddBepuShape(Shapes shapes, BufferPool pool, Vector3 scale);
 
     /// <summary>The shape's rotational inertia at a mass, which is what makes a long body harder to spin.</summary>
     /// <param name="mass">The body's mass.</param>
@@ -222,7 +231,7 @@ public sealed class BoxCollider : Collider
 
     internal override string ShapeName => "Box collider";
 
-    internal override TypedIndex AddBepuShape(Shapes shapes, Vector3 scale)
+    internal override TypedIndex? AddBepuShape(Shapes shapes, BufferPool pool, Vector3 scale)
     {
         Vector3 size = Vector3.Max(Vector3.Abs(Size) * Vector3.Abs(scale), new Vector3(1.0e-4f));
         return shapes.Add(new Box(size.X, size.Y, size.Z));
@@ -253,7 +262,7 @@ public sealed class SphereCollider : Collider
 
     internal override string ShapeName => "Sphere collider";
 
-    internal override TypedIndex AddBepuShape(Shapes shapes, Vector3 scale)
+    internal override TypedIndex? AddBepuShape(Shapes shapes, BufferPool pool, Vector3 scale)
     {
         return shapes.Add(new Sphere(MathF.Max(_radius * LargestAxis(scale), 1.0e-4f)));
     }
@@ -300,7 +309,7 @@ public sealed class CapsuleCollider : Collider
 
     internal override string ShapeName => "Capsule collider";
 
-    internal override TypedIndex AddBepuShape(Shapes shapes, Vector3 scale)
+    internal override TypedIndex? AddBepuShape(Shapes shapes, BufferPool pool, Vector3 scale)
     {
         GetCapsule(scale, out float radius, out float length);
         return shapes.Add(new Capsule(radius, length));

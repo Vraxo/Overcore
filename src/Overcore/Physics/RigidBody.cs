@@ -185,7 +185,8 @@ public class RigidBody : Script
     private bool _isKinematic;
     private TypedIndex? _shapeIndex;
 
-    // Where the body sits relative to the object: the collider's centre can be off the object's origin.
+    // Where the body's center sits relative to the object, in object-local space. Keeping it local is essential:
+    // a collider center or convex hull's recentering offset rotates with the body rather than staying world-aligned.
     private Vector3 _bodyOffset;
 
     private Vector3 _pendingForce;
@@ -213,7 +214,7 @@ public class RigidBody : Script
 
     public override void Update(float deltaTime)
     {
-        if (GameObject is not null && GameObject.Transform.Scale != _lastScale)
+        if (GameObject is not null && GameObject.Transform.LossyScale != _lastScale)
         {
             Rebuild();
             return;
@@ -372,7 +373,8 @@ public class RigidBody : Script
 
     /// <summary>Turns a kinematic body; a dynamic body is simply turned where it stands.</summary>
     /// <param name="rotation">How the object should be turned, in world space.</param>
-    public void MoveRotation(Quaternion rotation) => Teleport(GameObject?.Transform.WorldPosition ?? Vector3.Zero, rotation);
+    public void MoveRotation(Quaternion rotation) =>
+        Teleport(GameObject?.Transform.WorldPosition ?? Vector3.Zero, rotation);
 
     /// <summary>Puts the body, and the object with it, at a place and angle, without letting physics push back.</summary>
     /// <param name="position">Where the object should be, in world space.</param>
@@ -388,14 +390,14 @@ public class RigidBody : Script
 
         if (GetBody() is { } body)
         {
-            body.Pose.Position = position + _bodyOffset;
+            body.Pose.Position = position + Vector3.Transform(_bodyOffset, orientation);
             body.Pose.Orientation = orientation;
             body.Velocity.Linear = Vector3.Zero;
             body.Velocity.Angular = Vector3.Zero;
             body.Awake = true;
         }
 
-        gameObject.Transform.WorldPosition = position - _bodyOffset;
+        gameObject.Transform.WorldPosition = position;
         gameObject.Transform.WorldRotation = orientation;
     }
 
@@ -421,7 +423,7 @@ public class RigidBody : Script
             return;
         }
 
-        gameObject.Transform.WorldPosition = position - _bodyOffset;
+        gameObject.Transform.WorldPosition = position - Vector3.Transform(_bodyOffset, orientation);
         gameObject.Transform.WorldRotation = orientation;
     }
 
@@ -439,6 +441,7 @@ public class RigidBody : Script
         BepuStaticHandle = null;
         _shapeIndex = null;
         _physicsSystem = null;
+        _bodyOffset = Vector3.Zero;
         _pendingForce = Vector3.Zero;
         _pendingAcceleration = Vector3.Zero;
         _pendingImpulse = Vector3.Zero;
@@ -501,7 +504,8 @@ public class RigidBody : Script
             return;
         }
 
-        body.Pose.Position = gameObject.Transform.WorldPosition + _bodyOffset;
+        body.Pose.Position = gameObject.Transform.WorldPosition
+            + Vector3.Transform(_bodyOffset, gameObject.Transform.WorldRotation);
         body.Pose.Orientation = gameObject.Transform.WorldRotation;
     }
 
@@ -512,7 +516,7 @@ public class RigidBody : Script
             return;
         }
 
-        _lastScale = gameObject.Transform.Scale;
+        _lastScale = gameObject.Transform.LossyScale;
 
         Collider? collider = gameObject.GetComponent<Collider>();
         TypedIndex shapeIndex;
@@ -522,16 +526,32 @@ public class RigidBody : Script
 
         if (collider is not null)
         {
+            if (collider is MeshCollider { Convex: false } && !IsStatic && !IsKinematic)
+            {
+                Logger.Error($"[RigidBody] '{gameObject.Name}' has a concave MeshCollider on a dynamic body. " +
+                    "Enable Convex on the collider, make the body kinematic/static, or use convex pieces.");
+                return;
+            }
+
             collider.GetWorldPose(out bodyPosition, out bodyRotation, out Vector3 scale);
-            _bodyOffset = bodyPosition - gameObject.Transform.WorldPosition;
-            shapeIndex = collider.AddBepuShape(simulation.Shapes, scale);
-            inertia = collider.ComputeInertia(Mass, scale);
+            if (collider.AddBepuShape(simulation.Shapes, _physicsSystem.BufferPool, scale) is not { } colliderShape)
+            {
+                Logger.Warning($"[RigidBody] '{gameObject.Name}' has no usable collider geometry.");
+                return;
+            }
+
+            shapeIndex = colliderShape;
+            bodyPosition += Vector3.Transform(collider.BepuShapeCenterOffset, bodyRotation);
+            _bodyOffset = Vector3.Transform(
+                bodyPosition - gameObject.Transform.WorldPosition,
+                Quaternion.Inverse(gameObject.Transform.WorldRotation));
+            inertia = !IsStatic && !IsKinematic ? collider.ComputeInertia(Mass, scale) : default;
         }
         else if (gameObject.GetComponent<MeshRenderer>() is { Mesh: { } mesh })
         {
             // No collider: the object is as big as its mesh, which keeps older scenes working.
             BoundingBox aabb = mesh.AABB;
-            Vector3 size = (aabb.Max - aabb.Min) * Vector3.Abs(gameObject.Transform.Scale);
+            Vector3 size = (aabb.Max - aabb.Min) * Vector3.Abs(gameObject.Transform.LossyScale);
             (shapeIndex, inertia) = AddShapeTo(simulation, size);
             bodyPosition = gameObject.Transform.WorldPosition;
             bodyRotation = gameObject.Transform.WorldRotation;

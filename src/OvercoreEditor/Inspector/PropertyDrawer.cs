@@ -715,6 +715,11 @@ public sealed class PropertyDrawer
 
         string targetName = nameProperty[..^4];
         var targetProp = component.GetType().GetProperty(targetName);
+        if (component is MeshCollider && nameProperty == nameof(MeshCollider.MeshName))
+        {
+            targetProp = typeof(MeshCollider).GetProperty(nameof(MeshCollider.SharedMesh));
+        }
+
         if (targetProp is null)
         {
             return;

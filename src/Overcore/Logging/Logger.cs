@@ -1,7 +1,8 @@
-﻿using System.Collections.Concurrent;
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("OvercoreEditor")]
+[assembly: InternalsVisibleTo("Overcore.Tests")]
 
 namespace Overcore.Core.Logging;
 
