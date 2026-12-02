@@ -410,8 +410,9 @@ internal static class CollisionMeshCooker
     {
         bool clean = options.HasFlag(MeshColliderCookingOptions.EnableMeshCleaning);
         bool weld = options.HasFlag(MeshColliderCookingOptions.WeldColocatedVertices);
-        Dictionary<Vector3, int> welded = weld ? [] : new Dictionary<Vector3, int>();
+        Dictionary<Vector3, int> welded = [];
         List<Vector3> points = [];
+        int nextTopologyPoint = 0;
         Dictionary<Vector3, int> hullPointIndices = [];
         Dictionary<(int, int), int> edges = [];
         List<CollisionTriangle> triangles = [];
@@ -459,15 +460,25 @@ internal static class CollisionMeshCooker
                     continue;
                 }
 
-                int vertexA = weld ? Weld(a, welded, points) : AddHullPoint(a, hullPointIndices, points);
-                int vertexB = weld ? Weld(b, welded, points) : AddHullPoint(b, hullPointIndices, points);
-                int vertexC = weld ? Weld(c, welded, points) : AddHullPoint(c, hullPointIndices, points);
-                if (!weld)
+                int vertexA;
+                int vertexB;
+                int vertexC;
+                if (weld)
                 {
-                    // The hull point list doubles as the topology point set when no separate weld list exists.
-                    welded[a] = vertexA;
-                    welded[b] = vertexB;
-                    welded[c] = vertexC;
+                    vertexA = Weld(a, welded, points);
+                    vertexB = Weld(b, welded, points);
+                    vertexC = Weld(c, welded, points);
+                }
+                else
+                {
+                    // Hull construction still benefits from unique positions, but unwelded topology keeps UV/normal
+                    // seams distinct. This makes the option observable to closed-surface containment as intended.
+                    AddHullPoint(a, hullPointIndices, points);
+                    AddHullPoint(b, hullPointIndices, points);
+                    AddHullPoint(c, hullPointIndices, points);
+                    vertexA = nextTopologyPoint++;
+                    vertexB = nextTopologyPoint++;
+                    vertexC = nextTopologyPoint++;
                 }
 
                 AddEdge(edges, vertexA, vertexB);
@@ -484,7 +495,7 @@ internal static class CollisionMeshCooker
             }
         }
 
-        // Welding above owns the point list; without welding AddHullPoint has already made a unique set for hull generation.
+        // Both paths leave a unique position set for hull generation; only their topology IDs differ.
         bool closed = triangles.Count > 0 && edges.Count > 0 && edges.Values.All(count => count == 2);
         CookedCollisionMesh surface = CookedCollisionMesh.Create(
             [.. points], [.. triangles], selected, degenerates, closed);

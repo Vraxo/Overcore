@@ -255,7 +255,7 @@ public sealed class MeshColliderTests
             withoutTop.Add(source.Indices[index + 2]);
         }
 
-        Mesh openTop = MakeMesh(source.Vertices, [.. withoutTop]);
+        Mesh openTop = new(source.Vertices, [.. withoutTop]);
         using PhysicsSystem physics = new();
         using AudioSystem audio = new();
         GameObject gameObject = new("Hull");
