@@ -221,7 +221,8 @@ public class ShadowCastersTests
         // Unity's rule, and the one that makes "the sun on the world only" mean something: the mask decides what the
         // light SEES, so a layer it does not see casts nothing into its depth map — while the colour pass still draws
         // the object, lit by whatever else reaches it.
-        GameObject gameObject = Renderer("player") { Layer = Layers.Default };
+        GameObject gameObject = Renderer("player");
+        gameObject.Layer = Layers.Default;
         GameObject lightObject = new("sun");
         Light allLayers = lightObject.AddComponent(new Light { Type = LightType.Directional });
 
@@ -250,7 +251,8 @@ public class ShadowCastersTests
 
         GameObject visible = Renderer("visible");
         visible.Transform.Position = new System.Numerics.Vector3(0f, 0f, -3f);
-        GameObject hidden = Renderer("hidden") { Layer = Layers.UI };
+        GameObject hidden = Renderer("hidden");
+        hidden.Layer = Layers.UI;
         hidden.Transform.Position = new System.Numerics.Vector3(0f, 0f, -3f);
 
         frame.Culler.Should().BeSameAs(culler);
