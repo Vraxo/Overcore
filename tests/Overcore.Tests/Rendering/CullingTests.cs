@@ -129,7 +129,12 @@ public class CullingTests
 
         gameObject.Transform.Position.Should().Be(eye);
         frustum.Eye.Should().Be(eye);
-        frustum.Forward.Should().Be(Vector3.Normalize(-eye));
+        // Component by component: the quaternion round-trip is exact to float, not to the bit, and an exact vector
+        // comparison would fail on the last place of the square root.
+        Vector3 expectedForward = Vector3.Normalize(-eye);
+        frustum.Forward.X.Should().BeApproximately(expectedForward.X, 0.0001f);
+        frustum.Forward.Y.Should().BeApproximately(expectedForward.Y, 0.0001f);
+        frustum.Forward.Z.Should().BeApproximately(expectedForward.Z, 0.0001f);
 
         frustum.Contains(Vector3.Zero).Should().BeTrue("the camera looks at the origin");
         frustum.Contains(new Vector3(2.7f, 3.6f, 4.5f)).Should().BeTrue("0.7 m in front of the eye, still ahead");
@@ -445,8 +450,11 @@ public class CullingTests
         planar.Keeps(0, Vector3.Zero, -Vector3.UnitZ, new Vector3(-1f, -1f, -100f), new Vector3(1f, 1f, -60f), 100f)
             .Should().BeFalse("a hundred metres down the view is outside a fifty metre budget");
 
-        // The same box on a 150 m budget draws, which is the whole point of the number being per layer.
-        planar.Keeps(0, Vector3.Zero, -Vector3.UnitZ, new Vector3(-1f, -1f, -100f), new Vector3(1f, 1f, -60f), 150f)
+        // The same box on a 150 m budget draws. Note that the per-layer number wins over the fallback argument, so
+        // this needs a camera of its own rather than a larger fallback: the fallback is only consulted for a layer
+        // that has no distance of its own.
+        LayerCullDistances generous = LayerCullDistances.FromCamera(new Camera { LayerCullDistances = [150f] });
+        generous.Keeps(0, Vector3.Zero, -Vector3.UnitZ, new Vector3(-1f, -1f, -100f), new Vector3(1f, 1f, -60f), 100f)
             .Should().BeTrue();
 
         // Spherical: a radius around the eye, so "behind" counts the same as "ahead". The ten-metre box that the
