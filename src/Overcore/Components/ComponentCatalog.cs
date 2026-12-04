@@ -31,6 +31,8 @@ public static class ComponentCatalog
     public static IReadOnlyList<Entry> BuiltIn { get; } =
     [
         new Entry("Camera", typeof(Camera)),
+        new Entry("Camera Brain", typeof(CameraBrain)),
+        new Entry("Virtual Camera", typeof(VirtualCamera)),
         new Entry("Canvas", typeof(Canvas)),
         new Entry("Rect Transform", typeof(RectTransform)),
         new Entry("Rect Mask 2D", typeof(RectMask2D)),
