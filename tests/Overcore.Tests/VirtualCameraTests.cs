@@ -2,7 +2,6 @@ using System.Numerics;
 using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
-using Overcore.Scenes;
 using Xunit;
 
 namespace Overcore.Tests;

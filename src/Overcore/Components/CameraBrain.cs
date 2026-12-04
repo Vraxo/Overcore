@@ -1,6 +1,5 @@
 using System.Numerics;
 using Overcore.Core;
-using Overcore.Scenes;
 
 namespace Overcore.Components;
 
@@ -29,8 +28,8 @@ public class CameraBrain : Component
     /// <summary>True while blending between two virtual cameras.</summary>
     public bool IsBlending => _blendDuration > 0f && _blendElapsed < _blendDuration;
 
-    /// <inheritdoc />
-    public override void LateUpdate(float deltaTime)
+    /// <summary>Updates the driven camera for the current frame.</summary>
+    public void LateUpdate(float deltaTime)
     {
         if (GameObject is null)
         {
