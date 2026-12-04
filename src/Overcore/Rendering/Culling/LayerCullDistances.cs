@@ -127,7 +127,7 @@ public sealed class LayerCullDistances
         // half is in budget draws in full rather than vanishing the moment its far end crosses the line. Comparing
         // the farthest corner instead is the same class of bug as RejectsBox's positive vertex — it rejects a shape
         // the budget only partly covers.
-        float nearest = float.MaxValue;
+        float nearestDot = float.MaxValue;
 
         for (int corner = 0; corner < 8; corner++)
         {
@@ -136,10 +136,10 @@ public sealed class LayerCullDistances
                 (corner & 2) == 0 ? boxMin.Y : boxMax.Y,
                 (corner & 4) == 0 ? boxMin.Z : boxMax.Z);
 
-            nearest = MathF.Min(nearest, Vector3.Dot(point - eye, forward));
+            nearestDot = MathF.Min(nearestDot, Vector3.Dot(point - eye, forward));
         }
 
-        return nearest <= distance;
+        return nearestDot <= distance;
     }
 
     /// <summary>Whether a point — a light, an emitter, an object with no mesh — is inside its layer's budget.</summary>
