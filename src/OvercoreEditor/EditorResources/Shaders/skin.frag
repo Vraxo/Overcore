@@ -63,7 +63,7 @@ uniform vec4 uShadowTexelSize;
 uniform int uReceiveShadows;
 uniform vec3 uCameraForward;
 uniform sampler2DArray uLocalShadowMap;
-uniform mat4 uLocalShadowMatrices[24];
+uniform sampler2D uLocalShadowMatrices;
 uniform vec4 uLocalShadowInfo[4];
 uniform vec4 uLocalShadowParameters[4];
 uniform vec4 uLocalShadowMeta;
@@ -204,6 +204,18 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
 
 // Which cascade a fragment belongs to, by view depth. Not by gl_FragCoord.z: clip-space depth is non-linear in a
 // perspective projection, so comparing it against an orthographic shadow map's linear depth is meaningless.
+mat4 LocalShadowMatrix(int index)
+{
+    // One matrix per four RGBA texels, in the same order the old mat4 array was uploaded. texelFetch, not
+    // texture(): these are exact data reads, and filtering between two matrix elements would corrupt a transform.
+    int texel = index * 4;
+    return mat4(
+        texelFetch(uLocalShadowMatrices, ivec2(texel + 0, 0), 0),
+        texelFetch(uLocalShadowMatrices, ivec2(texel + 1, 0), 0),
+        texelFetch(uLocalShadowMatrices, ivec2(texel + 2, 0), 0),
+        texelFetch(uLocalShadowMatrices, ivec2(texel + 3, 0), 0));
+}
+
 float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                         vec3 lightPosition, float lightRange, float ndotl)
 {
@@ -232,7 +244,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         int layer = int(info.z + 0.5) + face;
         vec4 parameters = uLocalShadowParameters[i];
         vec3 biasedPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
-        vec4 clip = uLocalShadowMatrices[layer] * vec4(biasedPosition, 1.0);
+        vec4 clip = LocalShadowMatrix(layer) * vec4(biasedPosition, 1.0);
         if (clip.w <= 0.0)
             return 1.0;
         vec3 projected = clip.xyz / clip.w;

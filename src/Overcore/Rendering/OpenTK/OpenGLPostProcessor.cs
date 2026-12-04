@@ -37,7 +37,8 @@ internal sealed class OpenGLPostProcessor : IDisposable
     private static ShaderProgram LoadShaderOrThrow(string vert, string frag)
     {
         return ShaderProgram.FromFiles(vert, frag)
-               ?? throw new InvalidOperationException($"Failed to load shader: {vert}, {frag}");
+               ?? throw new InvalidOperationException(
+                   ShaderProgram.DescribeLoadFailure($"Failed to load shader: {vert}, {frag}"));
     }
 
     public void OnResize(int width, int height)

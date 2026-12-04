@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using System.Collections.Immutable;
 
 namespace OvercoreEditor.UI.Inspector;
@@ -21,14 +21,13 @@ public class ComponentTypeMenuBuilder
 
     private void RegisterBuiltInComponents()
     {
-        Register("Camera", typeof(Camera));
-        Register("Light", typeof(Light));
-        Register("Rigid Body", typeof(RigidBody));
-        Register("Box Collider", typeof(BoxCollider));
-        Register("Sphere Collider", typeof(SphereCollider));
-        Register("Capsule Collider", typeof(CapsuleCollider));
-        Register("Audio Source", typeof(AudioSource));
-        Register("Audio Listener", typeof(AudioListener));
+        // Keep the desktop Add Component menu in step with the shared catalog both other front ends use. This
+        // menu predates the catalog and cannot reference it (it lives in the editor assembly), so the names and
+        // order are mirrored here.
+        foreach (ComponentCatalog.Entry entry in ComponentCatalog.BuiltIn)
+        {
+            Register(entry.DisplayName, entry.ComponentType);
+        }
     }
 
     public void Register(string displayName, Type componentType)

@@ -56,7 +56,8 @@ internal sealed class OpenGLParticleRenderer : IDisposable
     public OpenGLParticleRenderer()
     {
         _shader = ShaderProgram.FromFiles("Shaders/particle.vert", "Shaders/particle.frag")
-            ?? throw new InvalidOperationException("Failed to load particle shaders.");
+            ?? throw new InvalidOperationException(
+                ShaderProgram.DescribeLoadFailure("Failed to load particle shaders."));
 
         _viewLocation = _shader.GetUniformLocation("view");
         _projectionLocation = _shader.GetUniformLocation("projection");

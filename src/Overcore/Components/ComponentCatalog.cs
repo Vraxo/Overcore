@@ -1,4 +1,5 @@
 using Overcore.Rendering.Shadows;
+using Overcore.Terrain;
 using System.Reflection;
 
 namespace Overcore.Components;
@@ -59,7 +60,8 @@ public static class ComponentCatalog
         new Entry("Particle System", typeof(ParticleSystem)),
         new Entry("Nav Mesh Surface", typeof(NavMeshSurface)),
         new Entry("Nav Mesh Agent", typeof(NavMeshAgent)),
-        new Entry("Nav Mesh Obstacle", typeof(NavMeshObstacle))
+        new Entry("Nav Mesh Obstacle", typeof(NavMeshObstacle)),
+        new Entry("Terrain", typeof(global::Overcore.Terrain.Terrain))
     ];
 
     /// <summary>
@@ -116,29 +118,42 @@ public static class ScriptableObjectCatalog
     /// <param name="AssetType">A concrete <see cref="ScriptableObject"/> type with a parameterless constructor.</param>
     public sealed record Entry(string MenuPath, string FileName, int Order, Type AssetType);
 
-    /// <summary>Menu entries for a project's data-asset types, sorted by path then order.</summary>
+    /// <summary>Data assets shipped by the engine, available in every project.</summary>
+    public static IReadOnlyList<Entry> BuiltIn { get; } =
+    [
+        new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData))
+    ];
+
+    /// <summary>
+    /// Menu entries for a project's data-asset types plus the built-ins, sorted by path then order.
+    /// </summary>
     /// <param name="assetTypes">Types from a compiled project; anything not a concrete data asset is ignored.</param>
     public static IReadOnlyList<Entry> ForAssetTypes(IEnumerable<Type> assetTypes)
     {
         ArgumentNullException.ThrowIfNull(assetTypes);
 
+        IEnumerable<Entry> projectEntries = assetTypes
+            .Where(type => typeof(ScriptableObject).IsAssignableFrom(type) && !type.IsAbstract)
+            .Select(type =>
+            {
+                Overcore.Attributes.CreateAssetMenuAttribute? menu =
+                    type.GetCustomAttribute<Overcore.Attributes.CreateAssetMenuAttribute>();
+
+                string path = !string.IsNullOrWhiteSpace(menu?.MenuName)
+                    ? menu!.MenuName
+                    : System.Text.RegularExpressions.Regex.Replace(type.Name, "(?<!^)([A-Z])", " $1");
+                string fileName = !string.IsNullOrWhiteSpace(menu?.FileName) ? menu!.FileName : $"New{type.Name}";
+                int order = menu?.Order ?? 0;
+
+                return new Entry(path, fileName, order, type);
+            });
+
         return
         [
-            .. assetTypes
-                .Where(type => typeof(ScriptableObject).IsAssignableFrom(type) && !type.IsAbstract)
-                .Select(type =>
-                {
-                    Overcore.Attributes.CreateAssetMenuAttribute? menu =
-                        type.GetCustomAttribute<Overcore.Attributes.CreateAssetMenuAttribute>();
-
-                    string path = !string.IsNullOrWhiteSpace(menu?.MenuName)
-                        ? menu!.MenuName
-                        : System.Text.RegularExpressions.Regex.Replace(type.Name, "(?<!^)([A-Z])", " $1");
-                    string fileName = !string.IsNullOrWhiteSpace(menu?.FileName) ? menu!.FileName : $"New{type.Name}";
-                    int order = menu?.Order ?? 0;
-
-                    return new Entry(path, fileName, order, type);
-                })
+            .. projectEntries
+                .Concat(BuiltIn)
+                .GroupBy(entry => entry.AssetType)
+                .Select(group => group.First())
                 .OrderBy(entry => entry.MenuPath, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(entry => entry.Order)
                 .ThenBy(entry => entry.AssetType.Name, StringComparer.OrdinalIgnoreCase)

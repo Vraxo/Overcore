@@ -366,8 +366,11 @@ public sealed class ScriptableObjectTests : IDisposable
     {
         var entries = ScriptableObjectCatalog.ForAssetTypes([typeof(MeleeData), typeof(WeaponData)]);
 
-        entries.Should().HaveCount(2);
-        entries[0].AssetType.Should().Be(typeof(WeaponData), "'Items/Weapon' sorts before 'Melee Data'");
-        entries[1].AssetType.Should().Be(typeof(MeleeData));
+        entries.Should().HaveCount(3, "the built-in TerrainData asset is offered in every project");
+        entries.Select(entry => entry.AssetType).Should().Contain(
+            [typeof(WeaponData), typeof(MeleeData), typeof(Overcore.Terrain.TerrainData)]);
+        entries[0].AssetType.Should().Be(typeof(WeaponData), "'Items/Weapon' sorts first");
+        entries[1].AssetType.Should().Be(typeof(MeleeData), "then 'Melee Data'");
+        entries[2].AssetType.Should().Be(typeof(Overcore.Terrain.TerrainData), "then 'Terrain/Terrain Data'");
     }
 }

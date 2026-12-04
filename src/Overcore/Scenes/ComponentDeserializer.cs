@@ -3,6 +3,7 @@ using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.Shadows;
+using Overcore.Terrain;
 using Overcore.Utils;
 using System.Globalization;
 using System.Numerics;
@@ -52,6 +53,7 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("NavMeshSurface", CreateAndPopulateComponent<NavMeshSurface>);
         sceneLoader.RegisterComponentFactory("NavMeshAgent", CreateAndPopulateComponent<NavMeshAgent>);
         sceneLoader.RegisterComponentFactory("NavMeshObstacle", CreateAndPopulateComponent<NavMeshObstacle>);
+        sceneLoader.RegisterComponentFactory("Terrain", CreateAndPopulateComponent<global::Overcore.Terrain.Terrain>);
 
         // The animation layer: these carry references the deferred pass resolves (a clip/controller/avatar by
         // asset guid, a skeleton's bones by object id), so they load as ordinary generic components.

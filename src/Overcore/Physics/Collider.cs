@@ -74,6 +74,18 @@ public abstract class Collider : Component
     [HideInInspector]
     public bool IsRegistered { get; internal set; }
 
+    /// <summary>
+    /// The world <see cref="IsRegistered"/> belongs to. Scene reloads replace the active world, so a collider can
+    /// still be flagged registered while the world that actually owns its shape is gone.
+    /// </summary>
+    internal PhysicsSystem? RegisteredWorld { get; set; }
+
+    /// <summary>
+    /// Internal registration gate for runtime-generated colliders. Ordinary authored colliders are never blocked:
+    /// their <see cref="Awake"/>/<see cref="OnEnable"/> behavior stays unchanged.
+    /// </summary>
+    internal Func<Collider, bool>? RegistrationGate { get; set; }
+
     /// <summary>The rigid body on the same object, if there is one.</summary>
     public RigidBody? AttachedRigidBody => GameObject?.GetComponent<RigidBody>();
 
@@ -166,28 +178,87 @@ public abstract class Collider : Component
         base.OnInstantiated();
         StaticBody = null;
         IsRegistered = false;
+        RegisteredWorld = null;
     }
 
-    /// <summary>Adds the collider to the physics world, which is what makes it collide and be found by queries.</summary>
+    /// <summary>Adds the collider to the active physics world, which is what makes it collide and be found by queries.</summary>
     internal void Register()
     {
-        if (IsRegistered || IsDestroyed)
+        if (IsRegistered || IsDestroyed || RegistrationGate?.Invoke(this) == false)
         {
             return;
         }
 
-        PhysicsSystem.Active?.RegisterCollider(this);
+        PhysicsSystem? world = PhysicsSystem.Active;
+        if (world is null)
+        {
+            return;
+        }
+
+        world.RegisterCollider(this);
+        RegisteredWorld = world;
     }
 
-    /// <summary>Takes the collider out of the physics world, and its fixed shape with it.</summary>
-    internal void Unregister()
+    /// <summary>
+    /// Registers against a specific world, for runtime-generated colliders the active world may no longer own.
+    /// </summary>
+    internal void RegisterTo(PhysicsSystem world)
     {
-        if (!IsRegistered)
+        ArgumentNullException.ThrowIfNull(world);
+
+        if (IsRegistered || IsDestroyed || RegistrationGate?.Invoke(this) == false)
         {
             return;
         }
 
-        PhysicsSystem.Active?.UnregisterCollider(this);
+        world.RegisterCollider(this);
+        RegisteredWorld = world;
+    }
+
+    /// <summary>Re-runs registration after the owner changes the gate.</summary>
+    internal void RefreshRegistration()
+    {
+        if (RegistrationGate?.Invoke(this) == false)
+        {
+            Unregister();
+            return;
+        }
+
+        if (IsRegistered)
+        {
+            UnregisterFromWorld();
+        }
+
+        Register();
+    }
+
+    /// <summary>Takes the collider out of whichever physics world owns it.</summary>
+    internal void Unregister()
+    {
+        UnregisterFromWorld();
+    }
+
+    /// <summary>
+    /// Removes the collider from its recorded world even when <see cref="PhysicsSystem.Active"/> has moved on.
+    /// </summary>
+    internal void UnregisterFromWorld()
+    {
+        PhysicsSystem? world = RegisteredWorld;
+        if (world is null && IsRegistered)
+        {
+            world = PhysicsSystem.Active;
+        }
+
+        if (world is not null)
+        {
+            world.UnregisterCollider(this);
+        }
+        else
+        {
+            IsRegistered = false;
+        }
+
+        RegisteredWorld = null;
     }
 
     /// <summary>

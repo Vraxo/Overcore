@@ -80,6 +80,12 @@ public static class ScriptableObjectRegistry
         }
     }
 
+    /// <summary>Registers the engine's own data assets, e.g. <c>TerrainData</c>.</summary>
+    public static void RegisterBuiltIns()
+    {
+        Register(typeof(Overcore.Terrain.TerrainData));
+    }
+
     /// <summary>Forgets every registration. Tests and assembly reloads use this before re-registering.</summary>
     public static void Clear()
     {

@@ -1,4 +1,4 @@
-﻿using Overcore.Core.Logging;
+using Overcore.Core.Logging;
 using Overcore.Utils;
 using OpenTK.Graphics.OpenGL4;
 
@@ -6,6 +6,24 @@ namespace Overcore.Rendering.OpenTK;
 
 public class ShaderProgram : IDisposable
 {
+    /// <summary>
+    /// Why the most recent <see cref="FromFiles"/> call failed, or null after a successful load. Renderers include
+    /// this in the exception they throw: a null return alone reports only "shaders failed", while the useful part
+    /// is whether the files were missing or the driver rejected the program.
+    /// </summary>
+    public static string? LastLoadError { get; private set; }
+
+    /// <summary>
+    /// The detail a renderer can append to a failed-load exception: the paths, the driver info log, or the read
+    /// error. Kept in one place so every shader-owning renderer reports the same cause.
+    /// </summary>
+    public static string DescribeLoadFailure(string fallback)
+    {
+        string? detail = LastLoadError;
+
+        return string.IsNullOrWhiteSpace(detail) ? fallback : $"{fallback} {detail}";
+    }
+
     public readonly int Handle;
     private bool _disposed;
 
@@ -35,12 +53,18 @@ public class ShaderProgram : IDisposable
 
     public static ShaderProgram? FromFiles(string vertexPath, string fragmentPath)
     {
+        LastLoadError = null;
+
         string? vertSourcePath = EditorResources.Find(vertexPath);
         string? fragSourcePath = EditorResources.Find(fragmentPath);
 
         if (vertSourcePath is null || fragSourcePath is null)
         {
-            Logger.Error($"[ShaderProgram] Could not find shader files: {vertexPath}, {fragmentPath}");
+            LastLoadError =
+                $"shader files were not found under '{Path.Combine(AppContext.BaseDirectory, "EditorResources")}': " +
+                $"{vertexPath} ({(vertSourcePath is null ? "missing" : "found")}), " +
+                $"{fragmentPath} ({(fragSourcePath is null ? "missing" : "found")})";
+            Logger.Error($"[ShaderProgram] {LastLoadError}");
             return null;
         }
 
@@ -52,7 +76,8 @@ public class ShaderProgram : IDisposable
         }
         catch (Exception ex)
         {
-            Logger.Error($"[ShaderProgram] {ex.Message}");
+            LastLoadError = $"{vertexPath} + {fragmentPath}: {ex.Message}";
+            Logger.Error($"[ShaderProgram] {LastLoadError}");
             return null;
         }
     }

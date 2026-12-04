@@ -204,7 +204,8 @@ public class ScriptableObjectSerializer
             // No parameterless constructor: write non-null values as-is.
         }
 
-        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        foreach (PropertyInfo prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                     .OrderBy(property => property.Name, StringComparer.Ordinal))
         {
             if (!prop.CanRead || !prop.CanWrite || prop.GetIndexParameters().Length > 0)
             {

@@ -94,6 +94,7 @@ public abstract class Engine
         _gameWindow.Resized += OnWindowResized;
 
         ComponentDeserializer.RegisterFactories(SceneLoader, ResourceManager);
+        ScriptableObjectRegistry.RegisterBuiltIns();
         LoadRuntimeScripts();
     }
 
@@ -117,6 +118,13 @@ public abstract class Engine
         {
             SceneManager.Update(deltaTime);
         }
+
+        // Terrains own their generated chunks rather than putting them in Scene.GameObjects. They still need a
+        // per-frame hook for revision changes and transform synchronization in both edit and play mode.
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(
+            SceneManager.ActiveScene,
+            SceneManager.ActiveScene?.GameObjects ?? Enumerable.Empty<GameObject>());
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
     }
 
     protected virtual void OnStart() { }
@@ -199,10 +207,25 @@ public abstract class Engine
             }
         }
 
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(
+            SceneManager.ActiveScene,
+            SceneManager.ActiveScene?.GameObjects ?? Enumerable.Empty<GameObject>());
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
+
+        // Runtime terrain chunks are appended to the same submission list as authored objects: the colour and
+        // shadow passes both consume this one enumerable, while Scene.GameObjects stays authored-only.
+        IEnumerable<GameObject> renderObjects = SceneManager.GameObjects;
+        IReadOnlyList<GameObject> terrainObjects =
+            global::Overcore.Terrain.TerrainRuntime.RenderObjectsForFrame();
+        if (terrainObjects.Count > 0)
+        {
+            renderObjects = renderObjects.Concat(terrainObjects);
+        }
+
         Renderer.RenderFrame(
             SceneManager.MainCamera,
             SceneManager.Skybox,
-            SceneManager.GameObjects,
+            renderObjects,
             SceneManager.Lights,
             SelectedGameObject,
             _gameWindow.Width,
