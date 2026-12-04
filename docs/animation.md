@@ -638,7 +638,11 @@ Three things this increment does **not** do, named so they are not mistaken for 
 - **Hashes are ours, not Unity's** (§4.1).
 - **Packed assets** (`Assets.pak`) can carry `.anim`/`.controller`, but a model imported from a pack gets no sibling
   files written — clips for a packed model must be packed alongside it, authored separately.
-- **No frustum culling**, so `UpdateWhenOffscreen` has nothing to skip (§3.3). When culling arrives, it belongs here.
+- **Frustum culling has arrived, `UpdateWhenOffscreen` has not.** `MeshRenderer`'s objects are now culled by the
+  camera's mask, per-layer distances and frustum (`docs/culling.md`), which is the "when culling arrives" this line
+  was waiting for. The *skinned* cull still uses the whole-mesh bounds rather than the animated pose, so
+  `UpdateWhenOffscreen` — skipping a character's skinning work when it is off screen — is the next step, and this is
+  where it belongs.
 - **Veldrid skinning is GPU-deformed now** (`VeldridSkinShaders`, the palette texture — §3.4): scene, shadow and
   outline stages share one `SkinMatrix`, pinned to `skin.vert`'s math by the tests. Both backends still need a real
   graphics-context run to validate deformation, normals, and animated shadows; source tests alone do not prove the

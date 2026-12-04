@@ -42,7 +42,9 @@ public class TransparentSortingTests
         string veldrid = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "SceneRenderer.cs"));
         string openGl = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs"));
 
-        veldrid.Should().Contain("GetSubmeshBoundsCenter(submesh)");
+        // The depth sort still measures each submesh's centre; the SAME cached measurement now feeds the per-submesh
+        // cull, so the two cannot disagree about where a section is.
+        veldrid.Should().Contain("GetSubmeshBounds(submesh)");
         veldrid.Should().Contain("OrderByDescending(draw => draw.ViewDepth)");
         veldrid.Should().Contain("sourceAlphaFactor: BlendFactor.One");
         veldrid.Should().Contain("FaceCullMode.Back");

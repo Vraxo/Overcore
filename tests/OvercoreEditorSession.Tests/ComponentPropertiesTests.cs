@@ -34,11 +34,39 @@ public class ComponentPropertiesTests
             nameof(Light.ShadowBias),
             nameof(Light.ShadowNormalBias),
             nameof(Light.ShadowNearPlane),
-            nameof(Light.ShadowResolution));
+            nameof(Light.ShadowResolution),
+
+            // The layer mask, which is what makes a light's shadow and its lighting respect layers at all.
+            nameof(Light.CullingMask));
 
         properties.Single(property => property.Name == nameof(Light.Type)).Kind.Should().Be(PropertyKind.Choice);
         properties.Single(property => property.Name == nameof(Light.Intensity)).Kind.Should().Be(PropertyKind.Number);
         properties.Single(property => property.Name == nameof(Light.Color)).IsColor.Should().BeTrue();
+
+        // A LayerMask is drawn as an integer row — the raw bits — rather than as a list or a choice, which is the kind
+        // the existing bridge already had for it.
+        properties.Single(property => property.Name == nameof(Light.CullingMask)).Kind.Should().Be(PropertyKind.Integer);
+    }
+
+    [Fact]
+    public void ReadAndApply_ExposeACamerasCullingFieldsToTheGenericInspector()
+    {
+        // No new control kind: the mask is the integer row LayerMask already uses, the distances are the
+        // list-of-numbers row the cascade splits use, and the flag is a bool. That is the whole claim this layer
+        // makes about the editor work — it is a check that the existing bridge covers the fields, not that it grew.
+        Camera camera = new();
+        IReadOnlyList<PropertySnapshot> properties = ComponentProperties.Read(camera);
+
+        properties.Single(property => property.Name == nameof(Camera.CullingMask)).Kind.Should().Be(PropertyKind.Integer);
+        properties.Single(property => property.Name == nameof(Camera.LayerCullDistances)).Kind.Should().Be(PropertyKind.Numbers);
+        properties.Single(property => property.Name == nameof(Camera.LayerCullSpherical)).Kind.Should().Be(PropertyKind.Boolean);
+
+        ComponentProperties.TryApply(camera, nameof(Camera.CullingMask), "1", out _).Should().BeTrue();
+        camera.CullingMask.Should().Be(new LayerMask(1));
+        ComponentProperties.TryApply(camera, nameof(Camera.LayerCullDistances), "0, 0, 12", out _).Should().BeTrue();
+        camera.LayerCullDistances![2].Should().Be(12f);
+        ComponentProperties.TryApply(camera, nameof(Camera.LayerCullSpherical), "true", out _).Should().BeTrue();
+        camera.LayerCullSpherical.Should().BeTrue();
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using Veldrid;
@@ -104,7 +105,17 @@ public partial class VeldridRenderer : IRenderer
         float aspect = windowWidth / Math.Max(1f, windowHeight);
         Matrix4x4 view = mainCamera.GetViewMatrix();
         Matrix4x4 projection = mainCamera.GetProjectionMatrix(aspect);
-        ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, mainCamera, aspect, lights: frameLights);
+
+        // The same policy the OpenGL backend builds: one culler per frame, shared by the depth pass and the colour
+        // pass, so the two backends drop exactly the same objects for exactly the same reasons.
+        ViewCuller culler = ViewCuller.FromCamera(mainCamera, aspect);
+
+        // Mirrors the OpenGL backend: a light that reaches no layer this camera draws is dropped before its uniforms
+        // are uploaded, and the shadow frame is built from the same list so the local-shadow light indices agree.
+        frameLights = frameLights.Where(culler.ReachesDrawnLayers).ToList();
+
+        ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, mainCamera, aspect, lights: frameLights,
+            viewCuller: culler);
         CommandList cl = _graphicsManager.CommandList;
         cl.Begin();
         TextureView? shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
@@ -121,7 +132,7 @@ public partial class VeldridRenderer : IRenderer
 
         _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
             mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox,
-            shadowFrame, shadowMap, localShadowMap);
+            shadowFrame, shadowMap, localShadowMap, culler);
         if (selectedObject?.GetComponent<MeshRenderer>() is not null)
         {
             _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));

@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Culling;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using System.Runtime.InteropServices;
@@ -121,8 +122,15 @@ internal sealed class OpenGLParticleRenderer : IDisposable
         GL.BindBuffer(BufferTarget.ArrayBuffer, 0);
     }
 
-    public void Render(IReadOnlyList<GameObject> gameObjects, Matrix4 view, Matrix4 projection, IResourceManager? resourceManager = null)
+    public void Render(
+        IReadOnlyList<GameObject> gameObjects,
+        Matrix4 view,
+        Matrix4 projection,
+        IResourceManager? resourceManager = null,
+        ViewCuller? culler = null)
     {
+        ViewCuller visible = culler ?? ViewCuller.Everything;
+
         if (gameObjects.Count == 0)
         {
             return;
@@ -140,6 +148,14 @@ internal sealed class OpenGLParticleRenderer : IDisposable
         foreach (GameObject go in gameObjects)
         {
             if (!go.ActiveInHierarchy)
+            {
+                continue;
+            }
+
+            // An emitter is a point with a radius: outside the camera's mask, past its layer's distance, or behind the
+            // eye, it is not drawn — and an emitter behind the eye is the one whose billboards would otherwise fill
+            // the screen for a frame, because a billboard quad spans the whole view once its centre goes negative.
+            if (!visible.KeepsPoint(go.Layer, go.Transform.WorldPosition))
             {
                 continue;
             }

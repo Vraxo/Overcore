@@ -1,3 +1,4 @@
+using Overcore.Core;
 using System.Numerics;
 
 namespace Overcore.Components;
@@ -89,6 +90,108 @@ public class Camera : Component
 
     /// <summary>The vertical field of view in radians, which is the unit a projection matrix takes.</summary>
     public float FieldOfViewRadians => _fieldOfView * (MathF.PI / 180f);
+
+    // ---------------------------------------------------------------- culling
+
+    private LayerMask _cullingMask = LayerMask.Everything;
+    private bool _layerCullSpherical;
+    private float[]? _layerCullDistances;
+
+    /// <summary>
+    /// The layers this camera draws, Unity's <c>cullingMask</c>: a bit set means the layer is visible, so
+    /// <see cref="LayerMask.Nothing"/> draws an empty scene and the default draws all 32.
+    /// </summary>
+    /// <remarks>
+    /// The layer a <see cref="GameObject"/> is on comes from <see cref="GameObject.Layer"/>, and the names come from
+    /// <see cref="Core.Layers"/>, which already carries Unity's first eight. The UI layer is named there for exactly
+    /// this: a scene camera that does not list it leaves the canvas to whichever camera does.
+    /// </remarks>
+    public LayerMask CullingMask
+    {
+        get => _cullingMask;
+        set => _cullingMask = value;
+    }
+
+    /// <summary>
+    /// Whether a layer's cull distance is measured as a sphere around the camera eye — Unity's
+    /// <c>layerCullSpherical</c> — rather than as a distance along its forward axis, which is the default.
+    /// </summary>
+    public bool LayerCullSpherical
+    {
+        get => _layerCullSpherical;
+        set => _layerCullSpherical = value;
+    }
+
+    /// <summary>
+    /// Per-layer cull distances, Unity's <c>layerCullDistances</c>: 32 numbers, one per layer, where zero means
+    /// "use <see cref="FarClipPlane"/>" and a positive one is the distance past which that layer stops drawing.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the inspector's list-of-numbers kind — the one the shadow settings' cascade splits use — which is why it
+    /// is a plain <see cref="float"/> array rather than a wrapper type: both front ends already draw and edit that
+    /// shape, and a scene file already round-trips it as a flow sequence.
+    /// </para>
+    /// <para>
+    /// A written array is rehomed into exactly 32 entries — shorter is padded with zeros, longer is truncated — so
+    /// the getter never hands back an array whose length disagrees with the layer count and a serializer never
+    /// records a ragged list. Writing null restores "no per-layer distances", which is distinct from 32 zeros only in
+    /// what a scene file says: a camera at the defaults writes nothing at all.
+    /// </para>
+    /// <para>
+    /// The array that is stored is a fresh one, and the getter hands back that stored array rather than a copy. That
+    /// makes Unity's idiom work — <c>camera.LayerCullDistances[10] = 15f</c> after assigning the array sets layer 10,
+    /// the way <c>camera.layerCullDistances</c> does — and it is why the copy happens once, on assignment, rather
+    /// than on every read. The culler does not keep the reference: <see cref="Overcore.Rendering.Culling.LayerCullDistances.FromCamera"/>
+    /// copies it into the frame's policy, so a script editing this array mid-frame changes the next frame and never
+    /// the one already being drawn.
+    /// </para>
+    /// </remarks>
+    public float[]? LayerCullDistances
+    {
+        get => _layerCullDistances;
+        set
+        {
+            if (value is null)
+            {
+                _layerCullDistances = null;
+                return;
+            }
+
+            float[] normalised = new float[Layers.Count];
+
+            for (int layer = 0; layer < normalised.Length && layer < value.Length; layer++)
+            {
+                float distance = value[layer];
+                normalised[layer] = float.IsFinite(distance) ? MathF.Max(distance, 0f) : 0f;
+            }
+
+            _layerCullDistances = normalised;
+        }
+    }
+
+    // Handed back for a camera that never set the field. Read-only by convention: every write goes through the
+    // property, which replaces the array rather than editing this one, so a stray write here would be a bug in the
+    // caller — and a shared one would leak into every camera that never set a list.
+    private static readonly float[] NoLayerDistances = new float[Layers.Count];
+
+    /// <summary>
+    /// The per-layer distances as a 32-entry array the culler reads: the stored list when one exists, and a dense
+    /// all-zero one otherwise — zero per entry being the same "use the far plane" a missing entry means. Never null,
+    /// so a caller never has to branch on whether the author set any.
+    /// </summary>
+    /// <remarks>
+    /// A camera with no list gets a shared all-zero array, so the common case allocates nothing and the camera's own
+    /// field stays null — which is what keeps such a camera writing nothing to its scene file.
+    /// </remarks>
+    public float[] GetLayerCullDistances() => _layerCullDistances ?? NoLayerDistances;
+
+    /// <summary>
+    /// Whether this camera draws a layer at all: the mask test alone, without the distance — what a script checks
+    /// when it asks "would this camera show an object on this layer if it were in view".
+    /// </summary>
+    /// <param name="layer">A layer number.</param>
+    public bool DrawsLayer(int layer) => _cullingMask.Contains(layer);
 
     public Matrix4x4 GetViewMatrix()
     {

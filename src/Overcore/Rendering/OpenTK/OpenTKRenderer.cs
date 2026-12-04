@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -145,7 +146,18 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
         }
 
-        ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights);
+        // One culling policy for the frame: the camera's mask, its per-layer distances and its frustum, applied by the
+        // depth pass, the colour pass and the particle pass alike. Built here rather than inside each pass so a
+        // layer's distance can never mean one thing to the shadows and another to the picture.
+        ViewCuller culler = ViewCuller.FromCamera(mainCamera, aspectRatio);
+
+        // A light whose mask reaches no layer the camera draws is dropped before anything uploads it: it could only
+        // contribute to geometry that is not being drawn. The rest keep their place in the frame's fixed light slots,
+        // which is what the shadow pass's light indices are aligned against.
+        frameLights = frameLights.Where(culler.ReachesDrawnLayers).ToList();
+
+        ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights,
+            viewCuller: culler);
 
         _shadowRenderer.Render(
             shadows,
@@ -182,8 +194,8 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
         }
         _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
-            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager);
-        _particleRenderer.Render(sceneObjects, view, projection, _resourceManager);
+            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler);
+        _particleRenderer.Render(sceneObjects, view, projection, _resourceManager, culler);
         if (!isRuntimeMode)
         {
             _gizmoRenderer.Render(gameObjects, selectedObject, ShowPhysicsColliders);

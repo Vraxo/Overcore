@@ -68,7 +68,8 @@ public class VeldridPbrSourceTests
     {
         string shadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridShadowRenderer.cs"));
         shadow.Should().Contain("ShadowCasters.Collect(gameObjects)");
-        shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade.Value, frame)");
+        shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler)");
+        shadow.Should().Contain("ShadowCasters.IsVisibleToLight(gameObject, light)");
         shadow.Should().Contain("Texture2D((uint)side, (uint)side, 1, (uint)layers");
         shadow.Should().Contain("frame.Cascades[layer].LightViewProjection");
         shadow.Should().Contain("data.UpdateBlendShapes(commandList");
@@ -77,7 +78,8 @@ public class VeldridPbrSourceTests
         shadow.Should().Contain("base.a < BaseUvSettings.z");
         shadow.Should().Contain("ShadowCasters.CullsFrontFaces(gameObject)");
         string openglShadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "OpenTK", "OpenGLShadowRenderer.cs"));
-        openglShadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame)");
+        openglShadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler)");
+        openglShadow.Should().Contain("ShadowCasters.IsVisibleToLight(gameObject, light)");
 
         string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
         scene.Should().Contain("float CascadeVisibility(int cascade");

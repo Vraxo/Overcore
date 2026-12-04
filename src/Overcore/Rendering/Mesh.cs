@@ -6,6 +6,10 @@ namespace Overcore.Components;
 /// <summary>A contiguous index range in a mesh and the material slot that shades it.</summary>
 public readonly record struct MeshSubmesh(int IndexStart, int IndexCount, int MaterialIndex = 0);
 
+/// <summary>A submesh's local-space bounds as a sphere: <see cref="Center"/> and the distance from it to the farthest
+/// corner, <see cref="Radius"/>.</summary>
+public readonly record struct SubmeshBounds(Vector3 Center, float Radius);
+
 public class Mesh
 {
     public Vertex[] Vertices { get; }
@@ -14,6 +18,7 @@ public class Mesh
     public BoundingBox AABB { get; }
     private readonly List<MorphTarget> _morphTargets = [];
     private readonly Dictionary<MeshSubmesh, Vector3> _submeshBoundsCenters = [];
+    private readonly Dictionary<MeshSubmesh, SubmeshBounds> _submeshBounds = [];
 
     public Mesh(Vertex[] vertices, uint[] indices, IReadOnlyList<MeshSubmesh>? submeshes = null)
     {
@@ -86,6 +91,56 @@ public class Mesh
         Vector3 center = found ? (min + max) * 0.5f : Vector3.Zero;
         _submeshBoundsCenters[submesh] = center;
         return center;
+    }
+
+    /// <summary>
+    /// A submesh's local-space bounds as a sphere: the centre and the distance from it to the farthest of its eight
+    /// box corners. What <see cref="Overcore.Rendering.Culling.ViewCuller.IsSubmeshVisible"/> tests, and cached for the
+    /// same reason the centre is — a renderer asks every submesh every frame and the answer cannot change, because a
+    /// <see cref="Mesh"/> is immutable once built.
+    /// </summary>
+    /// <param name="submesh">The range to measure.</param>
+    /// <returns>The centre; the radius is zero for an empty range and a degenerate submesh.</returns>
+    public SubmeshBounds GetSubmeshBounds(MeshSubmesh submesh)
+    {
+        if (_submeshBounds.TryGetValue(submesh, out SubmeshBounds cached))
+        {
+            return cached;
+        }
+
+        if (submesh.IndexCount == 0)
+        {
+            _submeshBounds[submesh] = new SubmeshBounds(Vector3.Zero, 0f);
+            return _submeshBounds[submesh];
+        }
+
+        if (submesh.IndexStart < 0 || submesh.IndexCount < 0 || submesh.IndexStart > Indices.Length - submesh.IndexCount)
+            throw new ArgumentOutOfRangeException(nameof(submesh), "Submesh index range is outside the mesh index buffer.");
+
+        Vector3 min = new(float.MaxValue);
+        Vector3 max = new(float.MinValue);
+        bool found = false;
+        int end = submesh.IndexStart + submesh.IndexCount;
+        for (int i = submesh.IndexStart; i < end; i++)
+        {
+            uint index = Indices[i];
+            if (index >= (uint)Vertices.Length)
+                throw new InvalidDataException($"Mesh index {index} is outside the vertex buffer.");
+            Vector3 position = Vertices[(int)index].Position;
+            min = Vector3.Min(min, position);
+            max = Vector3.Max(max, position);
+            found = true;
+        }
+
+        Vector3 center = found ? (min + max) * 0.5f : Vector3.Zero;
+        float radius = found ? (max - min).Length() * 0.5f : 0f;
+
+        // The centre cache stays the authority for depth sorting; this one is set from the same measurement so the
+        // two never disagree about where a submesh is.
+        _submeshBoundsCenters[submesh] = center;
+        _submeshBounds[submesh] = new SubmeshBounds(center, radius);
+
+        return _submeshBounds[submesh];
     }
 
     private BoundingBox CalculateAABB()
