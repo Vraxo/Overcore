@@ -11,7 +11,7 @@ public class VirtualCameraTests
     [Fact]
     public void CameraBrain_SelectsHighestPriorityVirtualCamera()
     {
-        Scene scene = new();
+        Scene scene = new("test.yaml", []);
 
         GameObject camObj = new("MainCamera");
         Camera cam = camObj.AddComponent<Camera>();
@@ -43,7 +43,7 @@ public class VirtualCameraTests
     [Fact]
     public void CameraBrain_BlendsSmoothlyBetweenVirtualCameras()
     {
-        Scene scene = new();
+        Scene scene = new("test.yaml", []);
 
         GameObject camObj = new("MainCamera");
         Camera cam = camObj.AddComponent<Camera>();
