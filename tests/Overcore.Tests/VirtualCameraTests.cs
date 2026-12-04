@@ -17,21 +17,21 @@ public class VirtualCameraTests
         Camera cam = camObj.AddComponent<Camera>();
         CameraBrain brain = camObj.AddComponent<CameraBrain>();
         brain.DefaultBlendDuration = 0f;
-        scene.Add(camObj);
+        scene.AddGameObject(camObj);
 
         GameObject vcamLowObj = new("VCamLow");
         vcamLowObj.Transform.Position = new Vector3(1f, 2f, 3f);
         VirtualCamera vcamLow = vcamLowObj.AddComponent<VirtualCamera>();
         vcamLow.Priority = 5;
         vcamLow.FieldOfView = 50f;
-        scene.Add(vcamLowObj);
+        scene.AddGameObject(vcamLowObj);
 
         GameObject vcamHighObj = new("VCamHigh");
         vcamHighObj.Transform.Position = new Vector3(10f, 20f, 30f);
         VirtualCamera vcamHigh = vcamHighObj.AddComponent<VirtualCamera>();
         vcamHigh.Priority = 20;
         vcamHigh.FieldOfView = 75f;
-        scene.Add(vcamHighObj);
+        scene.AddGameObject(vcamHighObj);
 
         brain.LateUpdate(0.016f);
 
@@ -49,21 +49,21 @@ public class VirtualCameraTests
         Camera cam = camObj.AddComponent<Camera>();
         CameraBrain brain = camObj.AddComponent<CameraBrain>();
         brain.DefaultBlendDuration = 1f;
-        scene.Add(camObj);
+        scene.AddGameObject(camObj);
 
         GameObject vcamAObj = new("VCamA");
         vcamAObj.Transform.Position = Vector3.Zero;
         VirtualCamera vcamA = vcamAObj.AddComponent<VirtualCamera>();
         vcamA.Priority = 10;
         vcamA.FieldOfView = 60f;
-        scene.Add(vcamAObj);
+        scene.AddGameObject(vcamAObj);
 
         GameObject vcamBObj = new("VCamB");
         vcamBObj.Transform.Position = new Vector3(10f, 0f, 0f);
         VirtualCamera vcamB = vcamBObj.AddComponent<VirtualCamera>();
         vcamB.Priority = 5;
         vcamB.FieldOfView = 80f;
-        scene.Add(vcamBObj);
+        scene.AddGameObject(vcamBObj);
 
         // First frame locks onto VCamA
         brain.LateUpdate(0.016f);

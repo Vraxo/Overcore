@@ -101,7 +101,7 @@ public class CameraBrain : Component
         }
 
         VirtualCamera? best = null;
-        foreach (GameObject go in scene.Objects)
+        foreach (GameObject go in scene.GameObjects)
         {
             if (!go.ActiveInHierarchy)
             {
