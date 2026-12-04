@@ -96,11 +96,12 @@ public sealed class LayerCullDistances
     /// <param name="max">The box's world maximum corner.</param>
     /// <param name="fallbackDistance">The distance a layer with no setting of its own uses, normally far clip.</param>
     /// <remarks>
-    /// The box is kept when <em>any</em> part of it is inside the budget, which means the farthest corner along the
-    /// eye's forward axis is the one compared: a box that pokes past the plane still draws, because the near part of
-    /// it is in budget. A layer with no distance, a coordinate that is not a number, or a fallback that is not a
-    /// distance all keep the object — the same conservatism the frustum has, so a missing setting can never hide
-    /// geometry.
+    /// The box is kept when <em>any</em> part of it is inside the budget, which means the corner <em>nearest</em> the
+    /// budget along the eye's forward axis is the one compared: a box that pokes past the limit still draws, because
+    /// its near part is in budget. Comparing the farthest corner instead — the natural mistake, and the one this
+    /// first shipped with — pops a wall out of the picture as the camera walks toward it.
+    /// A layer with no distance, a coordinate that is not a number, or a fallback that is not a distance all keep the
+    /// object: the same conservatism the frustum has, so a missing setting can never hide geometry.
     /// </remarks>
     public bool Keeps(int layer, Vector3 eye, Vector3 forward, Vector3 min, Vector3 max, float fallbackDistance)
     {
@@ -122,7 +123,11 @@ public sealed class LayerCullDistances
             return Vector3.Distance(eye, nearest) <= distance;
         }
 
-        float farthest = float.MinValue;
+        // The NEAREST corner decides: a box is kept when any part of it is inside the budget, so a wall whose near
+        // half is in budget draws in full rather than vanishing the moment its far end crosses the line. Comparing
+        // the farthest corner instead is the same class of bug as RejectsBox's positive vertex — it rejects a shape
+        // the budget only partly covers.
+        float nearest = float.MaxValue;
 
         for (int corner = 0; corner < 8; corner++)
         {
@@ -131,10 +136,10 @@ public sealed class LayerCullDistances
                 (corner & 2) == 0 ? boxMin.Y : boxMax.Y,
                 (corner & 4) == 0 ? boxMin.Z : boxMax.Z);
 
-            farthest = MathF.Max(farthest, Vector3.Dot(point - eye, forward));
+            nearest = MathF.Min(nearest, Vector3.Dot(point - eye, forward));
         }
 
-        return farthest <= distance;
+        return nearest <= distance;
     }
 
     /// <summary>Whether a point — a light, an emitter, an object with no mesh — is inside its layer's budget.</summary>

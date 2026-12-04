@@ -243,6 +243,10 @@ public class ShadowCastersTests
         // so a hidden layer's shadow is left on the floor — visible to nobody, cast by nothing.
         GameObject cameraObject = new("camera");
         Camera camera = cameraObject.AddComponent(new Camera());
+
+        // The mask is what makes layer 5 invisible; a default camera draws all 32 layers, and this test would pass
+        // vacuously (or fail confusingly) if it forgot to set one.
+        camera.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.Default));
         GameObject lightObject = new("sun");
         lightObject.AddComponent(new Light { Type = LightType.Directional, Shadows = ShadowType.Hard });
 

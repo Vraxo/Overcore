@@ -116,8 +116,14 @@ public class CullingTests
         // not the world's. This camera stands at (3, 4, 5) and looks at the origin, so the origin is 7.07 m ahead and
         // the point 0.7 m in front of that is still ahead, while the eye itself is behind its own near plane.
         Vector3 eye = new(3f, 4f, 5f);
-        Quaternion lookAtOrigin = Quaternion.CreateFromRotationMatrix(
-            Matrix4x4.CreateLookAt(eye, Vector3.Zero, Vector3.UnitY));
+
+        // The camera looks along its own -Z, so the rotation that points it at the origin is the one whose -Z axis is
+        // normalize(origin - eye). RotationY(yaw) * RotationX(pitch) applied to -Z lands there; the angles are written
+        // down rather than derived so a wrong sign shows up as the wrong vector instead of as a plausible one.
+        Vector3 forward = Vector3.Normalize(-eye);
+        Quaternion lookAtOrigin = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.Atan2(-forward.X, -forward.Z))
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.Asin(forward.Y));
+
         (Camera camera, GameObject gameObject) = CameraAt(eye, lookAtOrigin);
         Frustum frustum = FrustumOf(camera);
 
@@ -593,18 +599,21 @@ public class CullingTests
         ViewCuller culler = ViewCuller.FromCamera(camera, Aspect);
 
         GameObject gameObject = new("G");
-        gameObject.Transform.Position = new Vector3(0f, 0f, -60f);
 
-        // The mesh's vertices sit 50 m ahead of its own origin, so the world centre is 10 m in front of the eye — well
-        // inside the 30 m budget — while the raw local centre reads as 50 m ahead, which is outside it.
+        // The object stands 40 m BEHIND the eye and its vertices sit 50 m ahead of its own origin, so the world centre
+        // is 10 m in front of the eye — well inside the 30 m budget — while the raw local centre, read as if it were
+        // world space, is 50 m ahead and outside the budget. The two readings disagree about the answer, which is the
+        // only way this test can fail when the bug is present.
+        gameObject.Transform.Position = new Vector3(0f, 0f, 40f);
+
         Vector3 localCentre = new(0f, 0f, -50f);
         Matrix4x4 worldMatrix = gameObject.Transform.GetModelMatrix();
         Vector3 worldCentre = Vector3.Transform(localCentre, worldMatrix);
 
-        worldCentre.Z.Should().BeApproximately(-10f, 0.0001f, "the local centre is -10 once the object's offset applies");
-        localCentre.Z.Should().BeApproximately(-50f, 0.0001f, "the raw local centre is 50 forward, which the budget rejects");
+        worldCentre.Z.Should().BeApproximately(-10f, 0.0001f, "the local centre lands at -10 once the offset applies");
+        localCentre.Z.Should().BeApproximately(-50f, 0.0001f, "the raw local value reads as 50 forward, which the budget rejects");
 
-        // This is the assertion that fails if the distance is measured on the local centre: 50 > 30 culls it here.
+        // 10 m in front of the eye: inside the 30 m budget and inside the frustum, so it draws.
         culler.IsSubmeshVisible(gameObject, localCentre, 0.5f, worldMatrix)
             .Should().BeTrue("the submesh is 10 m from the eye in world space, well inside the 30 m budget");
     }

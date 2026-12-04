@@ -54,7 +54,9 @@ public class ComponentPropertiesTests
         // No new control kind: the mask is the integer row LayerMask already uses, the distances are the
         // list-of-numbers row the cascade splits use, and the flag is a bool. That is the whole claim this layer
         // makes about the editor work — it is a check that the existing bridge covers the fields, not that it grew.
-        Camera camera = new();
+        // A fresh camera has a null distance list, and the bridge skips a null — so the list is shown only once the
+        // author has one, which is what the serializer does too. Setting one is therefore part of the scenario.
+        Camera camera = new() { LayerCullDistances = new float[Layers.Count] };
         IReadOnlyList<PropertySnapshot> properties = ComponentProperties.Read(camera);
 
         properties.Single(property => property.Name == nameof(Camera.CullingMask)).Kind.Should().Be(PropertyKind.Integer);
@@ -185,8 +187,12 @@ public class ComponentPropertiesTests
     public void Read_SkipsWhatTheInspectorCannotEdit()
     {
         // Component.GameObject is [HideInInspector]; Camera's matrices are computed, so they have no setter.
+        // The culling mask and the spherical flag are ordinary writable properties and do appear; the distance list is
+        // absent because it is null on a fresh camera and the bridge skips a property with no value to show.
         ComponentProperties.Read(new Camera()).Select(property => property.Name)
-            .Should().Equal(nameof(Camera.FieldOfView), nameof(Camera.NearClipPlane), nameof(Camera.FarClipPlane));
+            .Should().Equal(
+                nameof(Camera.FieldOfView), nameof(Camera.NearClipPlane), nameof(Camera.FarClipPlane),
+                nameof(Camera.CullingMask), nameof(Camera.LayerCullSpherical));
     }
 
     [Fact]
