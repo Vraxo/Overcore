@@ -46,6 +46,7 @@ public class RuntimeGame : Engine
 
         try
         {
+            ScriptableObjectRegistry.RegisterBuiltIns();
             Assembly assembly = Assembly.LoadFrom(dllPath);
             var scriptTypes = assembly.GetTypes()
                 .Where(t => typeof(Script).IsAssignableFrom(t) && !t.IsAbstract);
@@ -98,5 +99,9 @@ public class RuntimeGame : Engine
         var scene = new Scene(startScenePath, gameObjects);
         SceneManager.OpenScene(scene);
         SceneManager.Start();
+
+        // A standalone game always advances, so generated terrain collision belongs in the world from the start.
+        Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);
+        Overcore.Terrain.TerrainRuntime.SyncPhysics();
     }
 }

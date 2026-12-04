@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Serialization;
@@ -93,6 +93,11 @@ public class PlayModeManager
         State = EditorState.Playing;
         SetScriptsRunningForPlayMode();
 
+        // The scene started above, so generated terrain colliders can join the world now that the transport
+        // actually advances it.
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);
+        global::Overcore.Terrain.TerrainRuntime.SyncPhysics();
+
         Logger.Info("[PlayMode] Game Started.");
     }
 
@@ -105,6 +110,7 @@ public class PlayModeManager
 
         State = EditorState.Paused;
         SetScriptsRunningForPauseMode();
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(false);
         Logger.Info("[PlayMode] Game Paused.");
     }
 
@@ -124,6 +130,8 @@ public class PlayModeManager
         }
 
         State = EditorState.Editing;
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(false);
+        global::Overcore.Terrain.TerrainRuntime.SyncPhysics();
         Logger.Info("[PlayMode] Stopped.");
     }
 

@@ -195,6 +195,7 @@ public partial class PhysicsSystem : IDisposable
         _colliders.Remove(collider);
         _triggers.Remove(collider);
         collider.IsRegistered = false;
+        collider.RegisteredWorld = null;
 
         if (collider.StaticBody is { } handle)
         {
@@ -837,6 +838,15 @@ public partial class PhysicsSystem : IDisposable
     public void Dispose()
     {
         FixedStep = null;
+
+        // Components outlive the world in editor play/stop. A disposed world must not leave them thinking their
+        // shape is still registered, or the next world would skip them.
+        foreach (Collider collider in _colliders)
+        {
+            collider.IsRegistered = false;
+            collider.RegisteredWorld = null;
+        }
+
         _colliders.Clear();
         _triggers.Clear();
         _bodyColliders.Clear();

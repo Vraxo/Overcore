@@ -98,6 +98,7 @@ public class SceneManager : IDisposable
 
         ActiveScene = scene;
         Scene.Active = scene;
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(scene, scene.GameObjects);
         OnActiveSceneChanged?.Invoke(ActiveScene);
     }
 
@@ -128,6 +129,9 @@ public class SceneManager : IDisposable
 
         scene.Dispose();
         _openScenes.RemoveAt(sceneIndex);
+
+        // Chunks live outside the authored list, but their static shapes share this manager's physics world.
+        global::Overcore.Terrain.TerrainRuntime.ReleaseScene(scene);
 
         if (ActiveScene == scene)
         {
@@ -238,6 +242,7 @@ public class SceneManager : IDisposable
         {
             ActiveScene = scene;
             Scene.Active = scene;
+            global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(scene, scene.GameObjects);
             OnActiveSceneChanged?.Invoke(ActiveScene);
         }
     }
@@ -288,6 +293,11 @@ public class SceneManager : IDisposable
         _persistentObjects.Clear();
         ActiveScene = null;
         PendingDestruction.Clear();
+
+        // Terrain chunks live outside Scene.GameObjects, so the scene cannot reach them. Destroy them while the
+        // physics world still exists and can remove their static shapes, then dispose the world.
+        global::Overcore.Terrain.TerrainRuntime.Clear();
+
         AudioSystem.Dispose();
         PhysicsSystem.Dispose();
 

@@ -68,13 +68,15 @@ public class ContentBrowserPanel : IDisposable
         }
 
         var assetTypes = _editor.ScriptManager.AvailableScriptableObjectTypes;
-        if (assetTypes.Count == 0)
+        IReadOnlyList<ScriptableObjectCatalog.Entry> entries =
+            ScriptableObjectCatalog.ForAssetTypes(assetTypes);
+        if (entries.Count == 0)
         {
             ImGui.TextDisabled("No data assets (compile a ScriptableObject first)");
         }
         else if (ImGui.BeginMenu("Create > ScriptableObject"))
         {
-            foreach (ScriptableObjectCatalog.Entry entry in ScriptableObjectCatalog.ForAssetTypes(assetTypes))
+            foreach (ScriptableObjectCatalog.Entry entry in entries)
             {
                 if (ImGui.MenuItem(entry.MenuPath))
                 {

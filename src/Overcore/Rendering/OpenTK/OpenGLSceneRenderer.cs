@@ -31,12 +31,21 @@ internal class OpenGLSceneRenderer : IDisposable
     private const TextureUnit IrradianceTextureUnit = TextureUnit.Texture8;
     private const TextureUnit PrefilteredTextureUnit = TextureUnit.Texture9;
     private const TextureUnit BrdfLutTextureUnit = TextureUnit.Texture10;
+
+    /// <summary>
+    /// The local shadow matrix data's unit. Texture 6 was the first one no receiver sampler used: material maps own
+    /// 0, 3, 4, 5 and 7, the environment maps own 8 through 15, and the bone palette and shadow maps own 1 and 2.
+    /// </summary>
+    private const TextureUnit LocalShadowMatrixTextureUnit = TextureUnit.Texture6;
+
     private const TextureUnit LocalShadowTextureUnit = TextureUnit.Texture11;
     private const TextureUnit GlobalIrradianceTextureUnit = TextureUnit.Texture12;
     private const TextureUnit GlobalPrefilteredTextureUnit = TextureUnit.Texture13;
     private const TextureUnit SecondaryIrradianceTextureUnit = TextureUnit.Texture14;
     private const TextureUnit SecondaryPrefilteredTextureUnit = TextureUnit.Texture15;
     private readonly int _brdfLutHandle;
+    private readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
+    private readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     private List<GameObject> _frameObjects = [];
     private ITexture? _globalEnvironment;
 
@@ -183,8 +192,8 @@ internal class OpenGLSceneRenderer : IDisposable
 
         private readonly ShadowUniforms _shadow;
         private readonly int _localShadowMap;
+        private readonly int _localShadowMatrices;
         private readonly int _localShadowMeta;
-        private readonly int[] _localShadowMatrices = new int[24];
         private readonly int[] _localShadowInfo = new int[4];
         private readonly int[] _localShadowParameters = new int[4];
 
@@ -194,7 +203,8 @@ internal class OpenGLSceneRenderer : IDisposable
         public Program(string vertexPath, string fragmentPath, string description)
         {
             _shader = ShaderProgram.FromFiles(vertexPath, fragmentPath)
-                     ?? throw new InvalidOperationException($"Failed to load {description} shaders.");
+                     ?? throw new InvalidOperationException(
+                         ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders."));
 
             _matrices = new()
             {
@@ -307,9 +317,8 @@ internal class OpenGLSceneRenderer : IDisposable
                 CameraForward = Location("uCameraForward")
             };
             _localShadowMap = Location("uLocalShadowMap");
+            _localShadowMatrices = Location("uLocalShadowMatrices");
             _localShadowMeta = Location("uLocalShadowMeta");
-            for (int i = 0; i < _localShadowMatrices.Length; i++)
-                _localShadowMatrices[i] = Location($"uLocalShadowMatrices[{i}]");
             for (int i = 0; i < 4; i++)
             {
                 _localShadowInfo[i] = Location($"uLocalShadowInfo[{i}]");
@@ -365,22 +374,13 @@ internal class OpenGLSceneRenderer : IDisposable
         public void UploadLocalShadowData(ShadowFrame frame)
         {
             GL.Uniform1(_localShadowMap, (int)LocalShadowTextureUnit);
+
+            // The matrices live in a data texture, not in the fragment stage's default uniform block. The texture
+            // itself is bound and uploaded once per frame by the renderer; both programs sample the same one.
+            GL.Uniform1(_localShadowMatrices, (int)LocalShadowMatrixTextureUnit);
+
             float resolution = Math.Max(1, frame.LocalResolution);
             GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, 4), 1f / resolution, resolution, 0f);
-            for (int matrixIndex = 0; matrixIndex < _localShadowMatrices.Length; matrixIndex++)
-            {
-                Matrix4 matrix = Matrix4.Identity;
-                foreach (LocalShadowLight light in frame.LocalLights)
-                {
-                    int face = matrixIndex - light.FirstLayer;
-                    if (face >= 0 && face < light.FaceCount)
-                    {
-                        matrix = OpenGLSceneRenderer.ToOpenTKMatrix(light.ViewProjections[face]);
-                        break;
-                    }
-                }
-                GL.UniformMatrix4(_localShadowMatrices[matrixIndex], false, ref matrix);
-            }
             for (int index = 0; index < 4; index++)
             {
                 Vector4 info = Vector4.Zero;
@@ -658,6 +658,7 @@ internal class OpenGLSceneRenderer : IDisposable
         _skinned = new Program("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
         _boneTextureLocation = _skinned.Location("uBoneTexture");
         _brdfLutHandle = CreateBrdfLut();
+        _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
     }
 
     private static int CreateBrdfLut()
@@ -744,6 +745,12 @@ internal class OpenGLSceneRenderer : IDisposable
         GL.ActiveTexture(LocalShadowTextureUnit);
         GL.BindTexture(TextureTarget.Texture2DArray, localShadowTexture);
 
+        // One data texture for both programs, filled once per frame. Packing is done on the CPU because the receiver
+        // needs all 24 slots every frame, including the identity-filled ones the frame does not use.
+        LocalShadowMatrixData.Pack(shadows, _localShadowMatrixData);
+        _localShadowMatrixTexture.Bind();
+        _localShadowMatrixTexture.Upload(_localShadowMatrixData);
+
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
         // itself; the alternative is uploading the view matrix into whatever the other program keeps at that index.
         _static.Use();
@@ -775,6 +782,8 @@ internal class OpenGLSceneRenderer : IDisposable
         GL.BindTexture(TextureTarget.Texture2D, 0);
         GL.ActiveTexture(LocalShadowTextureUnit);
         GL.BindTexture(TextureTarget.Texture2DArray, 0);
+        GL.ActiveTexture(LocalShadowMatrixTextureUnit);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
         GL.ActiveTexture(GlobalIrradianceTextureUnit);
         GL.BindTexture(TextureTarget.TextureCubeMap, 0);
         GL.ActiveTexture(GlobalPrefilteredTextureUnit);
@@ -1106,6 +1115,7 @@ internal class OpenGLSceneRenderer : IDisposable
     {
         _static.Dispose();
         _skinned.Dispose();
+        _localShadowMatrixTexture.Dispose();
         GL.DeleteTexture(_brdfLutHandle);
     }
 }

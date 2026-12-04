@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Core.Physics;
+using Overcore.Terrain;
 using System.Numerics;
 
 namespace Overcore.Core;
@@ -34,7 +35,28 @@ public class Scene : IDisposable
     public Guid Id { get; } = Guid.NewGuid();
     public string Name { get; set; }
     public string FilePath { get; set; }
-    public List<GameObject> GameObjects { get; } = [];
+    private readonly SceneObjectList _gameObjects;
+
+    /// <summary>
+    /// The authored object list. Mutation stays public because editor undo/redo deliberately inserts and removes
+    /// objects in place; the list notifies the scene so runtime-only systems stay in sync.
+    /// </summary>
+    public SceneObjectList GameObjects => _gameObjects;
+
+    /// <summary>
+    /// Reconciles runtime-only state after direct edits to <see cref="GameObjects"/>. Scene ownership follows the
+    /// authored list; generated Terrain chunks never appear in it.
+    /// </summary>
+    internal void NotifyGameObjectsChanged()
+    {
+        IsDirty = true;
+        foreach (GameObject gameObject in _gameObjects)
+        {
+            gameObject.AssignScene(this);
+        }
+
+        TerrainRuntime.SyncScene(this, _gameObjects);
+    }
     public List<Light> Lights { get; } = [];
     public Camera? MainCamera { get; set; }
     public Skybox? Skybox { get; private set; }
@@ -60,23 +82,25 @@ public class Scene : IDisposable
             ? "Untitled Scene"
             : Path.GetFileName(filePath);
 
-        GameObjects.AddRange(gameObjects);
+        _gameObjects = new SceneObjectList(this);
+        _gameObjects.AddRangeSilently(gameObjects);
 
-        foreach (GameObject gameObject in GameObjects)
+        foreach (GameObject gameObject in _gameObjects)
         {
-            gameObject.scene = this;
+            gameObject.AssignScene(this);
         }
 
         Active = this;
         FindMainComponents();
+        TerrainRuntime.SyncScene(this, _gameObjects);
     }
 
     public void AddGameObject(GameObject go)
     {
         ArgumentNullException.ThrowIfNull(go);
 
-        go.scene = this;
-        GameObjects.Add(go);
+        go.AssignScene(this);
+        _gameObjects.Add(go);
 
         Light? light = go.GetComponent<Light>();
 
@@ -106,11 +130,11 @@ public class Scene : IDisposable
         go.DestroyComponents();
 
         go.Transform.Parent = null!;
-        GameObjects.Remove(go);
+        _gameObjects.Remove(go);
 
         if (go.scene == this)
         {
-            go.scene = null;
+            go.AssignScene(null);
         }
 
         Light? light = go.GetComponent<Light>();
@@ -121,6 +145,10 @@ public class Scene : IDisposable
         }
 
         go.GetComponent<MeshRenderer>()?.Dispose();
+
+        // The object left through the scene API; generated chunks must go with it even if they were already
+        // unregistered while the terrain was disabled.
+        TerrainRuntime.SyncScene(this, _gameObjects);
         IsDirty = true;
     }
 
@@ -136,7 +164,7 @@ public class Scene : IDisposable
             DetachGameObject(child.GameObject);
         }
 
-        GameObjects.Remove(go);
+        _gameObjects.Remove(go);
 
         if (go.GetComponent<Light>() is { } light)
         {
@@ -145,7 +173,7 @@ public class Scene : IDisposable
 
         if (go.scene == this)
         {
-            go.scene = null;
+            go.AssignScene(null);
         }
 
         IsDirty = true;
@@ -735,10 +763,10 @@ public class Scene : IDisposable
 
             // Everything still in the scene goes with it: the objects are destroyed, not merely forgotten.
             gameObject.IsDestroyed = true;
-            gameObject.scene = null;
+            gameObject.AssignScene(null);
         }
 
-        GameObjects.Clear();
+        _gameObjects.Clear();
         Lights.Clear();
         MainCamera = null;
         Skybox = null;

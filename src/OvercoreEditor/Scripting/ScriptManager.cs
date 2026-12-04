@@ -20,6 +20,7 @@ public class ScriptManager
     {
         _sceneLoader = sceneLoader;
         _gameAssemblyContext = new AssemblyLoadContext("GameScriptsContext", isCollectible: true);
+        ScriptableObjectRegistry.RegisterBuiltIns();
     }
 
     public bool CompileAndRegisterGameScripts(string projectRoot)
@@ -52,6 +53,7 @@ public class ScriptManager
         }
 
         _gameAssemblyContext = new AssemblyLoadContext("GameScriptsContext", isCollectible: true);
+        ScriptableObjectRegistry.RegisterBuiltIns();
 
         string scriptsPath = Path.Combine(projectRoot, "Scripts");
         if (!Directory.Exists(scriptsPath) || !Directory.EnumerateFiles(scriptsPath, "*.cs", SearchOption.AllDirectories).Any())

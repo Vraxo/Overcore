@@ -195,6 +195,7 @@ public sealed class EditorSession : Engine, IDisposable
         ScriptableObjectAsset.ClearCache();
         _scriptComponents = [];
         _scriptContext = NewScriptContext();
+        ScriptableObjectRegistry.RegisterBuiltIns();
 
         bool compiled = LoadProjectScripts();
 

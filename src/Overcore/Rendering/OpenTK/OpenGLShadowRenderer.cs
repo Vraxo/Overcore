@@ -71,12 +71,14 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     public OpenGLShadowRenderer()
     {
         _static = ShaderProgram.FromFiles("Shaders/shadow.vert", "Shaders/shadow.frag")
-                  ?? throw new InvalidOperationException("Failed to load the shadow depth shaders.");
+                  ?? throw new InvalidOperationException(
+                      ShaderProgram.DescribeLoadFailure("Failed to load the shadow depth shaders."));
 
         // The same vertex stage with the palette applied, so a character's shadow walks when the character does. A
         // caster that is not skinned here stands in the light waving its arms while its shadow stands still.
         _skinned = ShaderProgram.FromFiles("Shaders/shadow_skinned.vert", "Shaders/shadow.frag")
-                   ?? throw new InvalidOperationException("Failed to load the skinned shadow depth shaders.");
+                   ?? throw new InvalidOperationException(
+                       ShaderProgram.DescribeLoadFailure("Failed to load the skinned shadow depth shaders."));
 
         _staticModel = _static.GetUniformLocation("model");
         _staticLightMatrix = _static.GetUniformLocation("lightViewProjection");

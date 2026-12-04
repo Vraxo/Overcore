@@ -160,6 +160,10 @@ public class Editor : Engine
         ResourceManager.LoadInitialAssets();
         RegisterBuiltInComponents();
 
+        // The editor opens scenes for authoring, not simulation. Play turns generated terrain collision on once
+        // the transport advances the world.
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(false);
+
         if (ProjectManager.CurrentProject is not null)
         {
             ScriptManager.CompileAndRegisterGameScripts(ProjectManager.CurrentProject.RootPath);

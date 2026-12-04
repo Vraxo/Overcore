@@ -28,7 +28,8 @@ internal class OpenGLSkyboxRenderer : IDisposable
     public OpenGLSkyboxRenderer()
     {
         _shader = ShaderProgram.FromFiles("Shaders/skybox.vert", "Shaders/skybox.frag")
-                 ?? throw new InvalidOperationException("Failed to load skybox shaders.");
+                 ?? throw new InvalidOperationException(
+                     ShaderProgram.DescribeLoadFailure("Failed to load skybox shaders."));
 
         _viewLoc = _shader.GetUniformLocation("view");
         _projLoc = _shader.GetUniformLocation("projection");
