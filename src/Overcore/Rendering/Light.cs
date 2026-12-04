@@ -1,4 +1,5 @@
 using Overcore.Attributes;
+using Overcore.Core;
 using System.Numerics;
 
 namespace Overcore.Components;
@@ -95,4 +96,28 @@ public class Light : Component
     /// explicit override for tests, which is not a scene feature.
     /// </summary>
     public ShadowResolution ShadowResolution { get; set; } = ShadowResolution.High;
+
+    /// <summary>
+    /// The layers this light affects, Unity's <c>Light.cullingMask</c>: a bit set means the light lights that layer,
+    /// and <see cref="LayerMask.Everything"/> — the default — lights all 32.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the mask the colour pass applies when it gathers the frame's lights, and the mask the shadow pass
+    /// applies when it gathers casters: a light that does not see a layer casts no shadow from it, the same two rules
+    /// Unity applies. It closes the gap <c>docs/shadows.md</c> §2.1 left open — the document says the field is
+    /// "deliberately not on this list" because <see cref="Light"/> had no mask; this is that mask.
+    /// </para>
+    /// <para>
+    /// It does not multiply with the light's <c>Intensity</c> or anything else: a light either reaches a layer or it
+    /// does not. The colour pass loops over the layers the camera draws and drops a light that reaches none of them,
+    /// which is why a single <see cref="LayerMask"/> is enough and no per-layer intensity table exists.
+    /// </para>
+    /// </remarks>
+    public LayerMask CullingMask { get; set; } = LayerMask.Everything;
+
+    /// <summary>Whether this light reaches an object on the given layer — Unity's
+    /// <c>(light.cullingMask &amp; (1 &lt;&lt; layer)) != 0</c>.</summary>
+    /// <param name="layer">A layer number.</param>
+    public bool LightsLayer(int layer) => CullingMask.Contains(layer);
 }

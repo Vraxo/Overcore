@@ -190,7 +190,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             GL.UniformMatrix4(_staticLightMatrix, false, ref lightMatrix);
             GL.Uniform1(_staticDiffuse, (int)DiffuseTextureUnit);
 
-            DrawStatic(casters, layer, frame, rendererData);
+            DrawStatic(casters, layer, frame, frame.Light, rendererData);
 
             // The static pass set a per-object cull state that the last static caster chose, so it is reset before the
             // skinned pass reasons about its own casters. Without this a two-sided caster drawn last leaves culling
@@ -202,7 +202,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             GL.Uniform1(_skinnedBoneTexture, (int)BoneTextureUnit);
             GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
 
-            DrawSkinned(casters, layer, frame, skinnedData);
+            DrawSkinned(casters, layer, frame, frame.Light, skinnedData);
         }
 
         foreach (LocalShadowLight light in frame.LocalLights)
@@ -216,13 +216,13 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             _static.Use();
             GL.UniformMatrix4(_staticLightMatrix, false, ref lightMatrix);
             GL.Uniform1(_staticDiffuse, (int)DiffuseTextureUnit);
-            DrawStatic(casters, null, frame, rendererData);
+            DrawStatic(casters, null, frame, light.Light, rendererData);
             SetShadowFaceCulling(true);
             _skinned.Use();
             GL.UniformMatrix4(_skinnedLightMatrix, false, ref lightMatrix);
             GL.Uniform1(_skinnedBoneTexture, (int)BoneTextureUnit);
             GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
-            DrawSkinned(casters, null, frame, skinnedData);
+            DrawSkinned(casters, null, frame, light.Light, skinnedData);
         }
 
         // The colour pass sets its own culling and viewport, so this restores the engine-wide state rather than a
@@ -235,11 +235,15 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         List<GameObject> casters,
         int? layer,
         ShadowFrame frame,
+        Light? light,
         Func<MeshRenderer, OpenGLMeshRendererData> rendererData)
     {
         foreach (GameObject gameObject in casters)
         {
-            if (layer.HasValue && !ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame))
+            // Three reasons a caster is absent from one map: the light's own mask does not reach its layer, the
+            // camera's mask or layer distance drops it (so it casts nothing), or no cascade's slice reaches it.
+            if (!ShadowCasters.IsVisibleToLight(gameObject, light)
+                || !ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler))
             {
                 continue;
             }
@@ -283,11 +287,13 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         List<GameObject> casters,
         int? layer,
         ShadowFrame frame,
+        Light? light,
         Func<MeshRenderer, Skeleton, OpenGLSkinnedMeshData> skinnedData)
     {
         foreach (GameObject gameObject in casters)
         {
-            if (layer.HasValue && !ShadowCasters.IsVisibleToCascade(gameObject, layer.Value, frame))
+            if (!ShadowCasters.IsVisibleToLight(gameObject, light)
+                || !ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler))
             {
                 continue;
             }

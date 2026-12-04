@@ -556,29 +556,8 @@ public class GameObject
             };
         }
 
-        BoundingBox localAABB = meshRenderer.Mesh.AABB;
-        Matrix4x4 worldTransform = Transform.GetModelMatrix();
-
-        Vector3[] corners = {
-            new(localAABB.Min.X, localAABB.Min.Y, localAABB.Min.Z),
-            new(localAABB.Max.X, localAABB.Min.Y, localAABB.Min.Z),
-            new(localAABB.Min.X, localAABB.Max.Y, localAABB.Min.Z),
-            new(localAABB.Min.X, localAABB.Min.Y, localAABB.Max.Z),
-            new(localAABB.Max.X, localAABB.Max.Y, localAABB.Min.Z),
-            new(localAABB.Min.X, localAABB.Max.Y, localAABB.Max.Z),
-            new(localAABB.Max.X, localAABB.Min.Y, localAABB.Max.Z),
-            new(localAABB.Max.X, localAABB.Max.Y, localAABB.Max.Z)
-        };
-
-        Vector3 worldMin = new(float.MaxValue);
-        Vector3 worldMax = new(float.MinValue);
-
-        foreach (Vector3 corner in corners)
-        {
-            Vector3 transformedCorner = Vector3.Transform(corner, worldTransform);
-            worldMin = Vector3.Min(worldMin, transformedCorner);
-            worldMax = Vector3.Max(worldMax, transformedCorner);
-        }
+        (Vector3 worldMin, Vector3 worldMax) = Rendering.Culling.Frustum.WorldBounds(
+            meshRenderer.Mesh.AABB, Transform.GetModelMatrix());
 
         return new()
         {

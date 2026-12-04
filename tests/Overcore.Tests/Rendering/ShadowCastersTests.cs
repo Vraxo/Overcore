@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using Xunit;
 
@@ -212,6 +213,59 @@ public class ShadowCastersTests
         List<GameObject> casters = [.. ShadowCasters.Collect([first, hidden, second])];
 
         casters.Should().Equal(first, second);
+    }
+
+    [Fact]
+    public void ALightCastsNoShadowFromALayerItsMaskDoesNotList()
+    {
+        // Unity's rule, and the one that makes "the sun on the world only" mean something: the mask decides what the
+        // light SEES, so a layer it does not see casts nothing into its depth map — while the colour pass still draws
+        // the object, lit by whatever else reaches it.
+        GameObject gameObject = Renderer("player");
+        gameObject.Layer = Layers.Default;
+        GameObject lightObject = new("sun");
+        Light allLayers = lightObject.AddComponent(new Light { Type = LightType.Directional });
+
+        ShadowCasters.IsVisibleToLight(gameObject, allLayers).Should().BeTrue();
+
+        allLayers.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.Water));
+        ShadowCasters.IsVisibleToLight(gameObject, allLayers).Should().BeFalse();
+
+        // No light is no mask: the question "does this light see it" asked about no light keeps the caster, so a
+        // frame built without a directional light (local lights only) does not lose every caster to a null check.
+        ShadowCasters.IsVisibleToLight(gameObject, null).Should().BeTrue();
+    }
+
+    [Fact]
+    public void ACullerOnTheFrameDropsCastersTheCameraCannotSee()
+    {
+        // The bug this exists for: the colour pass honours the camera's mask and the depth pass never learns about it,
+        // so a hidden layer's shadow is left on the floor — visible to nobody, cast by nothing.
+        GameObject cameraObject = new("camera");
+        Camera camera = cameraObject.AddComponent(new Camera());
+
+        // The mask is what makes layer 5 invisible; a default camera draws all 32 layers, and this test would pass
+        // vacuously (or fail confusingly) if it forgot to set one.
+        camera.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.Default));
+        GameObject lightObject = new("sun");
+        lightObject.AddComponent(new Light { Type = LightType.Directional, Shadows = ShadowType.Hard });
+
+        ViewCuller culler = ViewCuller.FromCamera(camera, 16f / 9f);
+        ShadowFrame frame = ShadowFrame.Build([cameraObject, lightObject], camera, 16f / 9f, viewCuller: culler);
+
+        GameObject visible = Renderer("visible");
+        visible.Transform.Position = new System.Numerics.Vector3(0f, 0f, -3f);
+        GameObject hidden = Renderer("hidden");
+        hidden.Layer = Layers.UI;
+        hidden.Transform.Position = new System.Numerics.Vector3(0f, 0f, -3f);
+
+        frame.Culler.Should().BeSameAs(culler);
+
+        ShadowCasters.IsVisibleToCascade(visible, 0, frame, frame.Culler).Should().BeTrue();
+        ShadowCasters.IsVisibleToCascade(hidden, 0, frame, frame.Culler).Should().BeFalse("the camera does not draw layer 5");
+
+        // Without the culler the same caster is kept, which is what makes the parameter a strict addition.
+        ShadowCasters.IsVisibleToCascade(hidden, 0, frame, culler: null).Should().BeTrue();
     }
 
     [Fact]

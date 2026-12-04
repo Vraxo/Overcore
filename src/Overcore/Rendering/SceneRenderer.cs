@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -437,8 +438,10 @@ public class SceneRenderer : IDisposable
         Skybox? skybox,
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
-        TextureView? localShadowMap)
+        TextureView? localShadowMap,
+        ViewCuller? culler = null)
     {
+        ViewCuller visible = culler ?? ViewCuller.Everything;
         commandList.SetPipeline(_pipeline);
         EnsureShadowSet(shadowMap, localShadowMap);
         UploadLighting(commandList, lights, cameraPosition);
@@ -455,6 +458,10 @@ public class SceneRenderer : IDisposable
                 meshRenderer?.Mesh is null || !meshRenderer.Enabled || !ShadowCasters.IsVisible(gameObject))
                 continue;
 
+            Matrix4x4 worldMatrix = gameObject.Transform.GetModelMatrix();
+            if (!visible.IsVisible(gameObject, meshRenderer.Mesh.AABB, worldMatrix))
+                continue;
+
             VeldridMeshRendererData data = backendDataProvider(meshRenderer);
             SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
             bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
@@ -463,9 +470,12 @@ public class SceneRenderer : IDisposable
                 data.UpdatePalette(skinnedMesh!.Skeleton!, gameObject.Transform.GetModelMatrix(), _graphicsDevice);
             foreach (MeshSubmesh submesh in meshRenderer.Mesh.Submeshes)
             {
+                SubmeshBounds submeshBounds = meshRenderer.Mesh.GetSubmeshBounds(submesh);
+                if (!visible.IsSubmeshVisible(gameObject, submeshBounds.Center, submeshBounds.Radius, worldMatrix))
+                    continue;
+
                 Material material = meshRenderer.GetMaterial(submesh.MaterialIndex);
-                Vector3 localCenter = meshRenderer.Mesh.GetSubmeshBoundsCenter(submesh);
-                Vector3 worldCenter = Vector3.Transform(localCenter, gameObject.Transform.GetModelMatrix());
+                Vector3 worldCenter = Vector3.Transform(submeshBounds.Center, worldMatrix);
                 EnvironmentProbeBinding environment = GetEnvironmentBinding(sceneObjects, worldCenter, skybox?.CubeMapTexture, resources);
                 if (material.AlphaMode == MaterialAlphaMode.Blend)
                 {

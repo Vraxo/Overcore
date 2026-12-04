@@ -85,7 +85,7 @@ public sealed class VeldridShadowRenderer : IDisposable
             commandList.SetFramebuffer(_layerFramebuffers[layer]);
             commandList.SetViewport(0, new Viewport(0, 0, frame.Resolution, frame.Resolution, 0, 1));
             commandList.ClearDepthStencil(1f, 0);
-            DrawCasters(commandList, frame.Cascades[layer].LightViewProjection, layer, frame,
+            DrawCasters(commandList, frame.Cascades[layer].LightViewProjection, layer, frame, frame.Light,
                 casters, rendererData, resources);
         }
 
@@ -96,7 +96,7 @@ public sealed class VeldridShadowRenderer : IDisposable
             commandList.SetFramebuffer(_localFramebuffers[layer]);
             commandList.SetViewport(0, new Viewport(0, 0, frame.LocalResolution, frame.LocalResolution, 0, 1));
             commandList.ClearDepthStencil(1f, 0);
-            DrawCasters(commandList, light.ViewProjections[face], null, frame,
+            DrawCasters(commandList, light.ViewProjections[face], null, frame, light.Light,
                 casters, rendererData, resources);
         }
 
@@ -104,14 +104,15 @@ public sealed class VeldridShadowRenderer : IDisposable
     }
 
     private void DrawCasters(CommandList commandList, Matrix4x4 lightViewProjection, int? cascade,
-        ShadowFrame frame, List<GameObject> casters, Func<MeshRenderer, VeldridMeshRendererData> rendererData,
-        IResourceManager resources)
+        ShadowFrame frame, Light? light, List<GameObject> casters,
+        Func<MeshRenderer, VeldridMeshRendererData> rendererData, IResourceManager resources)
     {
         foreach (GameObject gameObject in casters)
         {
             MeshRenderer? renderer = gameObject.GetComponent<MeshRenderer>();
             if (renderer?.Mesh is null || !renderer.Enabled || renderer.CastShadows == ShadowCastingMode.Off ||
-                (cascade.HasValue && !ShadowCasters.IsVisibleToCascade(gameObject, cascade.Value, frame)))
+                !ShadowCasters.IsVisibleToLight(gameObject, light) ||
+                !ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler))
                 continue;
 
             VeldridMeshRendererData data = rendererData(renderer);

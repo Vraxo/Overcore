@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Culling;
 using System.Numerics;
 
 namespace Overcore.Rendering.Shadows;
@@ -59,6 +60,13 @@ public sealed class ShadowFrame
     /// </remarks>
     public IReadOnlyList<Vector3> SliceCorners => _corners;
 
+    /// <summary>
+    /// The camera's culling policy this frame, or null when the frame was built without one. The depth pass applies it
+    /// before any slice test — a caster the camera's mask or layer distance drops casts no shadow either, so a hidden
+    /// layer's shadow cannot be left on the floor.
+    /// </summary>
+    public ViewCuller? Culler { get; private set; }
+
     /// <summary>No shadows: the value a backend without a depth pass draws with.</summary>
     public static ShadowFrame None { get; } = new();
 
@@ -77,12 +85,17 @@ public sealed class ShadowFrame
     /// Optional ordered light list used by the color pass. Supplying it keeps local-shadow array indices aligned with
     /// the point and spot lights actually uploaded to that pass.
     /// </param>
+    /// <param name="viewCuller">
+    /// The camera's culling policy, so the depth pass drops the casters the colour pass does. Null — the shape every
+    /// existing caller and test uses — leaves the depth pass exactly as it was.
+    /// </param>
     public static ShadowFrame Build(
         IEnumerable<GameObject>? gameObjects,
         Camera? camera,
         float aspect,
         int resolution = 0,
-        IEnumerable<Light>? lights = null)
+        IEnumerable<Light>? lights = null,
+        ViewCuller? viewCuller = null)
     {
         if (gameObjects is null || camera is null || camera.GameObject is null)
         {
@@ -132,7 +145,8 @@ public sealed class ShadowFrame
             LocalLights = localLights,
             _fits = fits,
             _ranges = ranges,
-            _corners = corners
+            _corners = corners,
+            Culler = viewCuller
         };
     }
 

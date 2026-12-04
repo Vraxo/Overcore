@@ -416,6 +416,63 @@ public class ShadowSerializationTests
         loaded.Environment.Should().NotBeNull();
     }
 
+    [Fact]
+    public void ACamerasCullingFieldsSurviveASaveAndALoad()
+    {
+        // The camera's three new fields go through the generic property bridge — a LayerMask through the serializer's
+        // own branch, a float[] through the flow sequence and TryConvertFromList, a bool like any other — so this is a
+        // check that the bridge already covers them and not that a new path was written.
+        GameObject gameObject = new("eye");
+        Camera camera = gameObject.AddComponent(new Camera());
+        camera.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.UI), Layers.NameOf(Layers.Default));
+        camera.LayerCullSpherical = true;
+        camera.LayerCullDistances = new float[Layers.Count];
+        camera.LayerCullDistances[0] = 40f;
+        camera.LayerCullDistances[10] = 15f;
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+        yaml.Should().Contain("CullingMask").And.Contain("LayerCullDistances").And.Contain("LayerCullSpherical");
+
+        Camera loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<Camera>()!;
+
+        loaded.CullingMask.Should().Be(camera.CullingMask);
+        loaded.LayerCullSpherical.Should().BeTrue();
+        loaded.GetLayerCullDistances()[0].Should().Be(40f);
+        loaded.GetLayerCullDistances()[10].Should().Be(15f);
+        // And what was not set stays unset rather than becoming a zero in the file that reads back as a decision.
+        loaded.GetLayerCullDistances()[5].Should().Be(0f);
+    }
+
+    [Fact]
+    public void ANewCameraWritesNoCullingFields()
+    {
+        // Every field is at its default, so the scene file says nothing about any of them — the rule the whole
+        // serializer follows, and the reason a project that never touches culling gains no new YAML.
+        GameObject gameObject = new("eye");
+        gameObject.AddComponent(new Camera());
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+
+        yaml.Should().NotContain("CullingMask");
+        yaml.Should().NotContain("LayerCullDistances");
+        yaml.Should().NotContain("LayerCullSpherical");
+    }
+
+    [Fact]
+    public void ALightsCullingMaskSurvivesASaveAndALoad()
+    {
+        GameObject gameObject = new("lamp");
+        Light light = gameObject.AddComponent(new Light());
+        light.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.UI));
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+        Light loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<Light>()!;
+
+        loaded.CullingMask.Should().Be(light.CullingMask);
+        loaded.LightsLayer(Layers.UI).Should().BeTrue();
+        loaded.LightsLayer(Layers.Default).Should().BeFalse();
+    }
+
     /// <summary>A material with no texture, which is all a round-trip of the mesh needs.</summary>
     private static Material Untextured() => new(new FakeTexture(), "none");
 

@@ -1,6 +1,7 @@
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
 using OpenTK.Graphics.OpenGL4;
@@ -47,6 +48,7 @@ internal class OpenGLSceneRenderer : IDisposable
     private readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
     private readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     private List<GameObject> _frameObjects = [];
+    private ViewCuller _culler = ViewCuller.Everything;
     private ITexture? _globalEnvironment;
 
     /// <summary>
@@ -712,12 +714,14 @@ internal class OpenGLSceneRenderer : IDisposable
         ShadowFrame shadows,
         int shadowTexture = 0,
         int localShadowTexture = 0,
-        IResourceManager? resourceManager = null)
+        IResourceManager? resourceManager = null,
+        ViewCuller? culler = null)
     {
         // Materialised once: each pass walks the list, and the scene's objects are a live collection a script may
         // have added to this frame.
         List<GameObject> objects = [.. gameObjects];
         _frameObjects = objects;
+        _culler = culler ?? ViewCuller.Everything;
         List<Light> lit = [.. lights];
 
         // The eye's forward axis, read off the view matrix rather than from the camera: -Z in view space, so the
@@ -808,7 +812,8 @@ internal class OpenGLSceneRenderer : IDisposable
                 || renderer.Mesh is null
                 || !renderer.Enabled
                 || !go.ActiveInHierarchy
-                || go.GetComponent<Skybox>() is not null)
+                || go.GetComponent<Skybox>() is not null
+                || !_culler.IsVisible(go, renderer.Mesh.AABB, go.Transform.GetModelMatrix()))
             {
                 continue;
             }
@@ -837,7 +842,8 @@ internal class OpenGLSceneRenderer : IDisposable
                 || renderer.Mesh is null
                 || !renderer.Enabled
                 || !go.ActiveInHierarchy
-                || go.GetComponent<Skybox>() is not null)
+                || go.GetComponent<Skybox>() is not null
+                || !_culler.IsVisible(go, renderer.Mesh.AABB, go.Transform.GetModelMatrix()))
             {
                 continue;
             }
@@ -880,9 +886,15 @@ internal class OpenGLSceneRenderer : IDisposable
                 continue;
 
             System.Numerics.Matrix4x4 model = gameObject.Transform.GetModelMatrix();
+            if (!_culler.IsVisible(gameObject, renderer.Mesh.AABB, model))
+                continue;
+
             foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
             {
                 if (renderer.GetMaterial(submesh.MaterialIndex).AlphaMode != MaterialAlphaMode.Blend)
+                    continue;
+
+                if (!IsSubmeshVisible(gameObject, renderer.Mesh, submesh, model))
                     continue;
 
                 System.Numerics.Vector3 localCenter = renderer.Mesh.GetSubmeshBoundsCenter(submesh);
@@ -934,6 +946,18 @@ internal class OpenGLSceneRenderer : IDisposable
         GL.ActiveTexture(TextureUnit.Texture0);
     }
 
+    /// <summary>
+    /// Whether one submesh reaches into the view. Delegates to <see cref="ViewCuller.IsSubmeshVisible"/> with the
+    /// submesh's cached local sphere, so the test costs one transform once the mesh has been measured.
+    /// </summary>
+    private bool IsSubmeshVisible(GameObject gameObject, Mesh mesh, MeshSubmesh submesh,
+        System.Numerics.Matrix4x4 worldMatrix)
+    {
+        SubmeshBounds bounds = mesh.GetSubmeshBounds(submesh);
+
+        return _culler.IsSubmeshVisible(gameObject, bounds.Center, bounds.Radius, worldMatrix);
+    }
+
     private void DrawSingleObject(
         GameObject go,
         MeshRenderer renderer,
@@ -964,10 +988,18 @@ internal class OpenGLSceneRenderer : IDisposable
         MeshSubmesh? submeshOnly = null)
     {
         GL.BindVertexArray(vaoHandle);
+        System.Numerics.Matrix4x4 model = go.Transform.GetModelMatrix();
         foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
         {
             if (submeshOnly is { } requested && submesh != requested)
                 continue;
+
+            // The object passed the whole-mesh test already; this drops a section that is entirely outside, so a
+            // merged mesh draws only the ranges the eye can reach. A per-submesh rejection is a saving, never a
+            // correctness requirement, which is why it can use the looser sphere bound.
+            if (!IsSubmeshVisible(go, renderer.Mesh, submesh, model))
+                continue;
+
             Material material = renderer.GetMaterial(submesh.MaterialIndex);
             bool isTransparent = material.AlphaMode == MaterialAlphaMode.Blend;
             if (transparentPass != isTransparent)
@@ -989,7 +1021,7 @@ internal class OpenGLSceneRenderer : IDisposable
             BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
             GL.ActiveTexture(TextureUnit.Texture0);
 
-            program.UploadMaterial(material, ToOpenTKMatrix(go.Transform.GetModelMatrix()));
+            program.UploadMaterial(material, ToOpenTKMatrix(model));
             System.Numerics.Vector3 localCenter = renderer.Mesh.GetSubmeshBoundsCenter(submesh);
             System.Numerics.Vector3 worldCenter = System.Numerics.Vector3.Transform(localCenter, go.Transform.GetModelMatrix());
             program.UploadEnvironment(ReflectionProbe.Resolve(_frameObjects, worldCenter, _globalEnvironment, resourceManager));

@@ -3,6 +3,9 @@
 > `ShadowDepthTarget` layered attachment (§5.1) and the receiver in `scene.frag` / `skin.frag` (§6) all exist, and
 > `OpenTKRenderer.RenderScenePass` runs the pass before `_postProcessor.BeginFrame()`. Every setting in §2 is
 > editable from both front ends and round-trips through the scene file, `Splits` included.
+> The caster list is also filtered by the camera's culling policy (its mask, per-layer distances and frustum — see
+> `docs/culling.md`), so a layer a camera hides casts no shadow either, and by each casting light's own
+> `Light.CullingMask`.
 > The tests pin what needs no GPU — splits, the fit, the caster rules, the frame's early returns, the receivers'
 > text against each other, the inspector's list kind, and the round-trip of every new serialized property. CI also
 > compiles every shader and links all ten programs with `glslang`, which is what caught the compile error in both
@@ -75,11 +78,13 @@ names and the same meaning:
 | `ShadowNormalBias` | `float` | `0.4` | Normal offset, in shadow-map texels (§6.1). |
 | `ShadowNearPlane` | `float` | `0.2` | Directional receivers ignore shadows nearer than this camera-space depth; local point/spot projections use it as their near clip plane. |
 | `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels for directional maps; local maps currently cap at 1024 texels a side to bound array memory. |
+| `CullingMask` | `LayerMask` | `Everything` | The layers this light reaches. A light that reaches no layer the camera draws is dropped before its uniforms are uploaded; a caster on a layer the casting light does not list is absent from that light's depth map (§5.2). |
 
-`Light.CullingMask` is deliberately **not** on this list, though it is on Unity's. The existing `Light` has no culling
-mask, nothing in either colour pass reads a light's layers, and adding one would be a change to what a light *is* rather
-than to how it casts — so a light still illuminates every layer it always did, and §5.2's caster list is filtered by
-layers only once there is a mask for it to be filtered by.
+`Light.CullingMask` **is** on this list now — it was deliberately absent while `Light` had no mask at all, and the
+culling layer (`docs/culling.md`) is the mask that closes the gap. Two rules, both Unity's: the colour pass drops a
+light whose mask overlaps no drawn layer once per frame (a forward renderer cannot test the mask per surface without
+carrying it into the shader, so this is the frame-level approximation), and §5.2's caster list is filtered by the
+casting light's mask, so a light that does not see a layer casts no shadow from it.
 
 `ShadowType`, `ShadowResolution` and the existing `LightType` are all drawn as enum popups by both front ends — `PropertyDrawer.cs:48` and `ComponentProperties.cs:360` — and all three round-trip through the existing serializer with no new code: `SerializeComponentProperties` reflects over public writable properties and writes each one only when it differs from a fresh instance's default, and `ComponentDeserializer.TryConvertValue` parses a `string` with `Enum.Parse(..., ignoreCase: true)` and a number with `Convert.ChangeType`. The inspector needs no new control kind either: `ShadowStrength`, `ShadowBias` and `ShadowNormalBias` are floats that `[Range]` already covers.
 
@@ -662,9 +667,9 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
   shadows every light that says it should; matching that is a texture array per light and a second cascade set, and it
   belongs with the point/spot work rather than before it.
 - **Local shadow budget is bounded.** Up to four point/spot lights cast in a frame, with point lights consuming six array layers each and spot lights one. Local map resolution is capped at 1024; scenes that need many high-resolution local shadows need atlas budgeting and GPU/runtime profiling before that limit can safely rise.
-- **No occlusion culling, and no culling hierarchy.** §5.2 tests each caster's box against each cascade's slice, so an
-  object is not drawn into a cascade that cannot see it — but the test is an iteration over a flat list, so it is
-  `casters × cascades` box tests a frame. A BVH over the scene's objects is what removes that, and it is what a scene
+- **No occlusion culling, and no culling hierarchy.** §5.2 tests each caster's box against each cascade's slice (and
+  now against the camera's `ViewCuller` first — `docs/culling.md`), so an object is not drawn into a cascade that
+  cannot see it — but the test is an iteration over a flat list, so it is `casters × cascades` box tests a frame. A BVH over the scene's objects is what removes that, and it is what a scene
   with tens of thousands of casters would need; §8's "occlusion" half of the phrase is untouched either way.
 - **Cutouts test texture alpha only, not vertex alpha.** `Material.AlphaCutoff` (§5.5) discards in all three fragment
   stages, and the colour passes weigh `Vertex.Color.a` in as well because the output alpha already does. The depth pass
