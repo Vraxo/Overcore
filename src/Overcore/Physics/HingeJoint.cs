@@ -187,9 +187,9 @@ public sealed class HingeJoint : Joint
         if (UseLimits)
         {
             // A limit is one-sided: once the swing is pushed back inside the range the constraint goes slack, so any
-            // rebound velocity at the moment it leaves contact coasts forever on a frictionless hinge. Overdamp the
-            // dead stop (bounciness 0) so the swing settles at the bound instead of drifting back off it.
-            float dampingRatio = 2.0f * (1.0f - Math.Clamp(LimitsBounciness, 0.0f, 1.0f));
+            // rebound velocity from the push-back coasts forever on a frictionless hinge. Heavily overdamp the dead
+            // stop (bounciness 0) so the push-back is gentle and the swing settles at the bound instead of drifting.
+            float dampingRatio = 10.0f * (1.0f - Math.Clamp(LimitsBounciness, 0.0f, 1.0f));
             TwistLimit limit = new()
             {
                 LocalBasisA = _basisA,
