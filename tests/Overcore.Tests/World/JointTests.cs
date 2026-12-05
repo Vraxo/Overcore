@@ -142,10 +142,14 @@ public class JointTests
         _ = StartScene(physics, audio, door);
         door.GetComponent<RigidBody>()!.AngularVelocity = new Vector3(0.0f, 10.0f, 0.0f);
         Advance(physics, 5);
-        float early = hinge.Angle;
-        Advance(physics, 115);
-        float late = hinge.Angle;
-        early.Should().BeApproximately(30.0f, 5.0f, $"DIAGNOSTIC early={early} late={late} attached={hinge.IsAttached}");
+        float a5 = hinge.Angle;
+        Advance(physics, 25);
+        float a30 = hinge.Angle;
+        Advance(physics, 30);
+        float a60 = hinge.Angle;
+        Advance(physics, 60);
+        float a120 = hinge.Angle;
+        a5.Should().Be(a120, $"DIAG a5={a5} a30={a30} a60={a60} a120={a120} attached={hinge.IsAttached}");
     }
 
     [Fact]
@@ -409,11 +413,11 @@ public class JointTests
         GameObject hips = new("Hips");
         hips.Transform.WorldPosition = new Vector3(0.0f, 2.0f, 0.0f);
         GameObject spine = new("Spine");
-        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
         spine.Transform.Parent = hips.Transform;
+        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
         GameObject head = new("Head");
-        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
         head.Transform.Parent = spine.Transform;
+        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
 
         RagdollBuilder.Create(hips, new RagdollBuilder.Options { TotalMass = 30.0f, Thickness = 0.08f });
         _ = StartScene(physics, audio, hips, spine, head);
@@ -435,11 +439,11 @@ public class JointTests
         GameObject hips = new("Hips");
         hips.Transform.WorldPosition = new Vector3(0.0f, 2.0f, 0.0f);
         GameObject spine = new("Spine");
-        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
         spine.Transform.Parent = hips.Transform;
+        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
         GameObject head = new("Head");
-        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
         head.Transform.Parent = spine.Transform;
+        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
 
         RagdollBuilder.Create(hips, new RagdollBuilder.Options { TotalMass = 30.0f, Thickness = 0.08f });
         _ = StartScene(physics, audio, hips, spine, head);
