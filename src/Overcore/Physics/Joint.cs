@@ -278,7 +278,7 @@ public abstract class Joint : Script
         }
 
         int geometryHash = ComputeGeometryHash(ownHandle, connectedHandle);
-        if (!_attached || geometryHash != _geometryHash)
+        if (!_attached || geometryHash != _geometryHash || ConstraintsWereRemoved())
         {
             RemoveConstraints();
             Frame frame = BuildFrame(ownHandle, connectedHandle);
@@ -557,6 +557,29 @@ public abstract class Joint : Script
         hash.Add(b.Value);
         hash.Add(GeometryHash());
         return hash.ToHashCode();
+    }
+
+    /// <summary>
+    /// True when the solver has dropped one of the joint's constraints. Bepu removes a body's constraints when the
+    /// body is removed, and a rebuilt body can reuse the same handle value — so the geometry hash alone would not
+    /// notice. Detecting the missing constraint lets the joint re-attach instead of staying silently broken.
+    /// </summary>
+    private bool ConstraintsWereRemoved()
+    {
+        if (_physics is null)
+        {
+            return false;
+        }
+
+        foreach ((ConstraintHandle handle, _) in _constraints)
+        {
+            if (!_physics.Simulation.Solver.ConstraintExists(handle))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void RemoveConstraints()

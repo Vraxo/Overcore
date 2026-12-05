@@ -76,7 +76,9 @@ public sealed class HingeJoint : Joint
                 return 0.0f;
             }
 
-            return TwistAngle(a.Pose.Orientation, b.Pose.Orientation, _basisA, _basisB) * Rad2Deg;
+            // Bepu measures the twist of B relative to A; Unity's angle is this body's rotation relative to the
+            // connected anchor (A relative to B), the same right-hand sense as the Velocity readout below.
+            return -TwistAngle(a.Pose.Orientation, b.Pose.Orientation, _basisA, _basisB) * Rad2Deg;
         }
     }
 

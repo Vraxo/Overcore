@@ -309,7 +309,9 @@ public sealed class ConfigurableJoint : Joint
                 LocalOffsetA = _localOffsetA,
                 LocalOffsetB = _localOffsetB,
                 LocalPlaneNormal = axis,
-                TargetOffset = targetOffset,
+                // Bepu's servo drives the connected anchor (B) relative to this body (A); Unity's targetPosition is
+                // this body relative to the connected anchor, so the offset is negated (docs/joints.md §8).
+                TargetOffset = -targetOffset,
                 SpringSettings = new SpringSettings(MathF.Max(frequency, 0.1f), MathF.Max(dampingRatio, 0.0f)),
                 ServoSettings = new ServoSettings(float.MaxValue, 0.0f, ForceOrUnlimited(maximumForce))
             }), ImpulseShape.Distance));

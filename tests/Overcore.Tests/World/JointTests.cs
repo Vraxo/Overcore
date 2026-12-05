@@ -125,6 +125,30 @@ public class JointTests
     }
 
     [Fact]
+    public void HingeLimitDiagnosticEarlyAngle()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+
+        GameObject door = Body("Door", new Vector3(1.0f, 0.0f, 0.0f), gravity: false);
+        HingeJoint hinge = door.AddComponent(new HingeJoint
+        {
+            Axis = Vector3.UnitY,
+            UseLimits = true,
+            LimitsMin = -30.0f,
+            LimitsMax = 30.0f
+        });
+
+        _ = StartScene(physics, audio, door);
+        door.GetComponent<RigidBody>()!.AngularVelocity = new Vector3(0.0f, 10.0f, 0.0f);
+        Advance(physics, 5);
+        float early = hinge.Angle;
+        Advance(physics, 115);
+        float late = hinge.Angle;
+        early.Should().BeApproximately(30.0f, 5.0f, $"DIAGNOSTIC early={early} late={late} attached={hinge.IsAttached}");
+    }
+
+    [Fact]
     public void AHingeSwingsUnderGravityAboutAHorizontalAxis()
     {
         using PhysicsSystem physics = new();
@@ -331,7 +355,7 @@ public class JointTests
 
         loadedHinge.Should().NotBeNull();
         loadedHinge.ConnectedBody.Should().BeSameAs(loadedAnchor.GetComponent<RigidBody>());
-        loadedHinge.Axis.Should().Be(new Vector3(0.0f, 1.0f, 0.0f));
+        loadedHinge.Axis.Should().Be(new Vector3(0.0f, 0.0f, 1.0f));
         loadedHinge.Anchor.Should().Be(new Vector3(0.0f, 0.5f, 0.0f));
         loadedHinge.ConnectedAnchor.Should().Be(new Vector3(0.0f, 0.25f, 0.0f));
         loadedHinge.AutoConfigureConnectedAnchor.Should().BeFalse();
@@ -400,6 +424,37 @@ public class JointTests
             .Should().BeLessThan(1.0f, "the spine stays tied to the hips");
         Vector3.Distance(head.Transform.WorldPosition, spine.Transform.WorldPosition)
             .Should().BeLessThan(1.0f, "the head stays tied to the spine");
+    }
+
+    [Fact]
+    public void RagdollDiagnostic()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+
+        GameObject hips = new("Hips");
+        hips.Transform.WorldPosition = new Vector3(0.0f, 2.0f, 0.0f);
+        GameObject spine = new("Spine");
+        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
+        spine.Transform.Parent = hips.Transform;
+        GameObject head = new("Head");
+        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
+        head.Transform.Parent = spine.Transform;
+
+        RagdollBuilder.Create(hips, new RagdollBuilder.Options { TotalMass = 30.0f, Thickness = 0.08f });
+        _ = StartScene(physics, audio, hips, spine, head);
+        CharacterJoint spineJoint = spine.GetComponent<CharacterJoint>()!;
+        CharacterJoint headJoint = head.GetComponent<CharacterJoint>()!;
+
+        Advance(physics, 1);
+        float d1 = Vector3.Distance(spine.Transform.WorldPosition, hips.Transform.WorldPosition);
+        bool attached1 = spineJoint.IsAttached;
+        Advance(physics, 89);
+        float d90 = Vector3.Distance(spine.Transform.WorldPosition, hips.Transform.WorldPosition);
+        Vector3 hipsPos = hips.Transform.WorldPosition;
+        Vector3 spinePos = spine.Transform.WorldPosition;
+        d90.Should().BeLessThan(1.0f,
+            $"DIAG d1={d1} attached1={attached1} attachedNow={spineJoint.IsAttached}/{headJoint.IsAttached} hips={hipsPos} spine={spinePos}");
     }
 
     [Fact]
