@@ -220,6 +220,11 @@ the scene's solver settings, so existing physics behaviour and its pinned tests 
   around `Axis` and is not a separate field.
 - **`MotorFreeSpin` is approximate.** Unity's free spin only accelerates, never brakes; Bepu's `TwistMotor` is
   two-sided. Free spin is mapped to a softer motor rather than a true one-sided drive.
+- **`LimitsBounciness`/`LimitsContactDistance` are approximate.** Unity's limit bounciness is a restitution
+  coefficient; Bepu's `TwistLimit` is a one-sided spring, so bounciness maps to the spring's damping ratio
+  (0 → a heavily overdamped dead stop that settles at the bound, 1 → undamped). A one-sided limit goes slack once the
+  swing is back inside the range, so the dead stop is overdamped to keep the push-back from coasting on a frictionless
+  hinge. `contactDistance` is accepted but not reproduced.
 - **`EnableProjection` is a no-op.** Bepu's substepped solver does not need Unity's positional projection to stay
   stable; the field is kept for API fidelity.
 - **Dynamics edits rebuild, not apply-in-place.** A motor/spring target change rebuilds the constraint reusing
@@ -300,18 +305,30 @@ approximate, in `tests/Overcore.Tests/World/JointTests.cs`:
 | ✔ The demo scene builds all four exhibits | `JointDemoScene`'s door, chain, ragdoll and suspension |
 | ✔ The demo suspension holds its weight above the floor | the spring's rest length plus the weight stretch |
 
-**Verification status.** `dotnet` and the NuGet feed are unavailable in this workspace, so the checkmarks above
-describe implemented source and test coverage, not a passing `dotnet test` run (the same honesty `docs/ui.md` keeps).
-What *was* verified here: every Bepu 2.4.0 API used was read against the package's own source at the `v2.4.0` tag;
-every new and edited file parses clean under a C# grammar; and the quaternion conventions — the weld's relative
-orientation, the hinge's shared world basis, the zero rest angle, and the signed twist after a rotation — were
-re-derived numerically to machine precision, confirming the `Angle` readout matches the solver's measurement and
-Unity's right-hand sign. For the configurable joint and the avatar ragdoll, the `LinearAxisLimit`/`LinearAxisServo`/
-`LinearAxisMotor`/`AngularServo` field names and the servo's offset sign were read against the same `v2.4.0` source,
-and the muscle-unit → degree conversion (a quarter-turn per unit) was read against the animation layer's
-`MuscleSpace.QuarterTurn`. The gizmos and the demo scene are source-verified the same way (they parse clean and reuse
-the existing debug-renderer and scene APIs); the demo's spring equilibrium is pinned by a test, but the gizmo picture
-and the demo's on-screen layout need a graphics run to confirm. The deterministic solve itself needs a .NET run to confirm.
+**Verification status.** The full suite compiles and passes in CI (`Build & test`, .NET 11): all 21 joint facts are
+green alongside the rest of the engine's tests. The first CI run surfaced five real defects that source-only checks
+could not catch, now fixed and pinned by the tests:
+
+- A joint whose body was rebuilt kept pointing at the constraints Bepu had dropped with the old body (a rebuilt body
+  can reuse the same handle value, so the geometry hash alone did not notice). The joint now re-attaches when any of
+  its constraints disappears.
+- The configurable linear drive had its target sign inverted: Bepu's `LinearAxisServo`/`LinearAxisMotor` drive the
+  connected anchor (B) relative to this body (A), while Unity's `targetPosition`/`targetVelocity` are this body
+  relative to the connected anchor, so the targets are negated.
+- The hinge `Angle` readout used Bepu's B-relative-to-A twist sign, the opposite of the right-hand sense its
+  `Velocity` readout already used; it is now negated to match Unity.
+- A hinge limit left a small rebound velocity that coasted forever on the frictionless hinge (the swing drifted back
+  off the bound). The dead stop (`bounciness` 0) is now heavily overdamped so the push-back is gentle and the swing
+  settles at the bound.
+- The ragdoll test set a bone's world position before its parent; the `Transform.Parent` setter preserves local
+  position, so the bones started 2.3 apart. The test now parents first.
+
+What was verified by reading the package's own source at the `v2.4.0` tag remains true: every Bepu API used, the
+quaternion conventions (the weld's relative orientation, the hinge's shared world basis, the zero rest angle, the
+signed twist), and the muscle-unit → degree conversion (a quarter-turn per unit, against the animation layer's
+`MuscleSpace.QuarterTurn`). The gizmos and the demo scene parse clean and reuse the existing debug-renderer and scene
+APIs; the demo's spring equilibrium is pinned by a test, but the gizmo picture and the demo's on-screen layout still
+need a graphics run to confirm.
 
 ## 11. Where the code lives
 
