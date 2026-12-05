@@ -431,37 +431,6 @@ public class JointTests
     }
 
     [Fact]
-    public void RagdollDiagnostic()
-    {
-        using PhysicsSystem physics = new();
-        using AudioSystem audio = new();
-
-        GameObject hips = new("Hips");
-        hips.Transform.WorldPosition = new Vector3(0.0f, 2.0f, 0.0f);
-        GameObject spine = new("Spine");
-        spine.Transform.Parent = hips.Transform;
-        spine.Transform.WorldPosition = new Vector3(0.0f, 2.3f, 0.0f);
-        GameObject head = new("Head");
-        head.Transform.Parent = spine.Transform;
-        head.Transform.WorldPosition = new Vector3(0.0f, 2.6f, 0.0f);
-
-        RagdollBuilder.Create(hips, new RagdollBuilder.Options { TotalMass = 30.0f, Thickness = 0.08f });
-        _ = StartScene(physics, audio, hips, spine, head);
-        CharacterJoint spineJoint = spine.GetComponent<CharacterJoint>()!;
-        CharacterJoint headJoint = head.GetComponent<CharacterJoint>()!;
-
-        Advance(physics, 1);
-        float d1 = Vector3.Distance(spine.Transform.WorldPosition, hips.Transform.WorldPosition);
-        bool attached1 = spineJoint.IsAttached;
-        Advance(physics, 89);
-        float d90 = Vector3.Distance(spine.Transform.WorldPosition, hips.Transform.WorldPosition);
-        Vector3 hipsPos = hips.Transform.WorldPosition;
-        Vector3 spinePos = spine.Transform.WorldPosition;
-        d90.Should().BeLessThan(1.0f,
-            $"DIAG d1={d1} attached1={attached1} attachedNow={spineJoint.IsAttached}/{headJoint.IsAttached} hips={hipsPos} spine={spinePos}");
-    }
-
-    [Fact]
     public void AFullyLockedConfigurableJointHoldsABodyLikeAWeld()
     {
         using PhysicsSystem physics = new();
