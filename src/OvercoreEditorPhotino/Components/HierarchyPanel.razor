@@ -194,6 +194,11 @@
                         <span>Create Prefab</span>
                     </button>
                     <button type="button" class="menu-item" role="menuitem" disabled="@(!CanEdit)"
+                            title="@(RowActionTitle("Build a ragdoll on this character from its humanoid Avatar"))"
+                            @onclick="() => CreateRagdollFromMenu(row)">
+                        <span>Create Ragdoll from Avatar</span>
+                    </button>
+                    <button type="button" class="menu-item" role="menuitem" disabled="@(!CanEdit)"
                             title="@(RowActionTitle("Give this object a new name"))" @onclick="() => BeginRename(row)">
                         <span>Rename</span>
                     </button>

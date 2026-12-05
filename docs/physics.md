@@ -298,7 +298,7 @@ starts. `OnActiveSceneChanged` announces every switch, and `Scene.Active` always
 
 - No continuous collision detection: a fast, small body can tunnel through a thin wall in one step. Use thicker
   colliders, or sweep with `Physics.SphereCast` yourself.
-- No joints. Concave meshes support static and supported kinematic environments; dynamic mesh bodies must use a convex hull (or compound convex pieces).
+- Joints have arrived: `FixedJoint`, `HingeJoint`, `SpringJoint`, `CharacterJoint` and `ConfigurableJoint` constrain two bodies (or a body and the world) on Bepu's solver, with break forces and `OnJointBreak` — see [Joints](joints.md). A hierarchy- or Avatar-driven `RagdollBuilder` and a "Create Ragdoll from Avatar" editor command build ragdolls from a rig's muscle ranges. Concave meshes support static and supported kinematic environments; dynamic mesh bodies must use a convex hull (or compound convex pieces).
 - A moving fixed shape is refreshed at the start of each step by comparing poses; thousands of them are cheap but
   not free.
 - A trigger reports everything overlapping it, including colliders with no body — a deviation from Unity that

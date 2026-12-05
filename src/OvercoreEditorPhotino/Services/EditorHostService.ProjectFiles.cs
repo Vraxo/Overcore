@@ -58,6 +58,14 @@ public sealed partial class EditorHostService : IDisposable
         return StartSessionAsync(EditorSceneRequest.Demo, null);
     }
 
+    /// <summary>Starts a session that renders the joints showcase (door, chain, ragdoll, suspension).</summary>
+    public Task<bool> OpenJointsDemoAsync()
+    {
+        WriteLog("[editor] opening the joints demo scene");
+
+        return StartSessionAsync(EditorSceneRequest.JointsDemo, null);
+    }
+
     /// <summary>
     /// Asks the open session to load another scene file in place of the one it has. The session itself stays — the
     /// viewport keeps its connection and the panels keep polling — so this is a scene change, not a restart.

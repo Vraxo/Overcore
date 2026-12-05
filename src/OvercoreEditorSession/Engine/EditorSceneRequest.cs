@@ -11,6 +11,12 @@ public sealed record EditorSceneRequest(string? ProjectRoot, string ScenePath, s
     /// <summary>The built-in scene used when no project is open.</summary>
     public static EditorSceneRequest Demo { get; } = new(null, string.Empty, "Demo scene");
 
+    /// <summary>The joints showcase (door, chain, ragdoll, suspension) used when no project is open.</summary>
+    public static EditorSceneRequest JointsDemo { get; } = new(null, string.Empty, "Joints demo") { IsJointsDemo = true };
+
+    /// <summary>When true, the session opens <c>JointDemoScene</c> instead of the spinning-cube demo.</summary>
+    public bool IsJointsDemo { get; init; }
+
     /// <summary>Builds a request that opens the project's configured start scene.</summary>
     public static EditorSceneRequest FromProject(Overcore.Projects.ProjectConfig project)
     {

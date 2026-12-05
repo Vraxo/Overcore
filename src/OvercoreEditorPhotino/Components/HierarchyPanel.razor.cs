@@ -286,6 +286,12 @@ public partial class HierarchyPanel
         Host.CreatePrefab(row.Node.Id, row.Node.Name);
     }
 
+    private void CreateRagdollFromMenu(Row row)
+    {
+        CloseMenu();
+        Host.CreateRagdoll(row.Node.Id);
+    }
+
     /// <summary>Whether the selection sits on or under the row: the row and its subtree leave together.</summary>
     private bool IsInSubtree(Guid? selectedId, Row root)
     {
