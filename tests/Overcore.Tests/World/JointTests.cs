@@ -125,34 +125,6 @@ public class JointTests
     }
 
     [Fact]
-    public void HingeLimitDiagnosticEarlyAngle()
-    {
-        using PhysicsSystem physics = new();
-        using AudioSystem audio = new();
-
-        GameObject door = Body("Door", new Vector3(1.0f, 0.0f, 0.0f), gravity: false);
-        HingeJoint hinge = door.AddComponent(new HingeJoint
-        {
-            Axis = Vector3.UnitY,
-            UseLimits = true,
-            LimitsMin = -30.0f,
-            LimitsMax = 30.0f
-        });
-
-        _ = StartScene(physics, audio, door);
-        door.GetComponent<RigidBody>()!.AngularVelocity = new Vector3(0.0f, 10.0f, 0.0f);
-        Advance(physics, 5);
-        float a5 = hinge.Angle;
-        Advance(physics, 25);
-        float a30 = hinge.Angle;
-        Advance(physics, 30);
-        float a60 = hinge.Angle;
-        Advance(physics, 60);
-        float a120 = hinge.Angle;
-        a5.Should().Be(a120, $"DIAG a5={a5} a30={a30} a60={a60} a120={a120} attached={hinge.IsAttached}");
-    }
-
-    [Fact]
     public void AHingeSwingsUnderGravityAboutAHorizontalAxis()
     {
         using PhysicsSystem physics = new();
