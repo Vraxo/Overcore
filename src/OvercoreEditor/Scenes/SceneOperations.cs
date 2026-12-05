@@ -1,5 +1,7 @@
-﻿using Overcore.Core;
+using Overcore.Components;
+using Overcore.Core;
 using Overcore.Core.Logging;
+using Overcore.Rendering;
 using Overcore.Serialization;
 using OvercoreEditor.Build;
 
@@ -37,6 +39,18 @@ public class SceneOperations
         List<GameObject> loadedObjects = _sceneLoader.LoadScene(scenePath);
         var newScene = new Scene(scenePath, loadedObjects);
         _sceneManager.OpenScene(newScene);
+    }
+
+    /// <summary>
+    /// Opens the joints showcase (door, chain, ragdoll, suspension) as a fresh untitled scene, the same way a scene
+    /// file opens: the active-scene change sets it up for editing, and Play starts its physics.
+    /// </summary>
+    /// <param name="resources">When provided, gives the box exhibits a material and mesh so they render.</param>
+    public void LoadJointDemo(IResourceManager? resources = null)
+    {
+        var demoScene = new Scene(string.Empty, JointDemoScene.Create(resources));
+        _sceneManager.OpenScene(demoScene);
+        Logger.Info("[Editor] Loaded the joints demo scene.");
     }
 
     public void CreatePrefabFromGameObject(GameObject go, string path)

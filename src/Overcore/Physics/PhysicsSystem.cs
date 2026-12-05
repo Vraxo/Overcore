@@ -61,6 +61,12 @@ public partial class PhysicsSystem : IDisposable
     /// </summary>
     public event Action<float>? FixedStep;
 
+    /// <summary>
+    /// Raised after every fixed step is simulated, once the solver's accumulated impulses are available. Joints read
+    /// their force/torque here and break if a threshold was exceeded — see <c>docs/joints.md</c> §4.
+    /// </summary>
+    public event Action<float>? AfterFixedStep;
+
     /// <summary>Every collider the world knows about, fixed or held by a body.</summary>
     public IReadOnlyList<Collider> Colliders => _colliders;
 
@@ -80,6 +86,9 @@ public partial class PhysicsSystem : IDisposable
     private readonly Dictionary<int, Vector3> _staticScales = [];
     private readonly List<Collider> _colliders = [];
     private readonly List<Collider> _triggers = [];
+
+    // Collider pairs a joint with EnableCollision off has told the world to ignore, keyed like collision events.
+    private readonly HashSet<long> _jointBlockedPairs = [];
 
     private readonly ContactBuffers _contacts = new();
     // Swapped at the end of every step, so yesterday's pairs become the ones to compare against.
@@ -128,6 +137,7 @@ public partial class PhysicsSystem : IDisposable
         {
             FixedStep?.Invoke(step);
             Simulation.Timestep(step, _threadDispatcher);
+            AfterFixedStep?.Invoke(step);
             Time.AdvanceFixed(step);
 
             _accumulator -= step;
@@ -317,8 +327,20 @@ public partial class PhysicsSystem : IDisposable
             return false;
         }
 
+        // A joint with EnableCollision off suppresses the contact between its two colliders, solver and events alike.
+        if (colliderA is not null && colliderB is not null && _jointBlockedPairs.Contains(PairKey(colliderA, colliderB)))
+        {
+            return false;
+        }
+
         return colliderA is null || colliderB is null || Physics.LayersInteract(colliderA, colliderB);
     }
+
+    /// <summary>Tells the world to ignore contacts between two colliders, for a joint with collision disabled.</summary>
+    internal void BlockCollisionPair(Collider a, Collider b) => _jointBlockedPairs.Add(PairKey(a, b));
+
+    /// <summary>Lifts a joint's collision suppression, when it detaches, breaks or is disabled.</summary>
+    internal void UnblockCollisionPair(Collider a, Collider b) => _jointBlockedPairs.Remove(PairKey(a, b));
 
     /// <summary>The friction and bounce of a pair of collidables, which the solver uses for that contact only.</summary>
     /// <param name="a">One collidable.</param>
@@ -838,6 +860,8 @@ public partial class PhysicsSystem : IDisposable
     public void Dispose()
     {
         FixedStep = null;
+        AfterFixedStep = null;
+        _jointBlockedPairs.Clear();
 
         // Components outlive the world in editor play/stop. A disposed world must not leave them thinking their
         // shape is still registered, or the next world would skip them.

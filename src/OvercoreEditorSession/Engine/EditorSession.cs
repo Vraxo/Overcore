@@ -450,6 +450,11 @@ public sealed class EditorSession : Engine, IDisposable
     /// </summary>
     private (Scene Scene, string? Notice) OpenRequestedScene()
     {
+        if (_scene.IsJointsDemo)
+        {
+            return (new Scene(string.Empty, Overcore.Components.JointDemoScene.Create(ResourceManager)), null);
+        }
+
         if (_scene.ProjectRoot is null || string.IsNullOrEmpty(_scene.ScenePath))
         {
             return (DemoScene.Create(ResourceManager), null);

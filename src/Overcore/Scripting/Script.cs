@@ -126,6 +126,13 @@ public abstract class Script : Component
     /// <param name="other">The trigger that was left.</param>
     public virtual void OnTriggerExit(Collider other) { }
 
+    /// <summary>
+    /// Runs the step a <see cref="Joint"/> on this object breaks, once — Unity's <c>OnJointBreak</c>. The joint is
+    /// inert afterwards; the magnitude that exceeded its threshold is passed in.
+    /// </summary>
+    /// <param name="breakForce">The force or torque, in newtons or newton-metres, that broke the joint.</param>
+    public virtual void OnJointBreak(float breakForce) { }
+
     // ---- Object helpers, the ones a MonoBehaviour inherits in Unity -------------------------------------------
 
     /// <summary>Clones an object into the scene, Unity's <c>Instantiate</c>.</summary>

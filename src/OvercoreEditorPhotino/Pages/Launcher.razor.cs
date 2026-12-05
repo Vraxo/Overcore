@@ -245,6 +245,38 @@ public partial class Launcher
         }
     }
 
+    private async Task OpenJointsDemoAsync()
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        _busyText = "Starting the joints demo…";
+
+        try
+        {
+            if (await Host.OpenJointsDemoAsync())
+            {
+                Nav.NavigateTo("/editor");
+                return;
+            }
+
+            _error = Host.FailureMessage ?? "The joints demo could not be started.";
+        }
+        catch (Exception exception)
+        {
+            _error = exception.Message;
+        }
+        finally
+        {
+            _busy = false;
+            StateHasChanged();
+        }
+    }
+
     private async Task OpenAsync(string path)
     {
         if (_busy)

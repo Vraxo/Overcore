@@ -46,6 +46,14 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("SphereCollider", CreateAndPopulateComponent<SphereCollider>);
         sceneLoader.RegisterComponentFactory("CapsuleCollider", CreateAndPopulateComponent<CapsuleCollider>);
         sceneLoader.RegisterComponentFactory("MeshCollider", props => CreateMeshColliderComponent(props, resourceManager));
+
+        // Joints load as ordinary generic components: their flat fields are primitives, enums and Vector3, and the
+        // ConnectedBody reference is resolved by the loader's deferred reference pass (docs/joints.md §1).
+        sceneLoader.RegisterComponentFactory("FixedJoint", CreateAndPopulateComponent<FixedJoint>);
+        sceneLoader.RegisterComponentFactory("HingeJoint", CreateAndPopulateComponent<HingeJoint>);
+        sceneLoader.RegisterComponentFactory("SpringJoint", CreateAndPopulateComponent<SpringJoint>);
+        sceneLoader.RegisterComponentFactory("CharacterJoint", CreateAndPopulateComponent<CharacterJoint>);
+        sceneLoader.RegisterComponentFactory("ConfigurableJoint", CreateAndPopulateComponent<ConfigurableJoint>);
         sceneLoader.RegisterComponentFactory("LanguageScript", _ => new LanguageScript());
         sceneLoader.RegisterComponentFactory("AudioSource", props => CreateAudioSourceComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("AudioListener", CreateAndPopulateComponent<AudioListener>);

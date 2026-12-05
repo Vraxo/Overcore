@@ -55,6 +55,13 @@ public class MenuBar
 
             ImGui.Separator();
 
+            if (ImGui.MenuItem("Load Joints Demo"))
+            {
+                _editor.SceneOperations.LoadJointDemo(_editor.ResourceManager);
+            }
+
+            ImGui.Separator();
+
             // Project settings exposed here for convenience
             if (_editor.ProjectManager.CurrentProject is not null)
             {

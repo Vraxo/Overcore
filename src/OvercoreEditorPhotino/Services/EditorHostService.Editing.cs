@@ -65,6 +65,16 @@ public sealed partial class EditorHostService : IDisposable
         Enqueue(new DeleteGameObjectCommand(objectId, name), "delete " + name);
 
     /// <summary>
+    /// Builds a ragdoll on a character from its humanoid Avatar, as the hierarchy's context menu sends:
+    /// "Create Ragdoll from Avatar". A body, capsule and Character Joint land on each mapped major bone, with the
+    /// joint limits read from the avatar's muscle ranges. One undoable step; the outcome is logged to the console.
+    /// </summary>
+    /// <param name="objectId">The character root to build under.</param>
+    /// <returns>False when no session is running to apply it.</returns>
+    public bool CreateRagdoll(Guid objectId) =>
+        Enqueue(new CreateRagdollCommand(objectId), "create ragdoll");
+
+    /// <summary>
     /// Saves an object and its children as a prefab asset in the project folder and links the saved objects
     /// to it, as the hierarchy's context menu sends: Unity's "Create Prefab". One undoable step; the outcome
     /// is logged to the console.

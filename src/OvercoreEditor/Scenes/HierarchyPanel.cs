@@ -1,4 +1,7 @@
-﻿using Overcore.Core;
+using Overcore.Animation;
+using Overcore.Components;
+using Overcore.Core;
+using OvercoreEditor.Undo.Commands;
 using ImGuiNET;
 using System.Runtime.InteropServices;
 using System.Linq;
@@ -173,6 +176,15 @@ public class HierarchyPanel : IDisposable
         {
             _editor.SceneManager.RemoveGameObject(_editor.GetSelectedGameObject());
             _editor.SetSelectedGameObject(null);
+        }
+
+        GameObject? ragdollTarget = _editor.GetSelectedGameObject();
+        Avatar? ragdollAvatar = ragdollTarget?.GetComponentsInChildren<Animator>(includeInactive: true)
+            .FirstOrDefault(animator => animator.Avatar is not null)?.Avatar;
+        if (ImGui.MenuItem("Create Ragdoll from Avatar", "", false, ragdollAvatar is not null)
+            && ragdollTarget is not null && ragdollAvatar is not null)
+        {
+            _editor.History.Execute(new CreateRagdollCommand(ragdollTarget, ragdollAvatar));
         }
 
         ImGui.EndPopup();
