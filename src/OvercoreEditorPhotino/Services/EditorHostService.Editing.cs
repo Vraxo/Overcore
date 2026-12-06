@@ -452,6 +452,14 @@ public sealed partial class EditorHostService : IDisposable
     public bool SaveScriptableObject(string assetPath) =>
         Enqueue(new SaveScriptableObjectCommand(assetPath), "save " + assetPath);
 
+    /// <summary>Reads live input on the engine thread; never enumerate mutable device/action state from Blazor.</summary>
+    public async Task<string> ReadInputDiagnosticsAsync()
+    {
+        TaskCompletionSource<string> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!Enqueue(new InputDiagnosticsCommand(text => completion.TrySetResult(text)), "inspect input")) return "No running input session.";
+        return await completion.Task.WaitAsync(TimeSpan.FromSeconds(3));
+    }
+
     /// <summary>Hands an edit to the render thread, or says why it could not.</summary>
     private bool Enqueue(OvercoreEditorSession.Host.IEditorCommand command, string action, Action<long>? completed = null)
     {

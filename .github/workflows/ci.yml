@@ -141,6 +141,7 @@ jobs:
 
       # The number-field drag is plain JavaScript without a browser, so node can check it directly.
       - run: node tests/js/numberdrag.test.js
+      - run: node tests/js/gamepads.test.js
 
       # Nothing else in this workflow compiles a shader. The engine loads GLSL at run time, so a shader with a
       # typo in it builds green, tests green, and fails in the editor as a black screen with a log line. That is

@@ -15,6 +15,7 @@ public class MenuBar
     private readonly HistoryManager _history;
 
     public event Action? ResetLayoutRequested;
+    public event Action? InputDebuggerRequested;
 
     public MenuBar(Editor editor, SceneSerializer sceneSerializer, HistoryManager history)
     {
@@ -109,6 +110,7 @@ public class MenuBar
 
         if (ImGui.BeginMenu("Window"))
         {
+            if (ImGui.MenuItem("Input Debugger")) InputDebuggerRequested?.Invoke();
             if (ImGui.MenuItem("Reset Layout"))
             {
                 ResetLayoutRequested?.Invoke();

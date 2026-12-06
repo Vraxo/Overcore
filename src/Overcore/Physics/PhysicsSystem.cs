@@ -135,10 +135,15 @@ public partial class PhysicsSystem : IDisposable
 
         while (_accumulator >= step)
         {
-            FixedStep?.Invoke(step);
-            Simulation.Timestep(step, _threadDispatcher);
-            AfterFixedStep?.Invoke(step);
-            Time.AdvanceFixed(step);
+            global::Overcore.InputSystem.InputSystem.Default.BeginFixedUpdate();
+            try
+            {
+                FixedStep?.Invoke(step);
+                Simulation.Timestep(step, _threadDispatcher);
+                AfterFixedStep?.Invoke(step);
+                Time.AdvanceFixed(step);
+            }
+            finally { global::Overcore.InputSystem.InputSystem.Default.EndFixedUpdate(); }
 
             _accumulator -= step;
             steps++;

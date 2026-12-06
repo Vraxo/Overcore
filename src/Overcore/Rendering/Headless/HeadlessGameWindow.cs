@@ -112,6 +112,7 @@ public sealed class HeadlessGameWindow : IGameWindow
     {
         Input.FrameStarted();
         HeadlessInput.ApplyPendingInput();
+        global::Overcore.InputSystem.InputSystem.Update();
     }
 
     /// <summary>

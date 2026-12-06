@@ -157,6 +157,7 @@ public class Editor : Engine
 
     protected override void LoadContent()
     {
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         ResourceManager.LoadInitialAssets();
         RegisterBuiltInComponents();
 

@@ -27,3 +27,9 @@ publish/
 *.pubxml
 *.publishsettings
 *.pfx
+
+# Local SDK-free validation downloads and generated binaries
+/.cache/
+
+# Python validation tooling
+__pycache__/

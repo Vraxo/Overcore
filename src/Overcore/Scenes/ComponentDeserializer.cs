@@ -21,6 +21,14 @@ public static class ComponentDeserializer
     public static void RegisterFactories(SceneLoader sceneLoader, IResourceManager resourceManager)
     {
         sceneLoader.RegisterComponentFactory("MeshRenderer", props => CreateMeshRendererComponent(props, resourceManager));
+        sceneLoader.RegisterComponentFactory("PlayerInput", properties =>
+        {
+            PlayerInput player = CreateAndPopulateComponent<PlayerInput>(properties);
+            if (properties is Dictionary<object, object> data && data.TryGetValue("ActionsGuid", out object? guid))
+                player.RestoreAssetGuid(guid?.ToString() ?? "");
+            return player;
+        });
+        sceneLoader.RegisterComponentFactory("InputSystemUIInputModule", CreateAndPopulateComponent<InputSystemUIInputModule>);
         sceneLoader.RegisterComponentFactory("Camera", CreateAndPopulateComponent<Camera>);
         sceneLoader.RegisterComponentFactory("Canvas", CreateAndPopulateComponent<Canvas>);
         sceneLoader.RegisterComponentFactory("RectTransform", CreateAndPopulateComponent<RectTransform>);

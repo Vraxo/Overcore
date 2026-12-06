@@ -30,6 +30,8 @@ public static class ComponentCatalog
     /// <summary>The built-in components, in menu order.</summary>
     public static IReadOnlyList<Entry> BuiltIn { get; } =
     [
+        new Entry("Player Input", typeof(PlayerInput)),
+        new Entry("Input System UI Input Module", typeof(InputSystemUIInputModule)),
         new Entry("Camera", typeof(Camera)),
         new Entry("Camera Brain", typeof(CameraBrain)),
         new Entry("Virtual Camera", typeof(VirtualCamera)),

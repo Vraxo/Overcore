@@ -132,6 +132,8 @@ public sealed class ViewerConnection : IAsyncDisposable
         }
         finally
         {
+            _input.FocusLost();
+            _input.GamepadsDisconnected();
             try
             {
                 await _lifetime.CancelAsync().ConfigureAwait(false);

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 using Overcore.Components;
+using Overcore.InputSystem;
 using Overcore.Projects;
 using OvercoreEditorPhotino;
 using OvercoreEditorPhotino.Components;
@@ -28,6 +29,9 @@ public partial class ContentBrowserPanel
     private string? _currentDirectory;
     private string? _selectedPath;
     private Timer? _timer;
+    private bool _inputToolsOpen;
+    private string? _inputAssetPath;
+    private string? _inputToolError;
 
     // The context menu: open or not, where it was opened, the tile it was opened on, and the folder anything it
     // creates goes into.
@@ -267,12 +271,43 @@ public partial class ContentBrowserPanel
             // honest thing it can: add one to the scene.
             Host.InstantiatePrefab(entry.FullPath);
         }
+        else if (IsInputAsset(entry))
+        {
+            _inputAssetPath = ToProjectRelative(entry.FullPath);
+            _inputToolsOpen = true;
+        }
         else if (IsAsset(entry))
         {
             // Opening a data asset takes the inspector with it: the scene selection gives way to it.
             Selection.Select(null);
             Host.SelectAsset(ToProjectRelative(entry.FullPath));
         }
+    }
+
+    private static bool IsInputAsset(Entry entry) => !entry.IsDirectory
+        && entry.Name.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase);
+
+    private void ShowInputTools()
+    {
+        CloseMenu();
+        _inputToolsOpen = true;
+    }
+
+    private void CreateInputAsset()
+    {
+        string? folder = _menuDirectory ?? Host.ProjectRoot;
+        CloseMenu();
+        if (folder is null || Host.ProjectRoot is not { } root) return;
+        try
+        {
+            string name = ProjectFileName.Available(folder, "Controls", InputActionAsset.Extension);
+            string path = Path.Combine(folder, name);
+            InputActionAssetFile.Create(root, path);
+            _inputAssetPath = ToProjectRelative(path);
+            _inputToolsOpen = true;
+            Refresh();
+        }
+        catch (Exception exception) { _inputToolError = exception.Message; _inputToolsOpen = true; }
     }
 
     private string ToProjectRelative(string fullPath)

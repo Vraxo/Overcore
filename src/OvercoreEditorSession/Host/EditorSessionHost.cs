@@ -479,6 +479,11 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     }
 
     /// <inheritdoc />
+    public void GamepadChanged(int index, string name, float[] axes, float[] buttons, bool connected) =>
+        HeadlessInput.SetGamepad(index, name, Overcore.InputSystem.GamepadState.FromBrowser(axes, buttons), connected);
+
+    public void GamepadsDisconnected() => HeadlessInput.DisconnectGamepads();
+
     public void TextInput(string text) => HeadlessInput.TypeText(text);
 
     /// <inheritdoc />

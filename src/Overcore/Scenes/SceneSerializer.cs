@@ -212,6 +212,12 @@ public class SceneSerializer
                 _ => SerializeComponentProperties(component, prefabLocalIds)
             };
 
+            if (component is PlayerInput player && player.CaptureAssetGuid() is { Length: > 0 } actionsGuid)
+            {
+                data[nameof(PlayerInput.ActionsGuid)] = actionsGuid;
+                data[nameof(PlayerInput.ActionsPath)] = player.ActionsPath;
+            }
+
             // The loader reads the enable toggle back for every component, whatever its factory (SceneLoader),
             // so it is written here once for all of them. Like every other default, "on" is left out.
             if (!component.Enabled)

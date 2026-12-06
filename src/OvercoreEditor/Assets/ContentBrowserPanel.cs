@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.InputSystem;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Utils;
@@ -20,6 +21,8 @@ public class ContentBrowserPanel : IDisposable
     private readonly Editor _editor;
     private readonly EditorTextureManager _textureManager;
     private string _currentDirectory;
+    private readonly InputActionsPanel _inputActions = new();
+    public void ShowInputDebugger() => _inputActions.ShowDebugger();
 
     public ContentBrowserPanel(Editor editor, EditorTextureManager textureManager)
     {
@@ -58,6 +61,7 @@ public class ContentBrowserPanel : IDisposable
         DrawDropTarget();
 
         ImGui.End();
+        _inputActions.Draw(_editor.ProjectManager.CurrentProject?.RootPath ?? _currentDirectory);
     }
 
     private void DrawCreateMenu()
@@ -67,6 +71,20 @@ public class ContentBrowserPanel : IDisposable
             return;
         }
 
+        if (ImGui.MenuItem("Create Input Actions"))
+        {
+            try
+            {
+                string root = _editor.ProjectManager.CurrentProject!.RootPath;
+                string path = Path.Combine(_currentDirectory, "Controls.inputactions");
+                for (int suffix = 1; File.Exists(path); suffix++) path = Path.Combine(_currentDirectory, $"Controls {suffix}.inputactions");
+                InputActionAssetFile.Create(root, path);
+                _inputActions.Open(root, path);
+            }
+            catch (Exception exception) { Logger.Error($"[Input] {exception.Message}"); }
+        }
+        if (ImGui.MenuItem("Input Debugger...")) _inputActions.ShowDebugger();
+        ImGui.Separator();
         var assetTypes = _editor.ScriptManager.AvailableScriptableObjectTypes;
         IReadOnlyList<ScriptableObjectCatalog.Entry> entries =
             ScriptableObjectCatalog.ForAssetTypes(assetTypes);
@@ -221,6 +239,7 @@ public class ContentBrowserPanel : IDisposable
             return EditorConstants.DragDropPayloads.Sprite;
         }
 
+        if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase)) return InputActionAsset.DragDropPayload;
         string ext = Path.GetExtension(path).ToLowerInvariant();
 
         if (EditorTextureManager.ImageExtensions.Contains(ext))
@@ -260,6 +279,10 @@ public class ContentBrowserPanel : IDisposable
         else if (path.EndsWith(".yaml", StringComparison.OrdinalIgnoreCase))
         {
             _editor.SceneOperations.LoadSceneFromFile(path);
+        }
+        else if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            _inputActions.Open(_editor.ProjectManager.CurrentProject!.RootPath, path);
         }
         else if (path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
         {

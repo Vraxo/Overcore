@@ -15,6 +15,7 @@ const statusEl = document.getElementById('status');
 const overlayEl = document.getElementById('overlay');
 
 let socket = null;
+let gamepadInput = null;
 let gl = null;
 let program = null;
 let texture = null;
@@ -300,10 +301,6 @@ function installInputHandlers() {
     });
 
     window.addEventListener('keyup', (event) => {
-        if (isTextEntry(event.target)) {
-            return;
-        }
-
         send({ type: 'key', code: event.code, down: false });
     });
 
@@ -343,6 +340,7 @@ function installInputHandlers() {
     });
 
     window.addEventListener('blur', () => send({ type: 'blur' }));
+    document.addEventListener('focusin', (event) => { if (isTextEntry(event.target)) send({ type: 'blur' }); });
     document.addEventListener('visibilitychange', () => {
         if (document.hidden) {
             send({ type: 'blur' });
@@ -379,6 +377,7 @@ function connect() {
     socket.binaryType = 'arraybuffer';
 
     socket.addEventListener('open', () => {
+        gamepadInput?.reset();
         setStatus('connected', 'connected');
         measureViewport();
     });
@@ -432,6 +431,9 @@ function handleTextMessage(text) {
 
 if (initGraphics()) {
     installInputHandlers();
+    gamepadInput = window.overcoreGamepads?.start(send, () =>
+        socket?.readyState === WebSocket.OPEN && document.hasFocus() && !document.hidden && !isTextEntry(document.activeElement));
+    window.addEventListener('pagehide', () => gamepadInput?.dispose(), { once: true });
     connect();
     requestAnimationFrame(updateStats);
 } else {

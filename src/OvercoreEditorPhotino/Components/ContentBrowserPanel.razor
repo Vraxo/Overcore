@@ -74,6 +74,13 @@
 
                 <div class="menu-separator"></div>
             }
+            else if (IsInputAsset(target))
+            {
+                <button type="button" class="menu-item" role="menuitem" @onclick="() => ActivateFromMenu(target)">
+                    <span>Edit Input Actions</span>
+                </button>
+                <div class="menu-separator"></div>
+            }
             else if (IsAsset(target))
             {
                 <button type="button" class="menu-item" role="menuitem"
@@ -105,6 +112,13 @@
 
         <button type="button" class="menu-item" role="menuitem" @onclick="() => BeginCreate(CreateKind.Folder)">
             <span>New Folder…</span>
+        </button>
+
+        <button type="button" class="menu-item" role="menuitem" @onclick="CreateInputAsset">
+            <span>New Input Actions…</span>
+        </button>
+        <button type="button" class="menu-item" role="menuitem" @onclick="ShowInputTools">
+            <span>Input Debugger…</span>
         </button>
 
         @* Data assets: one row per compiled ScriptableObject type, in Create-menu order. *@
@@ -141,3 +155,6 @@
                Hint="@DialogHint"
                OnCreate="@CreateItem"
                OnClose="@CloseDialog" />
+
+<InputActionsDialog Visible="@_inputToolsOpen" AssetPath="@_inputAssetPath" InitialError="@_inputToolError"
+                    OnClose="() => { _inputToolsOpen = false; _inputToolError = null; }" />

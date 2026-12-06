@@ -114,6 +114,22 @@ public static class ViewportProtocol
                     sink.TextInput(ReadString(root, "text") ?? string.Empty);
                     return true;
 
+                case "gamepad":
+                    int index = ReadInt(root, "index", -1);
+                    if (index is < 0 or >= 16) return false;
+                    if (!root.TryGetProperty("connected", out JsonElement connection) || connection.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return false;
+                    bool connected = connection.GetBoolean();
+                    if (!connected)
+                    {
+                        sink.GamepadChanged(index, "", [], [], false);
+                        return true;
+                    }
+                    string name = ReadString(root, "name") ?? "Browser Gamepad";
+                    if (name.Length > 128 || !TryReadFloats(root, "axes", 4, -1, 1, out float[] axes)
+                        || !TryReadFloats(root, "buttons", 17, 0, 1, out float[] buttons)) return false;
+                    sink.GamepadChanged(index, name, axes, buttons, true);
+                    return true;
+
                 case "mouseButton":
                     // A press carries where it happened, so a click that arrives before any move still picks
                     // where it landed. The position goes in first: the press is what triggers the pick.
@@ -167,17 +183,30 @@ public static class ViewportProtocol
         return new ArraySegment<byte>(Encoding.UTF8.GetBytes(text));
     }
 
-    private static int ReadInt(JsonElement root, string name)
+    private static int ReadInt(JsonElement root, string name, int fallback = 0)
     {
-        return root.TryGetProperty(name, out JsonElement element) && element.TryGetInt32(out int value)
-            ? value
-            : 0;
+        return root.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number && element.TryGetInt32(out int value)
+            ? value : fallback;
+    }
+
+    private static bool TryReadFloats(JsonElement root, string name, int length, float min, float max, out float[] values)
+    {
+        values = [];
+        if (!root.TryGetProperty(name, out JsonElement array) || array.ValueKind != JsonValueKind.Array || array.GetArrayLength() != length) return false;
+        values = new float[length];
+        int index = 0;
+        foreach (JsonElement item in array.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Number || !item.TryGetSingle(out float value) || !float.IsFinite(value) || value < min || value > max) return false;
+            values[index++] = value;
+        }
+        return true;
     }
 
     private static float ReadFloat(JsonElement root, string name)
     {
-        return root.TryGetProperty(name, out JsonElement element) && element.TryGetDouble(out double value)
-            ? (float)value
+        return root.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.Number && element.TryGetSingle(out float value) && float.IsFinite(value)
+            ? value
             : 0f;
     }
 

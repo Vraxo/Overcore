@@ -73,6 +73,7 @@ public abstract class Engine
     /// </summary>
     protected Engine(string windowTitle, bool startWithMouseLocked, IRenderingInterface backend)
     {
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(true);
         _backend = backend;
         _backend.Initialize(windowTitle, 1920, 1080, startWithMouseLocked);
 
