@@ -16,6 +16,12 @@ public interface IViewportInputSink
     /// <summary>Printable text from the focused viewport canvas.</summary>
     void TextInput(string text) { }
 
+    /// <summary>A normalized standard Web Gamepad snapshot. A disconnected message has empty arrays.</summary>
+    void GamepadChanged(int index, string name, float[] axes, float[] buttons, bool connected) { }
+
+    /// <summary>The viewer disconnected; release its gamepad connections.</summary>
+    void GamepadsDisconnected() { }
+
     /// <summary>A <c>MouseEvent.button</c> index was pressed or released.</summary>
     void MouseButtonChanged(int button, bool isDown);
 

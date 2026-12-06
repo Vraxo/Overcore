@@ -91,6 +91,7 @@ public class PlayModeManager
         }
 
         State = EditorState.Playing;
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(true);
         SetScriptsRunningForPlayMode();
 
         // The scene started above, so generated terrain colliders can join the world now that the transport
@@ -109,6 +110,7 @@ public class PlayModeManager
         }
 
         State = EditorState.Paused;
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         SetScriptsRunningForPauseMode();
         global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(false);
         Logger.Info("[PlayMode] Game Paused.");
@@ -120,6 +122,8 @@ public class PlayModeManager
         {
             return;
         }
+
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
 
         // Restore the scene to the state it was in before Play Mode
         if (!string.IsNullOrEmpty(_editModeSceneSnapshot))

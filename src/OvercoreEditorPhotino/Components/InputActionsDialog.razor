@@ -1,0 +1,107 @@
+@using Overcore.InputSystem
+@inject EditorHostService Host
+@implements IDisposable
+
+@if (Visible)
+{
+    <div class="dialog-scrim"></div>
+    <section class="dialog input-actions-dialog" role="dialog" aria-modal="true" aria-labelledby="input-actions-title">
+        <h2 id="input-actions-title" class="dialog-title">Input Actions &amp; Debugger</h2>
+        @if (_loadedPath is not null)
+        {
+            <p class="dialog-text">@_loadedPath @(_draft != _original ? "*" : "")</p>
+            <p class="dialog-hint">Validated YAML configuration. Reload the scene to apply changes. File saves are separate from scene Undo.</p>
+            <label class="dialog-label" for="input-actions-yaml">Action asset YAML</label>
+            <textarea id="input-actions-yaml" class="dialog-input input-actions-yaml" spellcheck="false"
+                      maxlength="@InputActionAssetFile.MaximumEditorCharacters" @bind="_draft" @bind:event="oninput"></textarea>
+            <div class="dialog-actions">
+                <button type="button" class="editor-button" @onclick="Validate">Validate</button>
+                <button type="button" class="editor-button primary" @onclick="Save">Save Input Asset</button>
+                <button type="button" class="editor-button" @onclick="Reload">Reload / Discard Draft</button>
+            </div>
+        }
+        else
+        {
+            <p class="dialog-text">Create Input Actions in the Content Browser, or double-click an .inputactions file to edit it.</p>
+        }
+        @if (_status.Length > 0) { <p class="dialog-hint" role="status">@_status</p> }
+        <details open>
+            <summary>Live Devices &amp; Actions</summary>
+            <pre class="input-actions-diagnostics">@_diagnostics</pre>
+        </details>
+        <div class="dialog-actions">
+            <button type="button" class="editor-button" @onclick="RefreshDiagnostics">Refresh Input</button>
+            <button type="button" class="editor-button" @onclick="() => OnClose.InvokeAsync()">Close (keep draft)</button>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public string? AssetPath { get; set; }
+    [Parameter] public string? InitialError { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+    private string? _loadedPath;
+    private string? _loadedRoot;
+    private string _original = "";
+    private string _draft = "";
+    private string _status = "";
+    private string _diagnostics = "Waiting for an input snapshot…";
+    private Timer? _timer;
+    private bool _busy;
+    private bool _disposed;
+
+    protected override void OnInitialized() => _timer = new Timer(_ =>
+    {
+        if (!_disposed) _ = InvokeAsync(RefreshDiagnostics);
+    }, null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+
+    protected override void OnParametersSet()
+    {
+        if (!Visible) return;
+        if (InitialError is not null) _status = InitialError;
+        if (Host.ProjectRoot != _loadedRoot)
+        {
+            _loadedRoot = Host.ProjectRoot;
+            _loadedPath = null;
+            _draft = _original = "";
+        }
+        if (AssetPath is not null && AssetPath != _loadedPath)
+        {
+            if (_draft != _original) _status = "Save or Reload the current draft before opening another input asset.";
+            else { _loadedPath = AssetPath; Reload(); }
+        }
+    }
+
+    private void Reload()
+    {
+        if (_loadedRoot is null || _loadedPath is null) return;
+        try { _draft = _original = InputActionAssetFile.Read(_loadedRoot, _loadedPath); _status = "Reloaded."; }
+        catch (Exception exception) { _status = exception.Message; }
+    }
+    private void Validate()
+    {
+        try
+        {
+            using InputActionAsset asset = InputActionAsset.FromYaml(_draft);
+            _status = $"Valid: {asset.ActionMaps.Count} maps, {asset.ActionMaps.Sum(map => map.Actions.Count)} actions.";
+        }
+        catch (Exception exception) { _status = exception.Message; }
+    }
+    private void Save()
+    {
+        if (_loadedRoot is null || _loadedPath is null) return;
+        try { _draft = _original = InputActionAssetFile.Save(_loadedRoot, _loadedPath, _draft, _original); _status = "Saved."; }
+        catch (Exception exception) { _status = exception.Message; }
+    }
+    private async Task RefreshDiagnostics()
+    {
+        if (_disposed || !Visible || _busy) return;
+        _busy = true;
+        try { _diagnostics = await Host.ReadInputDiagnosticsAsync(); }
+        catch (Exception exception) { _diagnostics = "Input snapshot unavailable: " + exception.Message; }
+        finally { _busy = false; }
+        if (!_disposed) StateHasChanged();
+    }
+    public void Dispose() { _disposed = true; _timer?.Dispose(); }
+}

@@ -28,7 +28,7 @@ internal sealed class VeldridUIRenderer : IDisposable
 
     private readonly GraphicsDevice _device;
     private readonly IResourceManager _resources;
-    private readonly UIEventSystem _events = new();
+    private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private readonly VeldridFontAtlas _fontAtlas;
     private readonly Dictionary<string, ITexture> _resolvedTextures = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<UIElement>? _preparedElements;
@@ -134,6 +134,7 @@ internal sealed class VeldridUIRenderer : IDisposable
         _preparedElements = null;
         width = _preparedWidth > 0 ? _preparedWidth : width;
         height = _preparedHeight > 0 ? _preparedHeight : height;
+        _events.SelectInputModule(elements);
         _events.Update(elements, Input.MousePosition,
             Input.WasMouseButtonPressed(global::Overcore.MouseButton.Left),
             Input.IsMouseButtonDown(global::Overcore.MouseButton.Left),
@@ -659,6 +660,7 @@ internal sealed class VeldridUIRenderer : IDisposable
 
     public void Dispose()
     {
+        _events.Dispose();
         if (_disposed) return;
         _disposed = true;
         _pipeline?.Dispose();

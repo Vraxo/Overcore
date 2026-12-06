@@ -26,7 +26,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
     private readonly ImGuiController? _fontSource;
     private readonly IResourceManager? _resources;
     private readonly Dictionary<string, int> _textureHandles = new(StringComparer.OrdinalIgnoreCase);
-    private readonly UIEventSystem _events = new();
+    private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private static readonly Text DefaultInputFieldText = new() { FontSize = 24f };
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
 
@@ -173,6 +173,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
 
         IReadOnlyList<UIElement> elements = CanvasLayout.Build(gameObjects, width, height);
 
+        _events.SelectInputModule(elements);
         _events.Update(inputEnabled ? elements : Array.Empty<UIElement>(), pointerPosition,
             inputEnabled && Input.WasMouseButtonPressed(MouseButton.Left),
             inputEnabled && Input.IsMouseButtonDown(MouseButton.Left),
@@ -657,6 +658,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
 
     public void Dispose()
     {
+        _events.Dispose();
         if (_disposed)
         {
             return;

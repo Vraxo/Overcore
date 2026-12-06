@@ -84,7 +84,9 @@ panel.
 
 `Input` is static and unsynchronized, so it must be mutated on the render thread only. Browser events
 therefore go through `HeadlessInput`, which queues them and applies them at the start of the next frame
-(`HeadlessGameWindow.ProcessEvents` does this automatically).
+(`HeadlessGameWindow.ProcessEvents` does this automatically). It then updates the default
+[action runtime](input.md), before scripts/UI. Physical key/button commands are non-repeat edges; a
+polled gamepad snapshot is state, not a synthetic fresh press.
 
 | Browser event | Call |
 | :--- | :--- |
@@ -94,7 +96,16 @@ therefore go through `HeadlessInput`, which queues them and applies them at the 
 | `mousemove` (pointer locked) | `HeadlessInput.MoveMouse(movementX, movementY)` — deltas accumulate per frame |
 | `wheel` | `HeadlessInput.AddMouseWheel(0, deltaY)` |
 | pointer lock change | `HeadlessInput.SetMouseLocked(bool)` |
+| standard Gamepad API snapshot | `HeadlessInput.SetGamepad(index, name, GamepadState.FromBrowser(axes, buttons))` |
+| gamepad disconnect | `HeadlessInput.SetGamepad(index, name, default, connected: false)` |
+| viewer disconnect | `HeadlessInput.Reset()` and `HeadlessInput.DisconnectGamepads()` |
 | webview focus loss | `HeadlessInput.Reset()` so a held key cannot stay stuck |
+
+Photino and FrameViewer share the standard-gamepad poller (`gamepads.js`); it sends quantized changes,
+waits for neutral on connection/focus regain and handles a missing/denied browser API. The additive
+version-1 `gamepad` command validates index/name/array sizes/ranges before forwarding to the render thread.
+Keys released after entering editor chrome are still forwarded, while new gameplay key presses are
+suppressed there. See [Action-based Input](input.md) for device pairing, rebinding, timing and limitations.
 
 Gameplay code that sets `Input.IsMouseLocked = true` raises `HeadlessGameWindow.MouseLockChanged` on the
 render thread; the host marshals that to `element.requestPointerLock()` (and handles the browser's own

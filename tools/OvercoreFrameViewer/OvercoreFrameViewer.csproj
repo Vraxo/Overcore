@@ -17,6 +17,8 @@
     <!-- The viewer UI: served from disk by the session, no build step required. It is this tool's own page,
          not the desktop editor's. -->
     <Content Include="wwwroot\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\src\OvercoreEditorPhotino\wwwroot\js\gamepads.js"
+             Link="wwwroot\gamepads.js" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

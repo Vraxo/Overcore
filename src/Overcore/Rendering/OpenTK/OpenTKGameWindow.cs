@@ -14,6 +14,7 @@ public class OpenTKGameWindow : IGameWindow
     internal readonly OTKGameWindow _window;
     private Vector2 _lastMousePos;
     private ImGuiController _imGuiController;
+    private readonly OpenTKGamepadSource _gamepads = new();
 
     public bool Exists => _window.Exists && !_window.IsExiting;
     public float Width => _window.ClientSize.X;
@@ -52,6 +53,11 @@ public class OpenTKGameWindow : IGameWindow
         _window.MouseMove += OnMouseMove;
         _window.TextInput += OnTextInput;
         _window.MouseWheel += OnMouseWheel;
+        _window.FocusedChanged += e =>
+        {
+            _lastMousePos = new Vector2(_window.MouseState.X, _window.MouseState.Y);
+            if (!e.IsFocused) Input.ClearState();
+        };
         Input.OnLockStateChanged += OnLockStateChanged;
 
         _window.MakeCurrent();
@@ -88,6 +94,10 @@ public class OpenTKGameWindow : IGameWindow
     {
         Input.FrameStarted();
         _window.ProcessEvents(0);
+        global::Overcore.InputSystem.InputSystem.Default.SetTextInputFocus(this,
+            _imGuiController is not null && ImGui.GetIO().WantTextInput && !(IsViewportActive?.Invoke() ?? false));
+        if (_window.IsFocused) _gamepads.Poll();
+        global::Overcore.InputSystem.InputSystem.Update();
     }
 
     public void SwapBuffers()
@@ -116,7 +126,7 @@ public class OpenTKGameWindow : IGameWindow
         var deltaX = currentPos.X - _lastMousePos.X;
         var deltaY = currentPos.Y - _lastMousePos.Y;
         var delta = new System.Numerics.Vector2(deltaX, deltaY);
-        Input.SetMouseDelta(delta);
+        Input.SetMouseDelta(Input.MouseDelta + delta);
 
         if (Input.IsMouseButtonDown(MouseButton.Right))
         {
@@ -169,6 +179,7 @@ public class OpenTKGameWindow : IGameWindow
     private void OnKeyDown(KeyboardKeyEventArgs e)
     {
         _imGuiController?.KeyEvent(e.Key, e.IsRepeat, true);
+        if (e.IsRepeat) return; // Text repeat arrives separately; a held key is not a new physical press.
         if (ImGui.GetIO().WantCaptureKeyboard && !(IsViewportActive?.Invoke() ?? false))
         {
             return;
@@ -180,11 +191,7 @@ public class OpenTKGameWindow : IGameWindow
     private void OnKeyUp(KeyboardKeyEventArgs e)
     {
         _imGuiController?.KeyEvent(e.Key, e.IsRepeat, false);
-        if (ImGui.GetIO().WantCaptureKeyboard && !(IsViewportActive?.Invoke() ?? false))
-        {
-            return;
-        }
-
+        // A release must reach the engine even if focus moved into the inspector after its press.
         Input.SetKeyState(MapKey(e.Key), false);
     }
 
@@ -209,12 +216,15 @@ public class OpenTKGameWindow : IGameWindow
             return;
         }
 
-        Input.SetMouseWheelDelta(new System.Numerics.Vector2(e.OffsetX, e.OffsetY));
+        Input.SetMouseWheelDelta(Input.MouseWheelDelta + new System.Numerics.Vector2(e.OffsetX, e.OffsetY));
     }
 
     public void Dispose()
     {
         Input.OnLockStateChanged -= OnLockStateChanged;
+        _gamepads.Dispose();
+        global::Overcore.InputSystem.InputSystem.Default.SetTextInputFocus(this, false);
+        Input.ClearState();
         _window?.Dispose();
     }
 
@@ -225,40 +235,29 @@ public class OpenTKGameWindow : IGameWindow
             global::OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Left => Overcore.MouseButton.Left,
             global::OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Right => Overcore.MouseButton.Right,
             global::OpenTK.Windowing.GraphicsLibraryFramework.MouseButton.Middle => Overcore.MouseButton.Middle,
-            _ => Overcore.MouseButton.LastButton
+            _ => (int)button is >= 3 and <= 7 ? (MouseButton)((int)MouseButton.Button1 + (int)button - 3) : MouseButton.LastButton
         };
     }
 
     private static Key MapKey(OpenTKKey key)
     {
-        return key switch
+        // GLFW's stable key codes cover the whole keyboard; the old hand-picked switch dropped most keys.
+        int code = (int)key;
+        if (code is >= 65 and <= 90) return (Key)((int)Key.A + code - 65);
+        if (code is >= 48 and <= 57) return (Key)((int)Key.Number0 + code - 48);
+        if (code is >= 290 and <= 314) return (Key)((int)Key.F1 + code - 290);
+        if (code is >= 320 and <= 329) return (Key)((int)Key.Keypad0 + code - 320);
+        return code switch
         {
-            OpenTKKey.Space => Key.Space,
-            OpenTKKey.A => Key.A,
-            OpenTKKey.D => Key.D,
-            OpenTKKey.S => Key.S,
-            OpenTKKey.W => Key.W,
-            OpenTKKey.Q => Key.Q,
-            OpenTKKey.E => Key.E,
-            OpenTKKey.R => Key.R,
-            OpenTKKey.Y => Key.Y,
-            OpenTKKey.Z => Key.Z,
-            OpenTKKey.LeftShift => Key.ShiftLeft,
-            OpenTKKey.RightShift => Key.ShiftRight,
-            OpenTKKey.LeftControl => Key.ControlLeft,
-            OpenTKKey.RightControl => Key.ControlRight,
-            OpenTKKey.Escape => Key.Escape,
-            OpenTKKey.Enter => Key.Enter,
-            OpenTKKey.Tab => Key.Tab,
-            OpenTKKey.Backspace => Key.BackSpace,
-            OpenTKKey.Delete => Key.Delete,
-            OpenTKKey.Home => Key.Home,
-            OpenTKKey.End => Key.End,
-            OpenTKKey.F12 => Key.F12,
-            OpenTKKey.Up => Key.Up,
-            OpenTKKey.Down => Key.Down,
-            OpenTKKey.Left => Key.Left,
-            OpenTKKey.Right => Key.Right,
+            32 => Key.Space, 39 => Key.Quote, 44 => Key.Comma, 45 => Key.Minus, 46 => Key.Period, 47 => Key.Slash,
+            59 => Key.Semicolon, 61 => Key.Plus, 91 => Key.BracketLeft, 92 => Key.BackSlash, 93 => Key.BracketRight, 96 => Key.Tilde,
+            256 => Key.Escape, 257 => Key.Enter, 258 => Key.Tab, 259 => Key.BackSpace, 260 => Key.Insert, 261 => Key.Delete,
+            262 => Key.Right, 263 => Key.Left, 264 => Key.Down, 265 => Key.Up, 266 => Key.PageUp, 267 => Key.PageDown,
+            268 => Key.Home, 269 => Key.End, 280 => Key.CapsLock, 281 => Key.ScrollLock, 282 => Key.NumLock,
+            283 => Key.PrintScreen, 284 => Key.Pause, 330 => Key.KeypadDecimal, 331 => Key.KeypadDivide,
+            332 => Key.KeypadMultiply, 333 => Key.KeypadSubtract, 334 => Key.KeypadAdd, 335 => Key.KeypadEnter,
+            340 => Key.ShiftLeft, 341 => Key.ControlLeft, 342 => Key.AltLeft, 343 => Key.WinLeft,
+            344 => Key.ShiftRight, 345 => Key.ControlRight, 346 => Key.AltRight, 347 => Key.WinRight, 348 => Key.Menu,
             _ => Key.Unknown
         };
     }

@@ -429,6 +429,7 @@ public sealed class EditorSession : Engine, IDisposable
     /// <inheritdoc />
     protected override void LoadContent()
     {
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         _rendererInfo = DescribeRenderer();
 
         ResourceManager.LoadInitialAssets();

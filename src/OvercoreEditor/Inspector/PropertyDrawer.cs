@@ -688,7 +688,8 @@ public sealed class PropertyDrawer
                 if (!string.IsNullOrEmpty(path))
                 {
                     string value;
-                    if (String.Equals(attr.PayloadType, EditorConstants.DragDropPayloads.Sprite, StringComparison.Ordinal))
+                    if (String.Equals(attr.PayloadType, EditorConstants.DragDropPayloads.Sprite, StringComparison.Ordinal)
+                        || attr.PayloadType == Overcore.InputSystem.InputActionAsset.DragDropPayload)
                     {
                         string projectRoot = _editor.ProjectManager.CurrentProject?.RootPath ?? String.Empty;
                         value = String.IsNullOrEmpty(projectRoot) ? path : Path.GetRelativePath(projectRoot, path);

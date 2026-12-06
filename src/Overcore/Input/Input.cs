@@ -7,6 +7,7 @@ public static class Input
 {
     private static readonly HashSet<Key> _pressedKeys = new();
     private static readonly HashSet<Key> _justPressedKeys = new();
+    private static readonly HashSet<Key> _justReleasedKeys = new();
 
     private static readonly HashSet<MouseButton> _pressedMouseButtons = new();
     private static readonly HashSet<MouseButton> _justPressedMouseButtons = new();
@@ -38,6 +39,7 @@ public static class Input
     internal static void FrameStarted()
     {
         _justPressedKeys.Clear();
+        _justReleasedKeys.Clear();
         _justPressedMouseButtons.Clear();
         _justReleasedMouseButtons.Clear();
         _textInput = String.Empty;
@@ -45,30 +47,35 @@ public static class Input
         MouseWheelDelta = Vector2.Zero;
     }
 
-    internal static void ClearState()
+    internal static void ClearState(double? timestamp = null)
     {
+        InputSystem.InputSystem.Default.Reset(timestamp);
         _pressedKeys.Clear();
         _justPressedKeys.Clear();
+        _justReleasedKeys.Clear();
         _pressedMouseButtons.Clear();
         _justPressedMouseButtons.Clear();
         _justReleasedMouseButtons.Clear();
         _textInput = String.Empty;
+        MouseDelta = MouseWheelDelta = Vector2.Zero;
     }
 
-    internal static void SetKeyState(Key key, bool isDown)
+    internal static void SetKeyState(Key key, bool isDown, double? timestamp = null)
     {
-        if (key == Key.Unknown) return;
+        if (key is Key.Unknown or Key.LastKey) return;
 
         if (isDown)
         {
             if (_pressedKeys.Add(key))
             {
                 _justPressedKeys.Add(key);
+                InputSystem.InputSystem.KeyChanged(key, true, timestamp);
             }
         }
         else
         {
-            _pressedKeys.Remove(key);
+            InputSystem.InputSystem.KeyChanged(key, false, timestamp);
+            if (_pressedKeys.Remove(key)) _justReleasedKeys.Add(key);
         }
     }
 
@@ -96,27 +103,43 @@ public static class Input
         }
     }
 
-    internal static void SetMouseButtonState(MouseButton button, bool isDown)
+    internal static void SetMouseButtonState(MouseButton button, bool isDown, double? timestamp = null)
     {
+        if (button < MouseButton.Left || button >= MouseButton.LastButton) return;
         if (isDown)
         {
             if (_pressedMouseButtons.Add(button))
             {
                 _justPressedMouseButtons.Add(button);
+                InputSystem.InputSystem.MouseButtonChanged(button, true, timestamp);
             }
         }
-        else if (_pressedMouseButtons.Remove(button))
+        else
         {
-            _justReleasedMouseButtons.Add(button);
+            InputSystem.InputSystem.MouseButtonChanged(button, false, timestamp);
+            if (_pressedMouseButtons.Remove(button)) _justReleasedMouseButtons.Add(button);
         }
     }
 
-    internal static void SetMouseDelta(Vector2 delta) => MouseDelta = delta;
-    internal static void SetMousePosition(Vector2 position) => MousePosition = position;
-    internal static void SetMouseWheelDelta(Vector2 delta) => MouseWheelDelta = delta;
+    internal static void SetMouseDelta(Vector2 delta, double? timestamp = null)
+    {
+        MouseDelta = delta;
+        InputSystem.InputSystem.MouseValue("delta", delta, timestamp);
+    }
+    internal static void SetMousePosition(Vector2 position, double? timestamp = null)
+    {
+        MousePosition = position;
+        InputSystem.InputSystem.MouseValue("position", position, timestamp);
+    }
+    internal static void SetMouseWheelDelta(Vector2 delta, double? timestamp = null)
+    {
+        MouseWheelDelta = delta;
+        InputSystem.InputSystem.MouseValue("scroll", delta, timestamp);
+    }
 
     public static bool IsKeyDown(Key key) => _pressedKeys.Contains(key);
     public static bool WasKeyPressed(Key key) => _justPressedKeys.Contains(key);
+    public static bool WasKeyReleased(Key key) => _justReleasedKeys.Contains(key);
     public static bool IsMouseButtonDown(MouseButton button) => _pressedMouseButtons.Contains(button);
     public static bool WasMouseButtonPressed(MouseButton button) => _justPressedMouseButtons.Contains(button);
     public static bool WasMouseButtonReleased(MouseButton button) => _justReleasedMouseButtons.Contains(button);

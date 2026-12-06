@@ -18,6 +18,7 @@ public class GameWindow : IGameWindow
     public Sdl2Window SdlWindow { get; }
     private readonly Vector2 _windowCenter;
     private GraphicsDevice _graphicsDevice;
+    private readonly Overcore.InputSystem.SdlGamepadSource _gamepads = new();
 
     public bool Exists => SdlWindow.Exists;
     public float Width => SdlWindow.Width;
@@ -64,11 +65,12 @@ public class GameWindow : IGameWindow
 
     private void SubscribeToEvents()
     {
-        SdlWindow.KeyDown += (e) => Input.SetKeyState(VeldridKeyMapper.ToEngineKey(e.Key), true);
+        SdlWindow.KeyDown += e => { if (!e.Repeat) Input.SetKeyState(VeldridKeyMapper.ToEngineKey(e.Key), true); };
         SdlWindow.KeyUp += (e) => Input.SetKeyState(VeldridKeyMapper.ToEngineKey(e.Key), false);
         SdlWindow.MouseDown += (e) => Input.SetMouseButtonState(VeldridKeyMapper.ToEngineButton(e.MouseButton), true);
         SdlWindow.MouseUp += (e) => Input.SetMouseButtonState(VeldridKeyMapper.ToEngineButton(e.MouseButton), false);
         SdlWindow.MouseMove += OnMouseMove;
+        SdlWindow.FocusLost += () => Input.ClearState();
     }
 
     public void SetGraphicsDevice(GraphicsDevice gd)
@@ -94,6 +96,10 @@ public class GameWindow : IGameWindow
             Input.AddTextInput(new string(inputSnapshot.KeyCharPresses.ToArray()));
         }
 
+        Input.SetMouseWheelDelta(new Vector2(0, inputSnapshot.WheelDelta));
+        if (SdlWindow.Focused) _gamepads.Poll();
+        global::Overcore.InputSystem.InputSystem.Update();
+
         if (Input.WasKeyPressed(Key.Escape))
         {
             IsMouseLocked = !IsMouseLocked;
@@ -112,6 +118,8 @@ public class GameWindow : IGameWindow
 
     public void Dispose()
     {
+        _gamepads.Dispose();
+        Input.ClearState();
         if (!SdlWindow.Exists)
         {
             return;

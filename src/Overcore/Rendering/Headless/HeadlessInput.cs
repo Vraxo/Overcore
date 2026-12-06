@@ -1,3 +1,4 @@
+using Overcore.InputSystem;
 using System.Collections.Concurrent;
 using System.Numerics;
 
@@ -30,6 +31,8 @@ public static class HeadlessInput
         MouseWheel,
         TextInput,
         MouseLocked,
+        Gamepad,
+        DisconnectGamepads,
         Reset
     }
 
@@ -40,9 +43,13 @@ public static class HeadlessInput
         float X,
         float Y,
         bool State,
-        string? Text);
+        string? Text,
+        double Time,
+        int GamepadId = -1,
+        GamepadState Gamepad = default);
 
     private static readonly ConcurrentQueue<Command> Pending = new();
+    private static readonly GamepadDeviceAdapter Gamepads = new(global::Overcore.InputSystem.InputSystem.Default);
 
     /// <summary>Reports a key going down. Use <see cref="Key.Unknown"/> for unmapped browser keys.</summary>
     public static void PressKey(Key key) => Enqueue(CommandKind.Key, key, default, 0, 0, true);
@@ -57,8 +64,19 @@ public static class HeadlessInput
     public static void TypeText(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
-        Pending.Enqueue(new Command(CommandKind.TextInput, default, default, 0, 0, false, text));
+        Pending.Enqueue(new Command(CommandKind.TextInput, default, default, 0, 0, false, text, global::Overcore.InputSystem.InputSystem.Default.CurrentTime));
     }
+
+    /// <summary>Forwards a standard gamepad snapshot; invoked safely from a browser receive thread.</summary>
+    public static void SetGamepad(int index, string name, GamepadState state, bool connected = true)
+    {
+        if (index is < 0 or >= 16) throw new ArgumentOutOfRangeException(nameof(index));
+        Pending.Enqueue(new(CommandKind.Gamepad, default, default, 0, 0, connected, name,
+            global::Overcore.InputSystem.InputSystem.Default.CurrentTime, index, state));
+    }
+
+    /// <summary>Releases gamepads when the browser viewport disconnects.</summary>
+    public static void DisconnectGamepads() => Enqueue(CommandKind.DisconnectGamepads, default, default, 0, 0, false);
 
     /// <summary>Reports a mouse button going down.</summary>
     public static void PressMouseButton(MouseButton button) =>
@@ -115,23 +133,23 @@ public static class HeadlessInput
             switch (command.Kind)
             {
                 case CommandKind.Key:
-                    Input.SetKeyState(command.Key, command.State);
+                    Input.SetKeyState(command.Key, command.State, command.Time);
                     break;
 
                 case CommandKind.MouseButton:
-                    Input.SetMouseButtonState(command.Button, command.State);
+                    Input.SetMouseButtonState(command.Button, command.State, command.Time);
                     break;
 
                 case CommandKind.MouseMove:
-                    Input.SetMouseDelta(Input.MouseDelta + new Vector2(command.X, command.Y));
+                    Input.SetMouseDelta(Input.MouseDelta + new Vector2(command.X, command.Y), command.Time);
                     break;
 
                 case CommandKind.MousePosition:
-                    Input.SetMousePosition(new Vector2(command.X, command.Y));
+                    Input.SetMousePosition(new Vector2(command.X, command.Y), command.Time);
                     break;
 
                 case CommandKind.MouseWheel:
-                    Input.SetMouseWheelDelta(Input.MouseWheelDelta + new Vector2(command.X, command.Y));
+                    Input.SetMouseWheelDelta(Input.MouseWheelDelta + new Vector2(command.X, command.Y), command.Time);
                     break;
 
                 case CommandKind.TextInput:
@@ -142,8 +160,17 @@ public static class HeadlessInput
                     Input.IsMouseLocked = command.State;
                     break;
 
+                case CommandKind.DisconnectGamepads:
+                    Gamepads.Retain(new HashSet<int>(), command.Time);
+                    break;
+
+                case CommandKind.Gamepad:
+                    if (command.State) Gamepads.Submit(command.GamepadId, command.Text ?? "Browser Gamepad", command.Gamepad, command.Time);
+                    else Gamepads.Remove(command.GamepadId, command.Time);
+                    break;
+
                 case CommandKind.Reset:
-                    Input.ClearState();
+                    Input.ClearState(command.Time);
                     break;
             }
         }
@@ -151,6 +178,6 @@ public static class HeadlessInput
 
     private static void Enqueue(CommandKind kind, Key key, MouseButton button, float x, float y, bool state)
     {
-        Pending.Enqueue(new Command(kind, key, button, x, y, state, null));
+        Pending.Enqueue(new Command(kind, key, button, x, y, state, null, global::Overcore.InputSystem.InputSystem.Default.CurrentTime));
     }
 }

@@ -132,6 +132,7 @@ public sealed class EditorPlaySession
         }
 
         State = EditorPlayState.Playing;
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(true);
         global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);
 
         return true;
@@ -146,6 +147,7 @@ public sealed class EditorPlaySession
         }
 
         State = EditorPlayState.Paused;
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(false);
         _log("[play] Paused.");
 
@@ -160,6 +162,7 @@ public sealed class EditorPlaySession
             return false;
         }
 
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         Restore();
         State = EditorPlayState.Editing;
         _values = null;
@@ -179,8 +182,10 @@ public sealed class EditorPlaySession
             return Play();
         }
 
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         Restore();
         State = EditorPlayState.Playing;
+        global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(true);
         global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);
         _log("[play] Restarted from the captured scene.");
 

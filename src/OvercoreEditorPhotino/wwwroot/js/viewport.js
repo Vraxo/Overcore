@@ -78,6 +78,7 @@ void main() {
     function createViewport(canvas, overlay, socketUrl) {
         const listeners = [];
         let socket = null;
+        let gamepadInput = null;
         let disposed = false;
         let reconnectTimer = null;
         let gl = null;
@@ -428,7 +429,7 @@ void main() {
 
         function installInput() {
             on(window, 'keydown', (event) => {
-                if (isTextEntry(event.target)) {
+                if (isEditorChrome(event.target)) {
                     return;
                 }
 
@@ -449,10 +450,6 @@ void main() {
             });
 
             on(window, 'keyup', (event) => {
-                if (isTextEntry(event.target)) {
-                    return;
-                }
-
                 send({ type: 'key', code: event.code, down: false });
             });
 
@@ -570,6 +567,7 @@ void main() {
 
                 send({ type: 'blur' });
             });
+            on(document, 'focusin', (event) => { if (isEditorChrome(event.target)) send({ type: 'blur' }); });
             on(document, 'visibilitychange', () => {
                 if (document.hidden) {
                     send({ type: 'blur' });
@@ -620,6 +618,7 @@ void main() {
             socket.binaryType = 'arraybuffer';
 
             socket.addEventListener('open', () => {
+                gamepadInput?.reset();
                 status = 'connected';
                 setOverlay('');
                 measureViewport();
@@ -696,10 +695,14 @@ void main() {
             start() {
                 if (initGraphics()) {
                     installInput();
+                    gamepadInput = window.overcoreGamepads?.start(send, () =>
+                        socket?.readyState === WebSocket.OPEN && document.hasFocus() && !document.hidden && !isEditorChrome(document.activeElement));
                     connect();
                 }
             },
             dispose() {
+                gamepadInput?.dispose();
+                gamepadInput = null;
                 disposed = true;
 
                 if (reconnectTimer !== null) {

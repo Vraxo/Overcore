@@ -1,0 +1,23 @@
+.input-actions-dialog {
+    width: min(1000px, calc(100vw - 64px));
+    max-height: calc(100vh - 64px);
+    overflow: auto;
+}
+.input-actions-yaml {
+    width: 100%;
+    min-height: 280px;
+    resize: vertical;
+    white-space: pre;
+    tab-size: 2;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    line-height: 1.5;
+}
+.input-actions-diagnostics {
+    max-height: 230px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 11px;
+    line-height: 1.5;
+    user-select: text;
+}
