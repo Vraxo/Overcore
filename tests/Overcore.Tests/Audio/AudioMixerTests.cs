@@ -187,7 +187,8 @@ public sealed class AudioMixerTests
         {
             string mixerPath = Path.Combine(dir, "Main.mixer");
             AudioMixerAsset.Save(original, mixerPath);
-            File.Exists(mixerPath + AssetMeta.Extension).Should().BeTrue();
+            AssetMeta.TryGet(mixerPath, out string metaGuid).Should().BeTrue();
+            metaGuid.Should().Be(original.AssetGuid);
 
             AudioMixerAsset.ClearCache();
             AudioMixer? loaded = AudioMixerAsset.Load(mixerPath, useCache: false);

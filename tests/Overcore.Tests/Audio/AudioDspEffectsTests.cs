@@ -133,7 +133,7 @@ public sealed class AudioDspEffectsTests
         float[] chorusBuf = GenerateStereoSine(440f, frames: 2048, amplitude: 0.5f);
         ChorusEffect chorus = new() { RateHz = 1.5f, DepthMs = 5f, WetMix = 0.5f };
         chorus.Process(chorusBuf, 2048, SampleRate);
-        chorusBuf.Should().OnlyContain(float.IsFinite);
+        chorusBuf.Should().OnlyContain(s => float.IsFinite(s));
         MeasureTailRms(chorusBuf).Should().BeGreaterThan(0.1f);
 
         int revFrames = SampleRate / 2; // 0.5s
@@ -143,7 +143,7 @@ public sealed class AudioDspEffectsTests
         ReverbEffect reverb = new(AudioReverbPreset.Cave);
         reverb.Process(revBuf, revFrames, SampleRate);
 
-        revBuf.Should().OnlyContain(float.IsFinite);
+        revBuf.Should().OnlyContain(s => float.IsFinite(s));
         // After pre-delay + comb lines fill, tail should carry unmistakable energy.
         AudioMath.ComputePeakAndRms(revBuf.AsSpan(4000 * 2, 12000 * 2), out float pL, out float pR, out _, out _);
         MathF.Max(pL, pR).Should().BeGreaterThan(0.01f);

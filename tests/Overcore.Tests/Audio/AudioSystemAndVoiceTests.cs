@@ -330,8 +330,10 @@ public sealed class AudioSystemAndVoiceTests
             AudioSettings.DspTime.Should().BeGreaterThan(0.0);
             ComponentCatalog.Find("Audio Reverb Zone")!.ComponentType.Should().Be(typeof(AudioReverbZone));
             ScriptableObjectRegistry.RegisterBuiltIns();
-            ScriptableObjectRegistry.Find("AudioMixer").Should().Be(typeof(AudioMixer));
-            ScriptableObjectRegistry.Find("AudioRandomContainer").Should().Be(typeof(AudioRandomContainer));
+            ScriptableObjectRegistry.TryGet("AudioMixer", out Type? mixerType).Should().BeTrue();
+            mixerType.Should().Be(typeof(AudioMixer));
+            ScriptableObjectRegistry.TryGet("AudioRandomContainer", out Type? containerType).Should().BeTrue();
+            containerType.Should().Be(typeof(AudioRandomContainer));
         }
         finally
         {

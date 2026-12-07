@@ -45,7 +45,7 @@ public sealed class AudioDecoderTests
     public void WavPcmBitDepths_WithOddSizedMetadataChunk_DecodeAccurately(int bitsPerSample, float tolerance)
     {
         float[] expected = [0f, 0.5f, -0.5f, 0.75f, -0.75f, 0.25f];
-        byte[] wav = BuildCustomWav(formatTag: 1, channels: 1, sampleRate: 22050, bitsPerSample, expected, includeOddJunkChunk: true);
+        byte[] wav = BuildCustomWav(formatTag: 1, channels: 1, sampleRate: 22050, (ushort)bitsPerSample, expected, includeOddJunkChunk: true);
 
         AudioDecodedData decoded = AudioDecoderRegistry.Decode(new MemoryStream(wav), "custom.wav");
         decoded.Channels.Should().Be(1);
