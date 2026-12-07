@@ -676,8 +676,8 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
   does not: `shadow.vert` declares location 0 and location 3 and no colour, so a caster whose opacity comes from vertex
   alpha casts its whole quad. Fixing that means a third attribute and a third varying in the cheapest pass in the
   engine, for a case no material in this project uses.
-- **Nothing is baked.** No lightmaps, no light probes, no static shadow masks. `ShadowStrength` below `1` is a
-  stand-in for the ambient occlusion that real-time shadows alone do not provide, and it is a much blunter instrument.
+- **Only a first direct-diffuse lightmap pass is baked.** There are no light probes or static shadow masks, and no
+  indirect transport. `ShadowStrength` below `1` remains a stand-in for ambient contribution that real-time shadows alone do not provide.
 - **No contact shadows, no screen-space ray marching.** A shadow's contact point is as tight as the cascade's texel size,
   which at 150 units over 4 cascades is coarse at the outer ring.
 - **No cascade shadows for an orthographic camera.** `Camera` is perspective only, and the split formula in §3 assumes a

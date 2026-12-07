@@ -321,6 +321,14 @@ public class SceneSerializer
 
         if (!mr.ReceiveShadows)
             meshRendererData["ReceiveShadows"] = false;
+        if (mr.LightmapStatic)
+            meshRendererData[nameof(MeshRenderer.LightmapStatic)] = true;
+        if (mr.LightmapRealtime)
+            meshRendererData[nameof(MeshRenderer.LightmapRealtime)] = true;
+        if (!string.IsNullOrWhiteSpace(mr.LightmapTextureName))
+            meshRendererData[nameof(MeshRenderer.LightmapTextureName)] = mr.LightmapTextureName;
+        if (!string.IsNullOrWhiteSpace(mr.LightmapUvData))
+            meshRendererData[nameof(MeshRenderer.LightmapUvData)] = mr.LightmapUvData;
 
         return meshRendererData;
     }

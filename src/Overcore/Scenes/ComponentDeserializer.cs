@@ -113,6 +113,17 @@ public static class ComponentDeserializer
         // The two exclusions are not a optimisation: the generic path would overwrite the material just built with a
         // null from a block it cannot parse, and would try to convert a mesh name into a Mesh.
         PopulateComponentProperties(renderer, propsDict, nameof(MeshRenderer.Material), nameof(MeshRenderer.Mesh));
+        renderer.LightmapUvData = GetString(propsDict, nameof(MeshRenderer.LightmapUvData), string.Empty);
+        if (!string.IsNullOrWhiteSpace(renderer.LightmapUvData))
+        {
+            if (LightmapUvLayout.TryDecode(renderer.LightmapUvData, mesh.Indices.Length, out Vector2[] uv))
+                renderer.Mesh = LightmapUvLayout.Expand(mesh, uv);
+            else
+            {
+                renderer.LightmapUvData = string.Empty;
+                Logger.Warning($"[SceneLoader] Ignoring invalid lightmap UV data on '{renderer.MeshName}'.");
+            }
+        }
 
         return renderer;
     }

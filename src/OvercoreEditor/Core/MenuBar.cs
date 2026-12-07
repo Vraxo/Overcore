@@ -1,5 +1,6 @@
 using Overcore.Core;
 using Overcore.Core.Logging;
+using Overcore.Rendering;
 using Overcore.UI;
 using Overcore.Serialization;
 using OvercoreEditor.Build;
@@ -70,6 +71,24 @@ public class MenuBar
                 {
                     _editor.ProjectManager.CurrentProject.PackAssets = pack;
                     _editor.ProjectManager.CurrentProject.Save();
+                }
+
+                Scene? activeScene = _editor.SceneManager.ActiveScene;
+                bool canBake = activeScene is not null && _editor.State == EditorState.Editing;
+                if (ImGui.MenuItem("Bake Lightmaps", "", false, canBake))
+                {
+                    try
+                    {
+                        SceneLightmapBakeResult result = SceneLightmapBaker.BakeAndSave(
+                            activeScene!, _editor.ProjectManager.CurrentProject.RootPath);
+                        Logger.Info($"[Lightmaps] Baked {result.Entries.Count} static renderers to Assets/Lightmaps; " +
+                            $"generated triangle UV layouts: {result.GeneratedUvLayouts}; overlap warnings: {result.OverlapWarnings}. " +
+                            "Save the scene to keep the bindings.");
+                    }
+                    catch (Exception exception)
+                    {
+                        Logger.Error($"[Lightmaps] Bake failed: {exception.Message}");
+                    }
                 }
 
                 if (ImGui.MenuItem("Build Game..."))

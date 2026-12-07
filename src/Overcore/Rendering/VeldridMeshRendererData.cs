@@ -171,7 +171,9 @@ public sealed class VeldridMeshRendererData : IDisposable
         Sampler sampler,
         IResourceManager resources,
         bool receiveShadows = true,
-        EnvironmentProbeParameters environment = default)
+        EnvironmentProbeParameters environment = default,
+        string lightmapTextureName = "",
+        bool lightmapRealtime = false)
     {
         if (!_materialSlots.TryGetValue(slotIndex, out MaterialSlot? slot))
         {
@@ -179,7 +181,7 @@ public sealed class VeldridMeshRendererData : IDisposable
             _materialSlots.Add(slotIndex, slot);
         }
 
-        slot.Update(gd, commandList, material, textureLayout, sampler, resources, receiveShadows, environment);
+        slot.Update(gd, commandList, material, textureLayout, sampler, resources, receiveShadows, environment, lightmapTextureName, lightmapRealtime);
         return slot;
     }
 
@@ -205,32 +207,34 @@ public sealed class VeldridMeshRendererData : IDisposable
 
         internal MaterialSlot(ResourceFactory factory, ResourceLayout materialLayout)
         {
-            _propertiesBuffer = factory.CreateBuffer(new BufferDescription(23 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+            _propertiesBuffer = factory.CreateBuffer(new BufferDescription(24 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
             _propertiesSet = factory.CreateResourceSet(new ResourceSetDescription(materialLayout, _propertiesBuffer));
         }
 
         public ResourceSet TextureSet => _textureSet ?? throw new InvalidOperationException("Material textures have not been uploaded.");
         public ResourceSet PropertiesSet => _propertiesSet;
 
-        internal void Update(GraphicsDevice gd, CommandList commandList, Material material, ResourceLayout textureLayout, Sampler sampler, IResourceManager resources, bool receiveShadows, EnvironmentProbeParameters environment)
+        internal void Update(GraphicsDevice gd, CommandList commandList, Material material, ResourceLayout textureLayout, Sampler sampler, IResourceManager resources, bool receiveShadows, EnvironmentProbeParameters environment, string lightmapTextureName, bool lightmapRealtime)
         {
             bool hasMetallicRoughness = HasTexture(material.MetallicRoughnessTextureData, material.MetallicRoughnessTextureName, material.MetallicRoughnessTexture);
             bool hasNormal = HasTexture(material.NormalTextureData, material.NormalTextureName, material.NormalTexture);
             bool hasOcclusion = HasTexture(material.OcclusionTextureData, material.OcclusionTextureName, material.OcclusionTexture);
             bool hasEmissive = HasTexture(material.EmissiveTextureData, material.EmissiveTextureName, material.EmissiveTexture);
+            bool hasLightmap = !string.IsNullOrWhiteSpace(lightmapTextureName);
             ITexture[] maps =
             [
                 ResolveTexture(material.TextureData, material.TextureName, material.Texture, TextureColorSpace.Srgb, resources),
                 ResolveTexture(material.MetallicRoughnessTextureData, material.MetallicRoughnessTextureName, material.MetallicRoughnessTexture, TextureColorSpace.Linear, resources),
                 ResolveTexture(material.NormalTextureData, material.NormalTextureName, material.NormalTexture, TextureColorSpace.Linear, resources),
                 ResolveTexture(material.OcclusionTextureData, material.OcclusionTextureName, material.OcclusionTexture, TextureColorSpace.Linear, resources),
-                ResolveTexture(material.EmissiveTextureData, material.EmissiveTextureName, material.EmissiveTexture, TextureColorSpace.Srgb, resources)
+                ResolveTexture(material.EmissiveTextureData, material.EmissiveTextureName, material.EmissiveTexture, TextureColorSpace.Srgb, resources),
+                ResolveTexture(null, lightmapTextureName, null, TextureColorSpace.Linear, resources)
             ];
             object[] handles = maps.Select(map => map.GetBackendHandle()).ToArray();
             if (_textureSet is null || _textureHandles is null || !_textureHandles.SequenceEqual(handles))
             {
                 _textureSet?.Dispose();
-                var bound = new List<BindableResource>(10);
+                var bound = new List<BindableResource>(12);
                 foreach (ITexture map in maps)
                 {
                     if (map.GetBackendHandle() is not Texture texture)
@@ -242,7 +246,7 @@ public sealed class VeldridMeshRendererData : IDisposable
                 _textureHandles = handles;
             }
 
-            commandList.UpdateBuffer(_propertiesBuffer, 0, BuildProperties(material, hasMetallicRoughness, hasNormal, hasOcclusion, hasEmissive, receiveShadows, environment));
+            commandList.UpdateBuffer(_propertiesBuffer, 0, BuildProperties(material, hasMetallicRoughness, hasNormal, hasOcclusion, hasEmissive, receiveShadows, environment, hasLightmap, lightmapRealtime));
         }
 
         private static bool HasTexture(byte[]? data, string name, ITexture? texture) =>
@@ -264,9 +268,9 @@ public sealed class VeldridMeshRendererData : IDisposable
             return resources.GetTexture("White", colorSpace);
         }
 
-        private static Vector4[] BuildProperties(Material material, bool hasMetallicRoughness, bool hasNormal, bool hasOcclusion, bool hasEmissive, bool receiveShadows, EnvironmentProbeParameters environment)
+        private static Vector4[] BuildProperties(Material material, bool hasMetallicRoughness, bool hasNormal, bool hasOcclusion, bool hasEmissive, bool receiveShadows, EnvironmentProbeParameters environment, bool hasLightmap, bool lightmapRealtime)
         {
-            Vector4[] data = new Vector4[23];
+            Vector4[] data = new Vector4[24];
             data[0] = material.BaseColorFactor;
             data[1] = new Vector4(material.MetallicFactor, material.RoughnessFactor, material.NormalScale, material.OcclusionStrength);
             data[2] = new Vector4(material.EmissiveColor, material.EmissiveStrength);
@@ -295,6 +299,7 @@ public sealed class VeldridMeshRendererData : IDisposable
             data[20] = environment.SecondaryProbeMax;
             data[21] = environment.ProbeWeights;
             data[22] = environment.SecondaryProbeLod;
+            data[23] = new Vector4(hasLightmap ? 1f : 0f, hasLightmap && lightmapRealtime ? 1f : 0f, 0f, 0f);
             return data;
         }
 

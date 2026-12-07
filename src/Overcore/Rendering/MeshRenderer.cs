@@ -25,7 +25,17 @@ public enum ShadowCastingMode
 
 public class MeshRenderer : Component, IDisposable
 {
-    public required Mesh Mesh { get; set; }
+    private Mesh _mesh = null!;
+    public required Mesh Mesh
+    {
+        get => _mesh;
+        set
+        {
+            if (ReferenceEquals(_mesh, value)) return;
+            _mesh = value;
+            InvalidateBackendData();
+        }
+    }
 
     [DragDropTarget("ASSET_PATH_MESH")]
     public required string MeshName { get; set; }
@@ -354,6 +364,23 @@ public class MeshRenderer : Component, IDisposable
     /// <summary>Whether the shader samples shadows at all. Off is what makes a fake shadow blob or a baked look
     /// possible, and it is per renderer rather than per light for exactly that reason.</summary>
     public bool ReceiveShadows { get; set; } = true;
+
+    /// <summary>Marks this renderer as fixed scene geometry that can contribute to a baked lightmap.</summary>
+    public bool LightmapStatic { get; set; }
+
+    /// <summary>
+    /// When a lightmap is assigned, also apply lights marked as realtime-only. Lights that contribute to the bake are
+    /// skipped by this renderer to avoid double-counting; material IBL specular remains realtime.
+    /// </summary>
+    public bool LightmapRealtime { get; set; }
+
+    /// <summary>Project-relative path to this renderer's baked linear-RGB lightmap.</summary>
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string LightmapTextureName { get; set; } = string.Empty;
+
+    /// <summary>Serialized per-index UV seams generated for this renderer when the source mesh lacks UV1.</summary>
+    [HideInInspector]
+    public string LightmapUvData { get; set; } = string.Empty;
 
     private void InvalidateBackendData()
     {
