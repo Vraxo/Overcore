@@ -61,7 +61,7 @@ public static class AudioSettings
 
         _lastConfig = clean;
         bool applied = AudioSystem.Active?.ApplyConfiguration(clean) ?? true;
-        OnAudioConfigurationChanged?.Invoke(deviceWasChanged: false);
+        OnAudioConfigurationChanged?.Invoke(false);
         return applied;
     }
 }
