@@ -181,8 +181,10 @@ public static class AudioSpatializer
         AudioMath.ComputeConstantPowerPan(leftPan3D, out float ll3, out float lr3);
         AudioMath.ComputeConstantPowerPan(rightPan3D, out float rl3, out float rr3);
 
-        // Scale down point-collapsed sum so 0° mono-sum of identical L/R stays energy-matched (~0.707 per side).
-        float collapseNorm = 0.70710678f;
+        // Scale point-collapsed sum by 1/sqrt(2) at 0°/360° (where L & R overlap) and smoothly rise to 1.0 at 180°
+        // (full discrete L/R separation) so loudness stays continuous across the entire spread range and matches 2D.
+        float separation = MathF.Abs(MathF.Sin(halfSpreadRad));
+        float collapseNorm = 0.70710678f + ((1f - 0.70710678f) * separation);
         ll3 *= collapseNorm;
         lr3 *= collapseNorm;
         rl3 *= collapseNorm;
