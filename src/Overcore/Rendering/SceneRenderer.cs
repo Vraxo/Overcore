@@ -140,7 +140,9 @@ public class SceneRenderer : IDisposable
             new ResourceLayoutElementDescription("OcclusionTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("OcclusionSampler", ResourceKind.Sampler, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("EmissiveTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
-            new ResourceLayoutElementDescription("EmissiveSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+            new ResourceLayoutElementDescription("EmissiveSampler", ResourceKind.Sampler, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("LightmapTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("LightmapSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
 
         MaterialLayout = factory.CreateResourceLayout(
             new ResourceLayoutDescription(
@@ -527,7 +529,9 @@ public class SceneRenderer : IDisposable
         commandList.SetGraphicsResourceSet(0, _mvpResourceSet);
         VeldridMeshRendererData.MaterialSlot materialSlot = data.GetMaterialSlot(
             _graphicsDevice, commandList, submesh.MaterialIndex, material, TextureLayout, MaterialLayout, sampler, resources,
-            gameObject.GetComponent<MeshRenderer>()?.ReceiveShadows ?? true, environment.Parameters);
+            gameObject.GetComponent<MeshRenderer>()?.ReceiveShadows ?? true, environment.Parameters,
+            gameObject.GetComponent<MeshRenderer>()?.LightmapTextureName ?? string.Empty,
+            gameObject.GetComponent<MeshRenderer>()?.LightmapRealtime ?? false);
         commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
         commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
         commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
@@ -547,19 +551,20 @@ public class SceneRenderer : IDisposable
 
         Light[] points = activeLights.Where(light => light.Type == LightType.Point).Take(4).ToArray();
         Light[] spots = activeLights.Where(light => light.Type == LightType.Spot).Take(4).ToArray();
-        data[3] = new Vector4(directional is null ? 0f : 1f, points.Length, spots.Length, -1f);
+        data[3] = new Vector4(directional is null ? 0f : 1f, points.Length, spots.Length,
+            directional?.ContributeToLightmap == true ? 1f : 0f);
         for (int i = 0; i < points.Length; i++)
         {
             Light light = points[i];
             data[4 + i] = new Vector4(light.Transform.WorldPosition, light.Range);
-            data[8 + i] = new Vector4(light.Color, light.Intensity);
+            data[8 + i] = new Vector4(light.Color, light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
         }
         for (int i = 0; i < spots.Length; i++)
         {
             Light light = spots[i];
             data[12 + i] = new Vector4(light.Transform.WorldPosition, light.Range);
             data[16 + i] = new Vector4(light.Transform.Forward, MathF.Cos(light.OuterConeAngle * MathF.PI / 180f));
-            data[20 + i] = new Vector4(light.Color, light.Intensity);
+            data[20 + i] = new Vector4(light.Color, light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
             data[24 + i] = new Vector4(MathF.Cos(light.InnerConeAngle * MathF.PI / 180f), 0f, 0f, 0f);
         }
 
@@ -676,6 +681,8 @@ public class SceneRenderer : IDisposable
                 layout(set = 1, binding = 7) uniform sampler OcclusionSampler;
                 layout(set = 1, binding = 8) uniform texture2D EmissiveTexture;
                 layout(set = 1, binding = 9) uniform sampler EmissiveSampler;
+                layout(set = 1, binding = 10) uniform texture2D LightmapTexture;
+                layout(set = 1, binding = 11) uniform sampler LightmapSampler;
                 layout(set = 3, binding = 0) uniform textureCube IrradianceTexture;
                 layout(set = 3, binding = 1) uniform sampler IrradianceSampler;
                 layout(set = 3, binding = 2) uniform textureCube PrefilteredEnvironment;
@@ -719,6 +726,7 @@ public class SceneRenderer : IDisposable
                     vec4 SecondaryProbeBoxMax;
                     vec4 ProbeWeights;
                     vec4 SecondaryProbeLod;
+                    vec4 LightmapSettings;
                 };
                 layout(location = 0) out vec4 fsout_Color;
 
@@ -914,6 +922,27 @@ public class SceneRenderer : IDisposable
                     vec4 base = texture(sampler2D(BaseColorTexture, BaseColorSampler), baseUv) * fsin_Color * BaseColorFactor;
                     int alphaMode = int(BaseUvSettings.w + 0.5);
                     if ((alphaMode == 1 || (alphaMode == 0 && BaseUvSettings.z > 0.0)) && base.a < BaseUvSettings.z) discard;
+                    bool hasLightmap = LightmapSettings.x > 0.5;
+                    bool mixedLightmap = hasLightmap && LightmapSettings.y > 0.5;
+                    vec3 bakedContribution = vec3(0.0);
+                    if (hasLightmap)
+                    {
+                        vec3 baked = texture(sampler2D(LightmapTexture, LightmapSampler), fsin_Uv1).rgb;
+                        vec2 aoUv = MaterialUv(SelectUv(OcclusionUvSettings.y), OcclusionUvScaleOffset, OcclusionUvSettings);
+                        float aoSample = OcclusionUvSettings.z > 0.5
+                            ? texture(sampler2D(OcclusionTexture, OcclusionSampler), aoUv).r : 1.0;
+                        baked *= mix(1.0, aoSample, clamp(PbrFactors.w, 0.0, 1.0));
+                        if (!mixedLightmap)
+                        {
+                            vec2 emissiveUv = MaterialUv(SelectUv(EmissiveUvSettings.y), EmissiveUvScaleOffset, EmissiveUvSettings);
+                            vec3 emissive = EmissiveColorStrength.rgb;
+                            if (EmissiveUvSettings.z > 0.5)
+                                emissive *= texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv).rgb;
+                            fsout_Color = vec4(base.rgb * baked + emissive * EmissiveColorStrength.w, base.a);
+                            return;
+                        }
+                        bakedContribution = base.rgb * baked;
+                    }
 
                     float metallic = clamp(PbrFactors.x, 0.0, 1.0);
                     float roughness = clamp(PbrFactors.y, 0.04, 1.0);
@@ -982,29 +1011,36 @@ public class SceneRenderer : IDisposable
                         vec2 brdf = texture(sampler2D(BrdfLutTexture, BrdfLutSampler),
                                             vec2(max(dot(n, v), 0.0), roughness)).rg;
                         vec3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y);
-                        ambientLighting += diffuseWeight * irradiance * base.rgb + specularIbl;
+                        if (!mixedLightmap)
+                            ambientLighting += diffuseWeight * irradiance * base.rgb;
+                        ambientLighting += specularIbl;
                     }
                     if (Counts.x > 0.5)
                     {
                         vec3 l = normalize(DirectionalDirectionIntensity.xyz);
-                        if (EnvironmentSettings.w < 0.5)
+                        if (EnvironmentSettings.w < 0.5 && !mixedLightmap)
                             ambientLighting += DirectionalColorAmbient.rgb * DirectionalDirectionIntensity.w *
                                                DirectionalColorAmbient.w * base.rgb * (1.0 - metallic);
-                        result += DirectPbr(DirectionalColorAmbient.rgb, DirectionalDirectionIntensity.w,
-                                            n, v, l, base.rgb, metallic, roughness) * ShadowFactor(fsin_WorldPosition, n);
+                        if (!mixedLightmap || Counts.w < 0.5)
+                            result += DirectPbr(DirectionalColorAmbient.rgb, DirectionalDirectionIntensity.w,
+                                                n, v, l, base.rgb, metallic, roughness) * ShadowFactor(fsin_WorldPosition, n);
                     }
                     for (int i = 0; i < int(Counts.y); ++i)
                     {
+                        float packedIntensity = PointColorIntensity[i].w;
+                        if (mixedLightmap && packedIntensity < 0.0) continue;
                         vec3 delta = PointPositionRange[i].xyz - fsin_WorldPosition;
                         float distanceToLight = length(delta);
                         float attenuation = pow(clamp(1.0 - distanceToLight / max(PointPositionRange[i].w, 0.001), 0.0, 1.0), 2.0);
                         float localShadow = LocalShadowFactor(0, i, fsin_WorldPosition, n,
                             PointPositionRange[i].xyz, PointPositionRange[i].w, max(dot(n, normalize(delta)), 0.0));
-                        result += DirectPbr(PointColorIntensity[i].rgb, PointColorIntensity[i].w * attenuation,
+                        result += DirectPbr(PointColorIntensity[i].rgb, abs(packedIntensity) * attenuation,
                                             n, v, normalize(delta), base.rgb, metallic, roughness) * localShadow;
                     }
                     for (int i = 0; i < int(Counts.z); ++i)
                     {
+                        float packedIntensity = SpotColorIntensity[i].w;
+                        if (mixedLightmap && packedIntensity < 0.0) continue;
                         vec3 delta = SpotPositionRange[i].xyz - fsin_WorldPosition;
                         float distanceToLight = length(delta);
                         vec3 l = normalize(delta);
@@ -1014,10 +1050,11 @@ public class SceneRenderer : IDisposable
                         float attenuation = pow(clamp(1.0 - distanceToLight / max(SpotPositionRange[i].w, 0.001), 0.0, 1.0), 2.0);
                         float localShadow = LocalShadowFactor(1, i, fsin_WorldPosition, n,
                             SpotPositionRange[i].xyz, SpotPositionRange[i].w, max(dot(n, l), 0.0));
-                        result += DirectPbr(SpotColorIntensity[i].rgb, SpotColorIntensity[i].w * attenuation * cone,
+                        result += DirectPbr(SpotColorIntensity[i].rgb, abs(packedIntensity) * attenuation * cone,
                                             n, v, l, base.rgb, metallic, roughness) * localShadow;
                     }
-                    if (Counts.x < 0.5 && Counts.y < 0.5 && Counts.z < 0.5 && EnvironmentSettings.w < 0.5) result = base.rgb;
+                    if (Counts.x < 0.5 && Counts.y < 0.5 && Counts.z < 0.5 && EnvironmentSettings.w < 0.5)
+                        result = mixedLightmap ? vec3(0.0) : base.rgb;
                     vec2 aoUv = MaterialUv(SelectUv(OcclusionUvSettings.y), OcclusionUvScaleOffset, OcclusionUvSettings);
                     float aoSample = OcclusionUvSettings.z > 0.5
                         ? texture(sampler2D(OcclusionTexture, OcclusionSampler), aoUv).r : 1.0;
@@ -1028,6 +1065,7 @@ public class SceneRenderer : IDisposable
                     if (EmissiveUvSettings.z > 0.5)
                         emissive *= texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv).rgb;
                     result += emissive * EmissiveColorStrength.w;
+                    result += bakedContribution;
                     fsout_Color = vec4(result, base.a);
                 }";
 

@@ -131,7 +131,12 @@ public class PbrShaderTests
             end.Should().BeGreaterThan(start);
             return source[start..end];
         }
-        IblBlock(staticShader).Should().Be(IblBlock(skinnedShader));
+        string staticBlock = IblBlock(staticShader);
+        staticBlock.Should().Contain("if (!mixedLightmap)\n            result += diffuseWeight * irradiance * albedo * ao;\n        result += specularIbl * ao;");
+        string normalizedStatic = staticBlock.Replace(
+            "if (!mixedLightmap)\n            result += diffuseWeight * irradiance * albedo * ao;\n        result += specularIbl * ao;",
+            "result += (diffuseWeight * irradiance * albedo + specularIbl) * ao;");
+        normalizedStatic.Should().Be(IblBlock(skinnedShader));
     }
 
     [Theory]

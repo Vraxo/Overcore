@@ -120,6 +120,10 @@ uniform float uEmissiveRotation;
 uniform int uEmissiveCoordinate;
 
 uniform Material uMaterial;
+uniform sampler2D uLightmap;
+// 0: no map, 1: baked-only, 2: baked plus realtime-only lights.
+uniform int uHasLightmap;
+uniform int uDirectionalBaked;
 
 // The cutout test's threshold, beside the rest of the material's uniforms rather than in the shadow block: it belongs
 // to the surface, and the depth pass reads the same value for the same material.
@@ -441,6 +445,33 @@ void main()
     if ((uAlphaMode == 1 || (uAlphaMode == 0 && uAlphaCutoff > 0.0)) && base.a < uAlphaCutoff)
         discard;
 
+    // Baked-only replaces realtime diffuse/direct lighting. Mixed mode adds the baked result and retains realtime
+    // specular IBL plus lights explicitly marked realtime-only.
+    bool mixedLightmap = uHasLightmap == 2;
+    vec3 bakedContribution = vec3(0.0);
+    if (uHasLightmap != 0)
+    {
+        vec3 bakedDiffuse = texture(uLightmap, fsin_RawTexCoord1).rgb;
+        vec2 bakedAoUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate),
+            uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
+        float bakedAoSample = uHasOcclusionMap != 0
+            ? texture(uMaterial.occlusionMap, bakedAoUv).r
+            : 1.0;
+        bakedDiffuse *= mix(1.0, bakedAoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+        if (!mixedLightmap)
+        {
+            vec2 bakedEmissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate),
+                uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
+            vec3 bakedEmissiveSample = uHasEmissiveMap != 0
+                ? texture(uMaterial.emissiveMap, bakedEmissiveUv).rgb
+                : vec3(1.0);
+            vec3 bakedEmission = uEmissive * bakedEmissiveSample * uEmissiveStrength;
+            FragColor = vec4(base.rgb * bakedDiffuse + bakedEmission, base.a);
+            return;
+        }
+        bakedContribution = base.rgb * bakedDiffuse;
+    }
+
     float metallic = clamp(uMetallicFactor, 0.0, 1.0);
     float roughness = clamp(uRoughnessFactor, 0.04, 1.0);
     if (uHasMetallicRoughnessMap != 0)
@@ -543,34 +574,43 @@ void main()
                                       roughness * uSecondaryPrefilteredMaxLod).rgb * secondaryWeight;
         vec2 brdf = texture(uBrdfLut, vec2(max(dot(norm, viewDir), 0.0), roughness)).rg;
         vec3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y);
-        result += (diffuseWeight * irradiance * albedo + specularIbl) * ao;
+        if (!mixedLightmap)
+            result += diffuseWeight * irradiance * albedo * ao;
+        result += specularIbl * ao;
     }
 
     if (uHasDirLight)
     {
-        if (uHasEnvironment == 0)
+        if (uHasEnvironment == 0 && !mixedLightmap)
             result += uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity * albedo
                     * (1.0 - metallic) * ao;
-        vec3 l = normalize(uDirLight.direction);
-        result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,
-                           albedo, metallic, roughness) * shadow;
+        if (!mixedLightmap || uDirectionalBaked == 0)
+        {
+            vec3 l = normalize(uDirLight.direction);
+            result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,
+                               albedo, metallic, roughness) * shadow;
+        }
     }
 
     for (int i = 0; i < uNumPointLights; i++)
     {
         PointLight light = uPointLights[i];
+        if (mixedLightmap && light.intensity < 0.0)
+            continue;
         vec3 delta = light.position - FragPos;
         float distanceToLight = length(delta);
         float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
         float localShadow = LocalShadowFactor(0, i, FragPos, norm, light.position, light.range,
                                               max(dot(norm, normalize(delta)), 0.0));
-        result += PbrLight(light.color, light.intensity * falloff, norm, viewDir,
+        result += PbrLight(light.color, abs(light.intensity) * falloff, norm, viewDir,
                            normalize(delta), albedo, metallic, roughness) * localShadow;
     }
 
     for (int i = 0; i < uNumSpotLights; i++)
     {
         SpotLight light = uSpotLights[i];
+        if (mixedLightmap && light.intensity < 0.0)
+            continue;
         vec3 delta = light.position - FragPos;
         float distanceToLight = length(delta);
         vec3 l = normalize(delta);
@@ -580,17 +620,18 @@ void main()
         float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
         float localShadow = LocalShadowFactor(1, i, FragPos, norm, light.position, light.range,
                                               max(dot(norm, l), 0.0));
-        result += PbrLight(light.color, light.intensity * falloff * cone, norm, viewDir,
+        result += PbrLight(light.color, abs(light.intensity) * falloff * cone, norm, viewDir,
                            l, albedo, metallic, roughness) * localShadow;
     }
 
     if (uHasEnvironment == 0 && !uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0)
-        result = albedo;
+        result = mixedLightmap ? vec3(0.0) : albedo;
 
     vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
     vec3 emissiveSample = uHasEmissiveMap != 0
         ? texture(uMaterial.emissiveMap, emissiveUv).rgb
         : vec3(1.0);
     result += uEmissive * emissiveSample * uEmissiveStrength;
+    result += bakedContribution;
     FragColor = vec4(result, base.a);
 }

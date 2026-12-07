@@ -116,6 +116,9 @@ public class Light : Component
     /// </remarks>
     public LayerMask CullingMask { get; set; } = LayerMask.Everything;
 
+    /// <summary>Whether this light contributes to static lightmaps. Disable to keep it realtime-only.</summary>
+    public bool ContributeToLightmap { get; set; } = true;
+
     /// <summary>Whether this light reaches an object on the given layer — Unity's
     /// <c>(light.cullingMask &amp; (1 &lt;&lt; layer)) != 0</c>.</summary>
     /// <param name="layer">A layer number.</param>

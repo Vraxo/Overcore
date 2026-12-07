@@ -37,7 +37,8 @@ public class ComponentPropertiesTests
             nameof(Light.ShadowResolution),
 
             // The layer mask, which is what makes a light's shadow and its lighting respect layers at all.
-            nameof(Light.CullingMask));
+            nameof(Light.CullingMask),
+            nameof(Light.ContributeToLightmap));
 
         properties.Single(property => property.Name == nameof(Light.Type)).Kind.Should().Be(PropertyKind.Choice);
         properties.Single(property => property.Name == nameof(Light.Intensity)).Kind.Should().Be(PropertyKind.Number);

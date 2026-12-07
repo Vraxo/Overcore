@@ -464,6 +464,7 @@ public class ShadowSerializationTests
         GameObject gameObject = new("lamp");
         Light light = gameObject.AddComponent(new Light());
         light.CullingMask = LayerMask.GetMask(Layers.NameOf(Layers.UI));
+        light.ContributeToLightmap = false;
 
         string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
         Light loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<Light>()!;
@@ -471,6 +472,40 @@ public class ShadowSerializationTests
         loaded.CullingMask.Should().Be(light.CullingMask);
         loaded.LightsLayer(Layers.UI).Should().BeTrue();
         loaded.LightsLayer(Layers.Default).Should().BeFalse();
+        loaded.ContributeToLightmap.Should().BeFalse();
+    }
+
+    [Fact]
+    public void LightmapStaticFlagAndBindingSurviveASaveAndALoad()
+    {
+        GameObject gameObject = new("baked wall");
+        gameObject.AddComponent(new MeshRenderer
+        {
+            Mesh = Triangle(),
+            MeshName = "triangle",
+            Material = Untextured(),
+            LightmapStatic = true,
+            LightmapRealtime = true,
+            LightmapTextureName = "Assets/Lightmaps/wall.png",
+            LightmapUvData = LightmapUvLayout.Encode(new[]
+            {
+                new System.Numerics.Vector2(0.1f, 0.1f),
+                new System.Numerics.Vector2(0.9f, 0.1f),
+                new System.Numerics.Vector2(0.1f, 0.9f)
+            })
+        });
+
+        string yaml = new SceneSerializer().SerializeSceneToString([gameObject]);
+        yaml.Should().Contain("LightmapStatic: true").And.Contain("LightmapRealtime: true")
+            .And.Contain("LightmapTextureName: Assets/Lightmaps/wall.png")
+            .And.Contain("LightmapUvData:");
+        MeshRenderer loaded = Loader().LoadSceneFromYaml(yaml)[0].GetComponent<MeshRenderer>()!;
+
+        loaded.LightmapStatic.Should().BeTrue();
+        loaded.LightmapRealtime.Should().BeTrue();
+        loaded.LightmapTextureName.Should().Be("Assets/Lightmaps/wall.png");
+        loaded.Mesh.Vertices.Should().HaveCount(3);
+        loaded.Mesh.Vertices[1].TexCoord1.Should().Be(new System.Numerics.Vector2(0.9f, 0.1f));
     }
 
     /// <summary>A material with no texture, which is all a round-trip of the mesh needs.</summary>

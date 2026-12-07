@@ -73,6 +73,8 @@ internal class OpenGLSceneRenderer : IDisposable
             public int NormalTexture;
             public int OcclusionTexture;
             public int EmissiveTexture;
+            public int Lightmap;
+            public int HasLightmap;
             public int Tiling;
             public int TextureOffset;
             public int TextureRotation;
@@ -131,6 +133,7 @@ internal class OpenGLSceneRenderer : IDisposable
         private struct DirLightUniforms
         {
             public int HasLight;
+            public int ContributesToLightmap;
             public int Direction;
             public int Color;
             public int Intensity;
@@ -223,6 +226,8 @@ internal class OpenGLSceneRenderer : IDisposable
                 NormalTexture = Location("uMaterial.normalMap"),
                 OcclusionTexture = Location("uMaterial.occlusionMap"),
                 EmissiveTexture = Location("uMaterial.emissiveMap"),
+                Lightmap = Location("uLightmap"),
+                HasLightmap = Location("uHasLightmap"),
                 Tiling = Location("uTiling"),
                 TextureOffset = Location("uTextureOffset"),
                 TextureRotation = Location("uTextureRotation"),
@@ -281,6 +286,7 @@ internal class OpenGLSceneRenderer : IDisposable
             _dirLight = new()
             {
                 HasLight = Location("uHasDirLight"),
+                ContributesToLightmap = Location("uDirectionalBaked"),
                 Direction = Location("uDirLight.direction"),
                 Color = Location("uDirLight.color"),
                 Intensity = Location("uDirLight.intensity"),
@@ -442,6 +448,12 @@ internal class OpenGLSceneRenderer : IDisposable
             GL.Uniform1(_material.OcclusionStrength, material.OcclusionStrength);
         }
 
+        public void UploadLightmap(int mode)
+        {
+            GL.Uniform1(_material.Lightmap, 1); // texture unit 1 is free in the static material shader
+            GL.Uniform1(_material.HasLightmap, mode);
+        }
+
         public void UploadEnvironment(EnvironmentProbeBinding binding)
         {
             ITexture? localTexture = binding.Local ?? binding.Global;
@@ -486,7 +498,7 @@ internal class OpenGLSceneRenderer : IDisposable
             GL.Uniform4(_material.SecondaryProbeBoxMax, secondaryMax.X, secondaryMax.Y, secondaryMax.Z, secondaryMax.W);
         }
 
-        public void UploadLights(IReadOnlyList<Light> lights)
+        public void UploadLights(IReadOnlyList<Light> lights, bool encodeBakeFlags = false)
         {
             Light[] activeLights = lights.Where(light => light.Enabled && light.GameObject is { ActiveInHierarchy: true }).ToArray();
             Light? dirLight = activeLights.FirstOrDefault(light => light.Type == LightType.Directional);
@@ -494,6 +506,7 @@ internal class OpenGLSceneRenderer : IDisposable
             if (dirLight is not null)
             {
                 GL.Uniform1(_dirLight.HasLight, 1);
+                GL.Uniform1(_dirLight.ContributesToLightmap, dirLight.ContributeToLightmap ? 1 : 0);
 
                 Vector3 dir = dirLight.Transform.Forward.ToOpenTK();
 
@@ -505,6 +518,7 @@ internal class OpenGLSceneRenderer : IDisposable
             else
             {
                 GL.Uniform1(_dirLight.HasLight, 0);
+                GL.Uniform1(_dirLight.ContributesToLightmap, 0);
             }
 
             List<Light> points = activeLights.Where(light => light.Type == LightType.Point).Take(MaxPointLights).ToList();
@@ -517,7 +531,7 @@ internal class OpenGLSceneRenderer : IDisposable
 
                 GL.Uniform3(u.Position, light.Transform.WorldPosition.ToOpenTK());
                 GL.Uniform3(u.Color, light.Color.ToOpenTK());
-                GL.Uniform1(u.Intensity, light.Intensity);
+                GL.Uniform1(u.Intensity, encodeBakeFlags && light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
                 GL.Uniform1(u.Range, light.Range);
             }
 
@@ -533,7 +547,7 @@ internal class OpenGLSceneRenderer : IDisposable
                 GL.Uniform3(u.Position, transform.WorldPosition.ToOpenTK());
                 GL.Uniform3(u.Direction, transform.Forward.ToOpenTK());
                 GL.Uniform3(u.Color, light.Color.ToOpenTK());
-                GL.Uniform1(u.Intensity, light.Intensity);
+                GL.Uniform1(u.Intensity, encodeBakeFlags && light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
                 GL.Uniform1(u.Range, light.Range);
                 GL.Uniform1(u.InnerCut, MathF.Cos(light.InnerConeAngle * (MathF.PI / 180.0f)));
                 GL.Uniform1(u.OuterCut, MathF.Cos(light.OuterConeAngle * (MathF.PI / 180.0f)));
@@ -759,7 +773,7 @@ internal class OpenGLSceneRenderer : IDisposable
         // itself; the alternative is uploading the view matrix into whatever the other program keeps at that index.
         _static.Use();
         _static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f);
-        _static.UploadLights(lit);
+        _static.UploadLights(lit, encodeBakeFlags: true);
         _static.UploadLocalShadowData(shadows);
 
         DrawObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
@@ -1019,6 +1033,15 @@ internal class OpenGLSceneRenderer : IDisposable
             BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
             BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
             BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
+            if (ReferenceEquals(program, _static))
+            {
+                bool hasLightmap = !string.IsNullOrWhiteSpace(renderer.LightmapTextureName) && resourceManager is not null;
+                ITexture? lightmap = hasLightmap
+                    ? resourceManager!.GetTexture(renderer.LightmapTextureName, TextureColorSpace.Linear)
+                    : null;
+                BindMaterialTexture(lightmap, TextureUnit.Texture1);
+                program.UploadLightmap(!hasLightmap ? 0 : renderer.LightmapRealtime ? 2 : 1);
+            }
             GL.ActiveTexture(TextureUnit.Texture0);
 
             program.UploadMaterial(material, ToOpenTKMatrix(model));
