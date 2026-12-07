@@ -14,6 +14,7 @@ public class ResourceManager : IResourceManager
     private readonly Dictionary<string, ITexture> _linearTextures = [];
     private readonly Dictionary<string, ITexture> _embeddedTextures = [];
     private readonly Dictionary<string, Skybox> _skyboxes = [];
+    private readonly Dictionary<string, AudioClip> _audioClips = [];
     private readonly GraphicsDevice _graphicsDevice;
 
     public ResourceManager(GraphicsDevice gd)
@@ -176,6 +177,23 @@ public class ResourceManager : IResourceManager
 
     public AudioClip? GetAudioClip(string name)
     {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        if (_audioClips.TryGetValue(name, out AudioClip? cached))
+        {
+            return cached;
+        }
+
+        AudioClip? clip = AudioLoader.LoadFromFile(name);
+        if (clip is not null)
+        {
+            _audioClips[name] = clip;
+            return clip;
+        }
+
         return null;
     }
 
@@ -213,5 +231,11 @@ public class ResourceManager : IResourceManager
         {
             skybox.Dispose();
         }
+
+        foreach (var clip in _audioClips.Values)
+        {
+            clip.Dispose();
+        }
+        _audioClips.Clear();
     }
 }

@@ -1,4 +1,4 @@
-﻿using Overcore.Core;
+using Overcore.Core;
 
 namespace Overcore.Utils;
 
@@ -39,7 +39,7 @@ public static class ProjectFiles
             {
                 // This is inefficient but functional for small projects
                 // In a real engine, use a trie or dictionary lookup optimization
-                string[] extensions = { ".png", ".jpg", ".gltf", ".glb", ".wav" };
+                string[] extensions = { ".png", ".jpg", ".gltf", ".glb", ".wav", ".aif", ".aiff", ".mixer" };
                 foreach (var ext in extensions)
                 {
                     string probe = normalized + ext;

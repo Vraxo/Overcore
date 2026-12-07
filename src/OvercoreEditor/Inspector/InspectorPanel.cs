@@ -199,7 +199,7 @@ internal class InspectorPanel
         {
             textureKey = "Component_Light";
         }
-        else if (component is AudioSource or AudioListener)
+        else if (component is AudioSource or AudioListener or AudioReverbZone)
         {
             textureKey = "Component_AudioSource";
         }

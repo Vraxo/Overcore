@@ -67,6 +67,16 @@ internal class OpenGLGizmoRenderer
 
         if (selectedObject is not null)
         {
+            foreach (AudioSource audioSource in selectedObject.GetComponents<AudioSource>())
+            {
+                DrawAudioSourceGizmo(audioSource);
+            }
+
+            foreach (AudioReverbZone reverbZone in selectedObject.GetComponents<AudioReverbZone>())
+            {
+                DrawAudioReverbZoneGizmo(reverbZone);
+            }
+
             foreach (Joint joint in selectedObject.GetComponents<Joint>())
             {
                 DrawJointGizmo(joint);
@@ -561,6 +571,40 @@ internal class OpenGLGizmoRenderer
 
         _debugRenderer.AddLine(previous, connectedAnchor, color);
         _debugRenderer.AddSphere(connectedAnchor, JointAnchorRadius, color);
+    }
+
+    private void DrawAudioSourceGizmo(AudioSource source)
+    {
+        if (source.GameObject is not { } go || source.SpatialBlend <= 1.0e-4f)
+        {
+            return;
+        }
+
+        Vector3 center = go.Transform.WorldPosition;
+        _debugRenderer.AddSphere(center, source.MinDistance, new Vector3(0.25f, 0.85f, 1.0f));
+        if (source.MaxDistance > source.MinDistance && source.MaxDistance <= 250.0f)
+        {
+            _debugRenderer.AddSphere(center, source.MaxDistance, new Vector3(0.15f, 0.45f, 0.75f));
+        }
+    }
+
+    private void DrawAudioReverbZoneGizmo(AudioReverbZone zone)
+    {
+        if (zone.GameObject is not { } go)
+        {
+            return;
+        }
+
+        Vector3 center = go.Transform.WorldPosition;
+        if (zone.MinDistance > 0f)
+        {
+            _debugRenderer.AddSphere(center, zone.MinDistance, new Vector3(0.65f, 0.40f, 1.0f));
+        }
+
+        if (zone.MaxDistance > zone.MinDistance)
+        {
+            _debugRenderer.AddSphere(center, zone.MaxDistance, new Vector3(0.40f, 0.25f, 0.75f));
+        }
     }
 
     /// <summary>An orthonormal pair spanning the plane perpendicular to a unit direction.</summary>

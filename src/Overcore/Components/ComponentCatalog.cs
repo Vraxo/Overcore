@@ -65,6 +65,7 @@ public static class ComponentCatalog
         new Entry("Configurable Joint", typeof(ConfigurableJoint)),
         new Entry("Audio Source", typeof(AudioSource)),
         new Entry("Audio Listener", typeof(AudioListener)),
+        new Entry("Audio Reverb Zone", typeof(AudioReverbZone)),
         new Entry("Skinned Mesh", typeof(SkinnedMesh)),
         new Entry("Particle System", typeof(ParticleSystem)),
         new Entry("Nav Mesh Surface", typeof(NavMeshSurface)),
@@ -130,6 +131,8 @@ public static class ScriptableObjectCatalog
     /// <summary>Data assets shipped by the engine, available in every project.</summary>
     public static IReadOnlyList<Entry> BuiltIn { get; } =
     [
+        new Entry("Audio/Audio Mixer", "NewAudioMixer", 0, typeof(Overcore.Audio.AudioMixer)),
+        new Entry("Audio/Audio Random Container", "NewAudioRandomContainer", 1, typeof(Overcore.Audio.AudioRandomContainer)),
         new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData))
     ];
 

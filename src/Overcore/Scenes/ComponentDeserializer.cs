@@ -1,3 +1,4 @@
+using Overcore.Audio;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
@@ -65,6 +66,7 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("LanguageScript", _ => new LanguageScript());
         sceneLoader.RegisterComponentFactory("AudioSource", props => CreateAudioSourceComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("AudioListener", CreateAndPopulateComponent<AudioListener>);
+        sceneLoader.RegisterComponentFactory("AudioReverbZone", CreateAndPopulateComponent<AudioReverbZone>);
         sceneLoader.RegisterComponentFactory("ParticleSystem", props => CreateParticleSystemComponent(props, resourceManager));
         sceneLoader.RegisterComponentFactory("NavMeshSurface", CreateAndPopulateComponent<NavMeshSurface>);
         sceneLoader.RegisterComponentFactory("NavMeshAgent", CreateAndPopulateComponent<NavMeshAgent>);
@@ -167,7 +169,25 @@ public static class ComponentDeserializer
 
         if (propsDict.TryGetValue("ClipName", out var clipNameObj) && clipNameObj is string clipName && !string.IsNullOrEmpty(clipName))
         {
-            audioSource.Clip = resourceManager.GetAudioClip(clipName);
+            audioSource.Clip = resourceManager?.GetAudioClip(clipName);
+        }
+
+        if (!string.IsNullOrWhiteSpace(audioSource.MixerPath))
+        {
+            AudioMixer? mixer = AudioMixerAsset.Load(audioSource.MixerPath);
+            if (mixer is not null)
+            {
+                audioSource.OutputAudioMixerGroup = mixer.FindGroup(audioSource.MixerGroupName) ?? mixer.MasterGroup;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(audioSource.ContainerPath))
+        {
+            ScriptableObjectAsset handle = ScriptableObjectAsset.FromPath(audioSource.ContainerPath);
+            if (handle.Load() is AudioRandomContainer container)
+            {
+                audioSource.RandomContainer = container;
+            }
         }
 
         return audioSource;
