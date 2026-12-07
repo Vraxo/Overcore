@@ -21,6 +21,8 @@ public class VeldridPbrSourceTests
         string source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
         source.Should().Contain("layout(location = 4) in vec2 TexCoord1;");
         source.Should().Contain("layout(set = 1, binding = 8) uniform texture2D EmissiveTexture;");
+        source.Should().Contain("layout(set = 1, binding = 10) uniform texture2D LightmapTexture;");
+        source.Should().Contain("LightmapSettings.x > 0.5");
         source.Should().Contain("layout(set = 3, binding = 0) uniform textureCube IrradianceTexture;");
         source.Should().Contain("layout(set = 3, binding = 2) uniform textureCube PrefilteredEnvironment;");
         source.Should().Contain("layout(set = 3, binding = 4) uniform texture2D BrdfLutTexture;");
@@ -111,7 +113,8 @@ public class VeldridPbrSourceTests
         scene.Should().Contain("SecondaryPrefilteredEnvironment");
         scene.Should().Contain("secondaryWeight");
         string data = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridMeshRendererData.cs"));
-        data.Should().Contain("new Vector4[23]");
+        data.Should().Contain("new Vector4[24]");
+        data.Should().Contain("ResolveTexture(null, lightmapTextureName, null, TextureColorSpace.Linear, resources)");
         data.Should().Contain("environment.ProbeMax");
         data.Should().Contain("environment.SecondaryProbeMax");
     }

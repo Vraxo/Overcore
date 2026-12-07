@@ -189,8 +189,9 @@ public class ShadowShaderTests
 
         source.Should().Contain("result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,");
         source.Should().Contain("albedo, metallic, roughness) * shadow;");
-        source.Should().Contain("PbrLight(light.color, light.intensity * falloff, norm, viewDir,");
-        source.Should().Contain("PbrLight(light.color, light.intensity * falloff * cone, norm, viewDir,");
+        string intensity = shader == "scene.frag" ? "abs(light.intensity)" : "light.intensity";
+        source.Should().Contain($"PbrLight(light.color, {intensity} * falloff, norm, viewDir,");
+        source.Should().Contain($"PbrLight(light.color, {intensity} * falloff * cone, norm, viewDir,");
         source.Should().Contain("LocalShadowFactor(0, i, FragPos");
         source.Should().Contain("LocalShadowFactor(1, i, FragPos");
     }
