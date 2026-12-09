@@ -17,7 +17,7 @@ internal sealed class AnimatorPlayback
     /// <summary>
     /// Advances every layer one frame and writes the combined pose. Called by the scene's animation step.
     /// </summary>
-    /// <param name="deltaTime">Seconds since the previous frame, in the unit <see cref="_animator.UpdateMode"/> asks for.</param>
+    /// <param name="deltaTime">Seconds since the previous frame, in the unit <see cref="Animator.UpdateMode"/> asks for.</param>
     public void Advance(float deltaTime)
     {
         // Last frame's IK wrote the skeleton for its frame; the animation owns it again from the base up.

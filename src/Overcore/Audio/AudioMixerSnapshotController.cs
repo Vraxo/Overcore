@@ -66,7 +66,7 @@ internal sealed class AudioMixerSnapshotController
         ArgumentNullException.ThrowIfNull(weights);
         if (snapshots.Count == 0 || snapshots.Count != weights.Count)
         {
-            throw new ArgumentException("_mixer.Snapshots and weights must be non-empty and equal length.");
+            throw new ArgumentException("Snapshots and weights must be non-empty and equal length.");
         }
 
         float weightSum = 0f;

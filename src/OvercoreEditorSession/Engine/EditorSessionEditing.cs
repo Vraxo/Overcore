@@ -49,7 +49,7 @@ internal sealed class EditorSessionEditing
             return;
         }
 
-        _session._commands.Drain(scene, _session.Logger.Info);
+        _session._commands.Drain(scene, Logger.Info);
     }
 
     /// <inheritdoc />

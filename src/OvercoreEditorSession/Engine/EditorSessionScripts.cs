@@ -84,7 +84,7 @@ internal sealed class EditorSessionScripts
         // Said out loud, because a reload only changes what the scene loader and the menu know: an object that already
         // has the component keeps the instance it was given, and there is no honest way to swap that code under a live
         // object.
-        _session.Logger.Info(compiled
+        Logger.Info(compiled
             ? "[web-editor] Scripts reloaded: the menu and the scene loader use the new types from now on. A component " +
                 "that is already attached keeps the code it was created with until its scene is opened again."
             : "[web-editor] The scripts did not compile, so nothing new can be attached; the errors above say why.");
@@ -105,7 +105,7 @@ internal sealed class EditorSessionScripts
             return;
         }
 
-        _session.Logger.Info("[web-editor] The project's scripts changed on disk; compiling at the top of the next frame.");
+        Logger.Info("[web-editor] The project's scripts changed on disk; compiling at the top of the next frame.");
     }
 
     /// <summary>Runs a reload the UI asked for, once, at the top of a frame.</summary>
@@ -141,11 +141,11 @@ internal sealed class EditorSessionScripts
 
         if (!result.Succeeded)
         {
-            _session.Logger.Error($"[web-editor] {result.Errors.Count} error(s) compiling the project's C# scripts:");
+            Logger.Error($"[web-editor] {result.Errors.Count} error(s) compiling the project's C# scripts:");
 
             foreach (string error in result.Errors)
             {
-                _session.Logger.Error($"  {error}");
+                Logger.Error($"  {error}");
             }
 
             return false;
@@ -178,7 +178,7 @@ internal sealed class EditorSessionScripts
             _session._commands.ScriptComponents = _session._scriptComponents;
         }
 
-        _session.Logger.Info($"[web-editor] Compiled {_session._scriptTypes.Count} C# script(s) from the project's Scripts folder.");
+        Logger.Info($"[web-editor] Compiled {_session._scriptTypes.Count} C# script(s) from the project's Scripts folder.");
 
         return true;
     }

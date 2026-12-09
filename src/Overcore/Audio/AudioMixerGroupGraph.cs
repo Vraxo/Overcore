@@ -13,7 +13,7 @@ internal sealed class AudioMixerGroupGraph
         _mixer = mixer;
     }
 
-    /// <summary>Creates a new child group under <paramref name="parent"/> (defaults to <see cref="_mixer.MasterGroup"/>).</summary>
+    /// <summary>Creates a new child group under <paramref name="parent"/> (defaults to <see cref="AudioMixer.MasterGroup"/>).</summary>
     public AudioMixerGroup CreateGroup(string name, AudioMixerGroup? parent = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -85,7 +85,7 @@ internal sealed class AudioMixerGroupGraph
 
         if (!ReferenceEquals(group.Mixer, _mixer) || !ReferenceEquals(newParent.Mixer, _mixer))
         {
-            throw new InvalidOperationException("Both groups must belong to _mixer AudioMixer.");
+            throw new InvalidOperationException("Both groups must belong to this AudioMixer.");
         }
 
         if (newParent.IsSelfOrDescendantOf(group))

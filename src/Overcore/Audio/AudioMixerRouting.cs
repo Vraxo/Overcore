@@ -20,7 +20,7 @@ internal sealed class AudioMixerRouting
         ArgumentNullException.ThrowIfNull(target);
         if (!ReferenceEquals(source.Mixer, _mixer) || !ReferenceEquals(target.Mixer, _mixer))
         {
-            throw new InvalidOperationException("Both groups must belong to _mixer AudioMixer.");
+            throw new InvalidOperationException("Both groups must belong to this AudioMixer.");
         }
 
         if (ReferenceEquals(source, target))
@@ -63,7 +63,7 @@ internal sealed class AudioMixerRouting
 
         if (!ReferenceEquals(duckedGroup.Mixer, _mixer) || !ReferenceEquals(keySource.Mixer, _mixer))
         {
-            throw new InvalidOperationException("Both groups must belong to _mixer AudioMixer.");
+            throw new InvalidOperationException("Both groups must belong to this AudioMixer.");
         }
 
         if (ReferenceEquals(duckedGroup, keySource))

@@ -231,7 +231,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             SkinnedMesh? morphSource = gameObject.GetComponent<SkinnedMesh>();
             if (morphSource?.Skeleton is { } skeleton)
             {
-                Program program = _renderer._skinned;
+                OpenGLSceneProgram program = _renderer._skinned;
                 program.Use();
                 OpenGLSkinnedMeshData skinnedData = _renderer.MeshData.GetOrCreateSkinnedData(renderer, skeleton);
                 skinnedData.UpdateBlendShapes(morphSource);
@@ -242,7 +242,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             }
             else
             {
-                Program program = _renderer._static;
+                OpenGLSceneProgram program = _renderer._static;
                 program.Use();
                 OpenGLMeshRendererData data = _renderer.MeshData.GetOrCreateBackendData(renderer);
                 data.UpdateBlendShapes(morphSource);
@@ -286,7 +286,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
     /// <summary>Uploads each submesh material and draws its index range in the appropriate alpha pass.</summary>
     internal void DrawBound(
-        Program program,
+        OpenGLSceneProgram program,
         GameObject go,
         MeshRenderer renderer,
         int vaoHandle,

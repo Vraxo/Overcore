@@ -48,16 +48,16 @@ public sealed class EditorSession : Engine, IDisposable
     internal volatile string? _rendererInfo;
     internal volatile string? _selectedAssetPath;
     internal long _frameNumber;
-    internal int _session._playRequest = NoPlayRequest;
+    internal int _playRequest = NoPlayRequest;
     internal int _scriptReloadRequested;
-    internal int _session._playState;
+    internal int _playState;
 
     internal AssemblyLoadContext _scriptContext = EditorSessionScripts.NewScriptContext();
     internal readonly ProjectScriptWatcher? _scriptWatcher;
     internal readonly List<Type> _scriptTypes = [];
     internal readonly List<Type> _scriptableObjectTypes = [];
     internal IReadOnlyList<ComponentCatalog.Entry> _scriptComponents = [];
-    internal volatile string? _session._sceneNotice;
+    internal volatile string? _sceneNotice;
 
     /// <summary>
     /// The project-relative path of the data asset the inspector has open for editing: the UI writes it,
@@ -70,10 +70,10 @@ public sealed class EditorSession : Engine, IDisposable
     }
     internal readonly ViewportCameraController _camera = new();
 
-    internal GameObject? _session._cameraOwner;
+    internal GameObject? _cameraOwner;
 
     /// <summary>The rotation the camera was left in last frame, so a rotation from anywhere else can be noticed.</summary>
-    internal Quaternion _session._cameraRotation;
+    internal Quaternion _cameraRotation;
 
     /// <summary>Path of a scene the UI asked for, waiting for the next frame. Consumed by <see cref="ApplySceneRequest"/>.</summary>
     internal string? _pendingScenePath;

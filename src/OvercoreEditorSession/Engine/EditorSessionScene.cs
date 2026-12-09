@@ -103,7 +103,7 @@ internal sealed class EditorSessionScene
 
             if (read is null)
             {
-                _session.Logger.Warning($"[web-editor] '{_session._scene.ScenePath}' {failure}; showing the demo scene.");
+                Logger.Warning($"[web-editor] '{_session._scene.ScenePath}' {failure}; showing the demo scene.");
 
                 return (DemoScene.Create(ResourceManager),
                     $"{fileName} {failure}, so the demo scene is open instead.");
@@ -111,7 +111,7 @@ internal sealed class EditorSessionScene
         }
         catch (Exception exception)
         {
-            _session.Logger.Error(
+            Logger.Error(
                 $"[web-editor] Could not open '{_session._scene.ScenePath}': {exception.Message}; showing the demo scene.");
 
             return (DemoScene.Create(ResourceManager),
@@ -122,13 +122,13 @@ internal sealed class EditorSessionScene
 
         if (scene.WasEmpty)
         {
-            _session.Logger.Info(
+            Logger.Info(
                 $"[web-editor] '{_session._scene.ScenePath}' has no objects yet; opened it empty" +
                 (scene.AddedCamera ? " with a camera the editor added." : "."));
         }
         else
         {
-            _session.Logger.Info($"[web-editor] Opened '{_session._scene.DisplayName}' ({scene.Scene.GameObjects.Count} objects).");
+            Logger.Info($"[web-editor] Opened '{_session._scene.DisplayName}' ({scene.Scene.GameObjects.Count} objects).");
         }
 
         return (scene.Scene, NoticeFor(fileName, scene));
@@ -222,14 +222,14 @@ internal sealed class EditorSessionScene
 
             if (read is null)
             {
-                _session.Logger.Warning($"[web-editor] '{path}' {failure}; keeping the open scene.");
+                Logger.Warning($"[web-editor] '{path}' {failure}; keeping the open scene.");
                 _session._sceneNotice = $"{fileName} {failure}, so the open scene is still showing.";
                 return;
             }
         }
         catch (Exception exception)
         {
-            _session.Logger.Error($"[web-editor] Could not open '{path}': {exception.Message}; keeping the open scene.");
+            Logger.Error($"[web-editor] Could not open '{path}': {exception.Message}; keeping the open scene.");
             _session._sceneNotice = $"{fileName} could not be opened: {exception.Message}";
             return;
         }
@@ -256,7 +256,7 @@ internal sealed class EditorSessionScene
         {
             // A script that throws on start is the script's failure, not the file's: the scene stays open and the
             // console says what happened.
-            _session.Logger.Error($"[web-editor] A script threw while '{fileName}' started: {exception.Message}");
+            Logger.Error($"[web-editor] A script threw while '{fileName}' started: {exception.Message}");
         }
 
         if (previous is not null)
@@ -268,7 +268,7 @@ internal sealed class EditorSessionScene
         _session._spinTarget = null;
         _session._sceneNotice = NoticeFor(fileName, loaded);
 
-        _session.Logger.Info($"[web-editor] Opened '{fileName}' ({loaded.Scene.GameObjects.Count} objects).");
+        Logger.Info($"[web-editor] Opened '{fileName}' ({loaded.Scene.GameObjects.Count} objects).");
     }
 
     /// <summary>
@@ -331,7 +331,7 @@ internal sealed class EditorSessionScene
         scene.AddGameObject(SceneTemplate.CreateCamera());
         scene.FindMainComponents();
 
-        _session.Logger.Warning("[web-editor] The scene has no camera; added one at the default view.");
+        Logger.Warning("[web-editor] The scene has no camera; added one at the default view.");
 
         return true;
     }

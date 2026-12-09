@@ -28,7 +28,7 @@ internal sealed class EditorSessionInput
     {
         // A captured pointer keeps reporting the position it was captured at, so a click while it is captured has
         // nowhere real to pick at.
-        if (_session.Input.IsMouseLocked || !_session.Input.WasMouseButtonPressed(MouseButton.Left))
+        if (Input.IsMouseLocked || !Input.WasMouseButtonPressed(MouseButton.Left))
         {
             return;
         }
@@ -37,7 +37,7 @@ internal sealed class EditorSessionInput
 
         GameObject? picked = ViewportPicker.Pick(
             _session.SceneManager.ActiveScene,
-            _session.Input.MousePosition,
+            Input.MousePosition,
             new Vector2(width, height));
 
         ObjectPicked?.Invoke(picked?.Id);
@@ -75,14 +75,14 @@ internal sealed class EditorSessionInput
         // The drag is taken from the flag the browser sets rather than from the engine's button state, and the button
         // is kept as a fallback: a client that never sends the flag still looks, and a drag whose button state was
         // cleared under it — a capture that moves the focus does that — still turns the camera.
-        bool looking = _session._sink.LookDragging || _session.Input.IsMouseButtonDown(MouseButton.Right);
+        bool looking = _session._sink.LookDragging || Input.IsMouseButtonDown(MouseButton.Right);
 
         _session._camera.Update(camera, new ViewportCameraInput(
-            looking ? _session.Input.MouseDelta : Vector2.Zero,
+            looking ? Input.MouseDelta : Vector2.Zero,
             hovered ? MoveAxes() : Vector2.Zero,
             hovered ? VerticalAxis() : 0f,
-            hovered ? _session.Input.MouseWheelDelta.Y : 0f,
-            _session.Input.IsKeyDown(Key.ShiftLeft) || _session.Input.IsKeyDown(Key.ShiftRight)), deltaTime);
+            hovered ? Input.MouseWheelDelta.Y : 0f,
+            Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight)), deltaTime);
 
         _session._cameraRotation = transform.Rotation;
     }
@@ -91,7 +91,7 @@ internal sealed class EditorSessionInput
     internal bool PointerOverViewport()
     {
         (int width, int height) = _session._sink.ViewportSize;
-        Vector2 pointer = _session.Input.MousePosition;
+        Vector2 pointer = Input.MousePosition;
 
         return width > 0 && height > 0 &&
             pointer.X >= 0f && pointer.Y >= 0f && pointer.X <= width && pointer.Y <= height;
@@ -100,13 +100,13 @@ internal sealed class EditorSessionInput
     /// <summary>The movement keys as local axes: D right, A left, S back, W forward.</summary>
     internal static Vector2 MoveAxes()
     {
-        float horizontal = (_session.Input.IsKeyDown(Key.D) ? 1f : 0f) - (_session.Input.IsKeyDown(Key.A) ? 1f : 0f);
-        float depth = (_session.Input.IsKeyDown(Key.S) ? 1f : 0f) - (_session.Input.IsKeyDown(Key.W) ? 1f : 0f);
+        float horizontal = (Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f);
+        float depth = (Input.IsKeyDown(Key.S) ? 1f : 0f) - (Input.IsKeyDown(Key.W) ? 1f : 0f);
 
         return new Vector2(horizontal, depth);
     }
 
     /// <summary>World up or down: E adds, Q subtracts.</summary>
     internal static float VerticalAxis() =>
-        (_session.Input.IsKeyDown(Key.E) ? 1f : 0f) - (_session.Input.IsKeyDown(Key.Q) ? 1f : 0f);
+        (Input.IsKeyDown(Key.E) ? 1f : 0f) - (Input.IsKeyDown(Key.Q) ? 1f : 0f);
 }

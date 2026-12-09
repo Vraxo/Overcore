@@ -38,7 +38,7 @@ internal sealed class AnimatorScriptHooks
             }
             catch (Exception ex)
             {
-                Logger.Error($"[Animator] Exception in OnAnimatorMove on '{script._animator.GameObject?.Name}': {ex.Message}");
+                Logger.Error($"[Animator] Exception in OnAnimatorMove on '{script.GameObject?.Name}': {ex.Message}");
             }
         }
 
@@ -66,13 +66,13 @@ internal sealed class AnimatorScriptHooks
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error($"[Animator] Exception in OnAnimatorIK on '{script._animator.GameObject?.Name}': {ex.Message}");
+                    Logger.Error($"[Animator] Exception in OnAnimatorIK on '{script.GameObject?.Name}': {ex.Message}");
                 }
             }
         }
     }
 
-    /// <summary>The scripts _animator animator's hooks run on: its object's, that are on and unsuspended.</summary>
+    /// <summary>The scripts this animator's hooks run on: its object's, that are on and unsuspended.</summary>
     internal IEnumerable<Script> AnimatorScripts()
     {
         if (_animator.GameObject is not { } gameObject)
