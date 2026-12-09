@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.Audio;
 using Overcore.InputSystem;
 using Overcore.Core;
 using Overcore.Core.Logging;
@@ -22,7 +23,9 @@ public class ContentBrowserPanel : IDisposable
     private readonly EditorTextureManager _textureManager;
     private string _currentDirectory;
     private readonly InputActionsPanel _inputActions = new();
+    private readonly AudioMixerPanel _audioMixer = new();
     public void ShowInputDebugger() => _inputActions.ShowDebugger();
+    public void ShowAudioMixer() => _audioMixer.Show();
 
     public ContentBrowserPanel(Editor editor, EditorTextureManager textureManager)
     {
@@ -62,6 +65,7 @@ public class ContentBrowserPanel : IDisposable
 
         ImGui.End();
         _inputActions.Draw(_editor.ProjectManager.CurrentProject?.RootPath ?? _currentDirectory);
+        _audioMixer.Draw();
     }
 
     private void DrawCreateMenu()
@@ -84,6 +88,13 @@ public class ContentBrowserPanel : IDisposable
             catch (Exception exception) { Logger.Error($"[Input] {exception.Message}"); }
         }
         if (ImGui.MenuItem("Input Debugger...")) _inputActions.ShowDebugger();
+        if (ImGui.MenuItem("Create Audio Mixer"))
+        {
+            string path = Path.Combine(_currentDirectory, "MainMixer" + AudioMixerAsset.Extension);
+            for (int suffix = 1; File.Exists(path); suffix++) path = Path.Combine(_currentDirectory, $"MainMixer {suffix}" + AudioMixerAsset.Extension);
+            _audioMixer.Create(path);
+        }
+        if (ImGui.MenuItem("Audio Mixer...")) _audioMixer.Show();
         ImGui.Separator();
         var assetTypes = _editor.ScriptManager.AvailableScriptableObjectTypes;
         IReadOnlyList<ScriptableObjectCatalog.Entry> entries =
@@ -240,6 +251,7 @@ public class ContentBrowserPanel : IDisposable
         }
 
         if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase)) return InputActionAsset.DragDropPayload;
+        if (path.EndsWith(AudioMixerAsset.Extension, StringComparison.OrdinalIgnoreCase)) return AudioMixerAsset.DragDropPayload;
         string ext = Path.GetExtension(path).ToLowerInvariant();
 
         if (EditorTextureManager.ImageExtensions.Contains(ext))
@@ -283,6 +295,10 @@ public class ContentBrowserPanel : IDisposable
         else if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase))
         {
             _inputActions.Open(_editor.ProjectManager.CurrentProject!.RootPath, path);
+        }
+        else if (path.EndsWith(AudioMixerAsset.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            _audioMixer.Open(path);
         }
         else if (path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
         {

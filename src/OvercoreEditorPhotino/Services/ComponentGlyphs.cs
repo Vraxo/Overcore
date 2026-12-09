@@ -22,6 +22,7 @@ public static class ComponentGlyphs
             ["Light"] = ("fa-lightbulb", "component-icon-yellow"),
             ["AudioSource"] = ("fa-volume-high", "component-icon-green"),
             ["AudioListener"] = ("fa-ear-listen", "component-icon-purple"),
+            ["AudioReverbZone"] = ("fa-wave-square", "component-icon-purple"),
             ["MeshRenderer"] = ("fa-cube", "component-icon-green"),
             ["RigidBody"] = ("fa-weight-hanging", "component-icon-orange"),
             ["Skybox"] = ("fa-mountain-sun", "component-icon-pink"),

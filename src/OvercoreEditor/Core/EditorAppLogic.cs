@@ -71,6 +71,7 @@ public class EditorAppLogic : IDisposable
         _menuBar = new MenuBar(_editor, _sceneSerializer, _history);
         _menuBar.ResetLayoutRequested += () => _resetDockLayout = true;
         _menuBar.InputDebuggerRequested += () => _contentBrowserPanel?.ShowInputDebugger();
+        _menuBar.AudioMixerRequested += () => _contentBrowserPanel?.ShowAudioMixer();
         _toolbar = new Toolbar(_editor, _textureManager);
         _viewportPanel = new ViewportPanel(_editor, _history);
         _hierarchyPanel = new HierarchyPanel(_editor);

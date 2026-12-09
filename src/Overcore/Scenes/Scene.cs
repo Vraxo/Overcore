@@ -68,8 +68,9 @@ public class Scene : IDisposable
     /// <summary>Scaled seconds the scene has been running, which is the clock coroutines and timed calls count on.</summary>
     public float Clock => _clock;
 
-    // Kept from the last Start(): a script switched on later is started on the frame it is, with the same systems.
+    // Kept from the last Start(): a script or audio source switched on later starts with the same systems.
     private PhysicsSystem? _physicsSystem;
+    private AudioSystem? _audioSystem;
 
     private float _debugLogTimer;
     private float _clock;
@@ -114,6 +115,15 @@ public class Scene : IDisposable
         if (IsStarted && go.ActiveInHierarchy)
         {
             go.AwakeComponents();
+            if (_audioSystem is not null)
+            {
+                foreach (AudioSource audioSource in go.GetComponents<AudioSource>())
+                {
+                    if (!audioSource.Enabled) continue;
+                    audioSource.Initialize(_audioSystem);
+                    audioSource.Start();
+                }
+            }
         }
 
         IsDirty = true;
@@ -191,9 +201,11 @@ public class Scene : IDisposable
         Logger.Info($"[Scene] Starting scene '{Name}' with {GameObjects.Count} objects.");
         FindMainComponents();
         _physicsSystem = physicsSystem;
+        _audioSystem = audioSystem;
         _clock = 0.0f;
 
         physicsSystem.MakeActive();
+        audioSystem.MakeActive();
 
         // One handler per scene start, however often the scene is started.
         physicsSystem.FixedStep -= OnFixedStep;
@@ -771,6 +783,7 @@ public class Scene : IDisposable
         MainCamera = null;
         Skybox = null;
         _physicsSystem = null;
+        _audioSystem = null;
 
         if (ReferenceEquals(Active, this))
         {

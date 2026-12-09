@@ -1,4 +1,4 @@
-﻿using Overcore.Components;
+using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Core.Physics;
 using Overcore.Serialization;
@@ -273,7 +273,7 @@ public class SceneManager : IDisposable
             PhysicsSystem.Update(scaledDeltaTime);
         }
 
-        AudioSystem.Update(ActiveScene);
+        AudioSystem.Update(ActiveScene, Time.UnscaledDeltaTime);
 
         ActiveScene?.Update(scaledDeltaTime);
     }
