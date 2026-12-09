@@ -1,4 +1,5 @@
 using Overcore.Animation;
+using Overcore.Core;
 using System.Numerics;
 
 namespace Overcore.Components;
@@ -8,7 +9,6 @@ internal sealed class AnimatorRootMotion
     private readonly Animator _animator;
     internal AnimatorRootMotion(Animator animator) { _animator = animator; }
 
-    private GameObject? GameObject => _animator.GameObject;
     private bool Enabled => _animator.Enabled;
     private bool IsActive => _animator.IsActive;
     private bool IsDestroyed => _animator.IsDestroyed;
@@ -20,7 +20,7 @@ internal sealed class AnimatorRootMotion
     /// root-motion bone keeps the pose the frame started from, so a walk cycle travels instead of sliding the
     /// skeleton along the ground (<c>docs/avatar.md</c> §7).
     /// </summary>
-    internal void AdvanceRootMotion(_animator.Avatar avatar, string rootPath, SkeletonBone rootRow, AnimationPose.BonePose baseline, float step)
+    internal void AdvanceRootMotion(Avatar avatar, string rootPath, SkeletonBone rootRow, AnimationPose.BonePose baseline, float step)
     {
         if (!_animator._pose.Contains(rootPath))
         {

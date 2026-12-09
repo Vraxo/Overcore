@@ -10,7 +10,6 @@ internal sealed class AnimatorIK
     private readonly Animator _animator;
     internal AnimatorIK(Animator animator) { _animator = animator; }
 
-    private GameObject? GameObject => _animator.GameObject;
     private bool Enabled => _animator.Enabled;
     private bool IsActive => _animator.IsActive;
     private bool IsDestroyed => _animator.IsDestroyed;
@@ -196,7 +195,7 @@ internal sealed class AnimatorIK
     /// Records the skeleton as the pass found it. The pass lives for its frame and the animation re-evaluates
     /// over it next frame — Mecanim's post-process semantics — so its writes must never feed the baseline.
     /// </summary>
-    internal void CaptureIKFrame(_animator.Avatar avatar)
+    internal void CaptureIKFrame(Avatar avatar)
     {
         _animator._ikFrameBones.Clear();
 
@@ -238,14 +237,14 @@ internal sealed class AnimatorIK
     }
 
     /// <summary>The limb's stretch budget: how far past its bones it may grow to reach (§8).</summary>
-    internal static float StretchFor(_animator.Avatar avatar, AvatarIKGoal goal) => goal switch
+    internal static float StretchFor(Avatar avatar, AvatarIKGoal goal) => goal switch
     {
         AvatarIKGoal.LeftFoot or AvatarIKGoal.RightFoot => MathF.Max(avatar.Description.LegStretch, 0f),
         _ => MathF.Max(avatar.Description.ArmStretch, 0f),
     };
 
     /// <summary>Planted feet stand lower than the clip wanted: the pelvis follows the terrain down to them.</summary>
-    internal void DropPelvisToPlantedFeet(_animator.Avatar avatar)
+    internal void DropPelvisToPlantedFeet(Avatar avatar)
     {
         if (_animator._plantedFeet.Count == 0)
         {
@@ -273,7 +272,7 @@ internal sealed class AnimatorIK
     }
 
     /// <summary>The three transforms of a goal's limb chain: shoulder/hip, elbow/knee, hand/foot.</summary>
-    internal bool TryGetGoalChain(_animator.Avatar avatar, AvatarIKGoal goal, out Transform upper, out Transform lower, out Transform end)
+    internal bool TryGetGoalChain(Avatar avatar, AvatarIKGoal goal, out Transform upper, out Transform lower, out Transform end)
     {
         (HumanBodyBones upperBone, HumanBodyBones lowerBone, HumanBodyBones endBone) = goal switch
         {
@@ -338,7 +337,7 @@ internal sealed class AnimatorIK
     }
 
     /// <summary>Splits every limb's roll down its bones by the description's twist fields (§8).</summary>
-    internal void DistributeTwist(_animator.Avatar avatar)
+    internal void DistributeTwist(Avatar avatar)
     {
         HumanDescription description = avatar.Description;
 
@@ -353,7 +352,7 @@ internal sealed class AnimatorIK
     }
 
     /// <summary>Hands <paramref name="fraction"/> of the donor's axial roll down to the receiver.</summary>
-    internal void DistributeTwist(_animator.Avatar avatar, HumanBodyBones donorBone, HumanBodyBones receiverBone, float fraction)
+    internal void DistributeTwist(Avatar avatar, HumanBodyBones donorBone, HumanBodyBones receiverBone, float fraction)
     {
         if (fraction <= 0f
             || !avatar.TryGetSkeletonPath(donorBone, out string donorPath)
@@ -382,7 +381,7 @@ internal sealed class AnimatorIK
     }
 
     /// <summary>Separates the feet along the pelvis's own right by the description's <c>FeetSpacing</c> (§8).</summary>
-    internal void ApplyFeetSpacing(_animator.Avatar avatar)
+    internal void ApplyFeetSpacing(Avatar avatar)
     {
         float spacing = avatar.Description.FeetSpacing;
 

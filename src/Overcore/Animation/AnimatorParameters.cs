@@ -1,4 +1,5 @@
 using Overcore.Animation;
+using Overcore.Core;
 using Overcore.Core.Logging;
 
 namespace Overcore.Components;
@@ -8,7 +9,6 @@ internal sealed class AnimatorParameters
     private readonly Animator _animator;
     internal AnimatorParameters(Animator animator) { _animator = animator; }
 
-    private GameObject? GameObject => _animator.GameObject;
     private bool Enabled => _animator.Enabled;
     private bool IsActive => _animator.IsActive;
     private bool IsDestroyed => _animator.IsDestroyed;

@@ -10,7 +10,6 @@ internal sealed class AnimatorScriptHooks
     private readonly Animator _animator;
     internal AnimatorScriptHooks(Animator animator) { _animator = animator; }
 
-    private GameObject? GameObject => _animator.GameObject;
     private bool Enabled => _animator.Enabled;
     private bool IsActive => _animator.IsActive;
     private bool IsDestroyed => _animator.IsDestroyed;
@@ -39,7 +38,7 @@ internal sealed class AnimatorScriptHooks
             }
             catch (Exception ex)
             {
-                Logger.Error($"[Animator] Exception in OnAnimatorMove on '{script.GameObject?.Name}': {ex.Message}");
+                Logger.Error($"[Animator] Exception in OnAnimatorMove on '{script._animator.GameObject?.Name}': {ex.Message}");
             }
         }
 
@@ -67,7 +66,7 @@ internal sealed class AnimatorScriptHooks
                 }
                 catch (Exception ex)
                 {
-                    Logger.Error($"[Animator] Exception in OnAnimatorIK on '{script.GameObject?.Name}': {ex.Message}");
+                    Logger.Error($"[Animator] Exception in OnAnimatorIK on '{script._animator.GameObject?.Name}': {ex.Message}");
                 }
             }
         }
@@ -76,7 +75,7 @@ internal sealed class AnimatorScriptHooks
     /// <summary>The scripts _animator animator's hooks run on: its object's, that are on and unsuspended.</summary>
     internal IEnumerable<Script> AnimatorScripts()
     {
-        if (GameObject is not { } gameObject)
+        if (_animator.GameObject is not { } gameObject)
         {
             yield break;
         }
@@ -104,7 +103,7 @@ internal sealed class AnimatorScriptHooks
     /// <summary>Fires each layer's clip events for the interval the frame covered.</summary>
     internal void FireEvents(AnimatorController controller)
     {
-        if (GameObject is null)
+        if (_animator.GameObject is null)
         {
             return;
         }

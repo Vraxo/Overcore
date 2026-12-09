@@ -1,4 +1,5 @@
 using Overcore.Animation;
+using Overcore.Core;
 using System.Numerics;
 
 namespace Overcore.Components;
@@ -8,7 +9,6 @@ internal sealed class AnimatorPlayback
     private readonly Animator _animator;
     internal AnimatorPlayback(Animator animator) { _animator = animator; }
 
-    private GameObject? GameObject => _animator.GameObject;
     private bool Enabled => _animator.Enabled;
     private bool IsActive => _animator.IsActive;
     private bool IsDestroyed => _animator.IsDestroyed;
@@ -25,7 +25,7 @@ internal sealed class AnimatorPlayback
 
         AnimatorController? controller = _animator.Controller;
 
-        if (controller is null || GameObject is null || !IsActive || !Enabled)
+        if (controller is null || _animator.GameObject is null || !IsActive || !Enabled)
         {
             return;
         }
@@ -44,7 +44,7 @@ internal sealed class AnimatorPlayback
         _animator._pose.CaptureFrom(_animator.Transform);
 
         // Root motion measures against where the frame's root started and strips back to it after.
-        _animator.Avatar? rootAvatar = _animator.ApplyRootMotion ? _animator.Avatar : null;
+        Avatar? rootAvatar = _animator.ApplyRootMotion ? _animator.Avatar : null;
         string rootPath = string.Empty;
         SkeletonBone rootRow = null!;
         bool tracksRoot = rootAvatar is not null && rootAvatar.TryGetRootMotionBone(out rootPath, out rootRow);
@@ -55,7 +55,7 @@ internal sealed class AnimatorPlayback
         {
             AnimatorLayer layer = controller.Layers[index];
 
-            _animator._machines[index].Advance(layer, step, _animator.Speed, ParameterLookup, _animator._pose, _animator._scratch, _animator._sourceScratch, _animator.Avatar);
+            _animator._machines[index].Advance(layer, step, _animator.Speed, _animator.ParametersService.ParameterLookup, _animator._pose, _animator._scratch, _animator._sourceScratch, _animator.Avatar);
         }
 
         if (tracksRoot && rootAvatar is not null)
