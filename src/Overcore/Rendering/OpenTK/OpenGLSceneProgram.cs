@@ -572,10 +572,10 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
         GL.Uniform4(
             _shadow.Splits,
-            At(far, 0, last),
-            At(far, 1, last),
-            At(far, 2, last),
-            At(far, 3, last));
+            OpenGLSceneRenderer.At(far, 0, last),
+            OpenGLSceneRenderer.At(far, 1, last),
+            OpenGLSceneRenderer.At(far, 2, last),
+            OpenGLSceneRenderer.At(far, 3, last));
 
         GL.Uniform1(_shadow.Count, cascades);
         GL.Uniform1(_shadow.Distance, cascades > 0 ? far[cascades - 1] : settings.Distance);
@@ -603,10 +603,10 @@ internal sealed class OpenGLSceneProgram : IDisposable
         // so reusing the first value there makes the outer cascades acne-prone by a factor of fourteen.
         GL.Uniform4(
             _shadow.TexelSize,
-            TexelSizeOf(frame, 0),
-            TexelSizeOf(frame, 1),
-            TexelSizeOf(frame, 2),
-            TexelSizeOf(frame, 3));
+            OpenGLSceneRenderer.TexelSizeOf(frame, 0),
+            OpenGLSceneRenderer.TexelSizeOf(frame, 1),
+            OpenGLSceneRenderer.TexelSizeOf(frame, 2),
+            OpenGLSceneRenderer.TexelSizeOf(frame, 3));
 
         GL.Uniform3(_shadow.CameraForward, cameraForward);
 

@@ -50,7 +50,7 @@ internal sealed class AudioMixerSnapshotController
         }
 
         _mixer.CurrentSnapshot = snapshot;
-        TransitionToSnapshots([snapshot], [1f], timeToReach);
+        TransitionToSnapshots([(snapshot, 1f)], timeToReach);
     }
 
     /// <summary>
