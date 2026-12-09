@@ -20,7 +20,7 @@ internal sealed class AudioMixerSnapshotController
         string clean = name.Trim();
         if (_mixer._snapshots.Any(s => s.Name.Equals(clean, StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException($"Snapshot '{clean}' already exists on mixer '{Name}'.");
+            throw new InvalidOperationException($"Snapshot '{clean}' already exists on mixer '{_mixer.Name}'.");
         }
 
         AudioMixerSnapshot snapshot = new(_mixer, clean);
@@ -54,30 +54,29 @@ internal sealed class AudioMixerSnapshotController
     }
 
     /// <summary>
-    /// Smoothly blends toward a normalized weighted combination of <paramref name="snapshots"/>
+    /// Smoothly blends toward a normalized weighted combination of <paramref name="weightedSnapshots"/>
     /// over <paramref name="timeToReach"/> seconds (Unity's <c>AudioMixer.TransitionToSnapshots</c>).
     /// </summary>
     public void TransitionToSnapshots(
-        IReadOnlyList<AudioMixerSnapshot> snapshots,
-        IReadOnlyList<float> weights,
+        IReadOnlyList<(AudioMixerSnapshot snapshot, float weight)> weightedSnapshots,
         float timeToReach)
     {
-        ArgumentNullException.ThrowIfNull(snapshots);
-        ArgumentNullException.ThrowIfNull(weights);
-        if (snapshots.Count == 0 || snapshots.Count != weights.Count)
+        ArgumentNullException.ThrowIfNull(weightedSnapshots);
+        if (weightedSnapshots.Count == 0)
         {
             throw new ArgumentException("Snapshots and weights must be non-empty and equal length.");
         }
 
         float weightSum = 0f;
-        for (int i = 0; i < snapshots.Count; i++)
+        for (int i = 0; i < weightedSnapshots.Count; i++)
         {
-            if (!ReferenceEquals(snapshots[i].Mixer, _mixer))
+            (AudioMixerSnapshot snapshot, float weight) = weightedSnapshots[i];
+            if (!ReferenceEquals(snapshot.Mixer, _mixer))
             {
-                throw new InvalidOperationException($"Snapshot '{snapshots[i].Name}' belongs to a different AudioMixer.");
+                throw new InvalidOperationException($"Snapshot '{snapshot.Name}' belongs to a different AudioMixer.");
             }
 
-            float w = MathF.Max(0f, AudioMath.Sanitize(weights[i]));
+            float w = MathF.Max(0f, AudioMath.Sanitize(weight));
             weightSum += w;
         }
 
@@ -100,12 +99,13 @@ internal sealed class AudioMixerSnapshotController
                 effects.Add(new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase));
             }
 
-            for (int i = 0; i < snapshots.Count; i++)
+            for (int i = 0; i < weightedSnapshots.Count; i++)
             {
-                float w = MathF.Max(0f, AudioMath.Sanitize(weights[i])) / weightSum;
+                (AudioMixerSnapshot snapshot, float weight) = weightedSnapshots[i];
+                float w = MathF.Max(0f, AudioMath.Sanitize(weight)) / weightSum;
                 if (w <= 0f) continue;
 
-                AudioMixerGroupSnapshotState state = snapshots[i].GroupStates.TryGetValue(group.Path, out AudioMixerGroupSnapshotState? found)
+                AudioMixerGroupSnapshotState state = snapshot.GroupStates.TryGetValue(group.Path, out AudioMixerGroupSnapshotState? found)
                     ? found
                     : start[group.Path];
 

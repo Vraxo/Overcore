@@ -180,7 +180,7 @@ internal sealed class AudioMixerGroupGraph
         _mixer._isTransitioning = false;
         _mixer.CurrentSnapshot = null;
 
-        _mixer.MasterGroup = new AudioMixerGroup(_mixer, MasterGroupName, parent: null);
+        _mixer.MasterGroup = new AudioMixerGroup(_mixer, AudioMixer.MasterGroupName, parent: null);
         _mixer._groups.Add(_mixer.MasterGroup);
         _mixer._topologyDirty = true;
     }

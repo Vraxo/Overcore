@@ -46,7 +46,7 @@ internal sealed class SceneRendererEnvironment
         object secondaryHandle = secondaryTexture.GetBackendHandle();
         object globalHandle = globalTexture.GetBackendHandle();
         (object Local, object Secondary, object Global) key = (localHandle, secondaryHandle, globalHandle);
-        if (!_environmentSets.TryGetValue(key, out ResourceSet? environmentSet))
+        if (!_renderer._environmentSets.TryGetValue(key, out ResourceSet? environmentSet))
         {
             environmentSet = _renderer._graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
                 _renderer._environmentLayout,
@@ -57,7 +57,7 @@ internal sealed class SceneRendererEnvironment
                 secondaryPrefiltered.VeldridTextureView, sampler,
                 globalIrradiance.VeldridTextureView, sampler,
                 globalPrefiltered.VeldridTextureView, sampler));
-            _environmentSets.Add(key, environmentSet);
+            _renderer._environmentSets.Add(key, environmentSet);
         }
         _renderer._environmentSet = environmentSet;
     }

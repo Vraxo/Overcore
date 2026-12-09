@@ -157,7 +157,7 @@ internal sealed class TerrainSampler
             return false;
         }
 
-        BoundingBox bounds = WorldBounds;
+        BoundingBox bounds = _terrain.WorldBounds;
         float margin = MathF.Max(1f, bounds.Max.Y - bounds.Min.Y + 1f);
         Vector3 origin = new(worldX, bounds.Max.Y + margin, worldZ);
         Vector3 direction = -Vector3.UnitY;

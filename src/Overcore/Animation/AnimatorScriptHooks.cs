@@ -110,7 +110,7 @@ internal sealed class AnimatorScriptHooks
 
         for (int index = 0; index < _animator._machines.Count && index < controller.Layers.Count; index++)
         {
-            _animator._machines[index].FireEvents(_animator._events, GameObject);
+            _animator._machines[index].FireEvents(_animator._events, _animator.GameObject);
         }
     }
 }

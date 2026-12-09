@@ -38,35 +38,42 @@ internal static class ColliderGeometry
         ColliderRayQueries.Raycast(shape, origin, direction, maxDistance, out distance, out point, out normal);
 
     public static bool CapsuleCast(
-        in ShapeInstance shape,
-        Vector3 segmentStart,
-        Vector3 segmentEnd,
+        in ShapeInstance target,
+        Vector3 point1,
+        Vector3 point2,
         float radius,
+        Vector3 direction,
         float maxDistance,
         out float distance,
         out Vector3 point,
         out Vector3 normal) =>
-        ColliderRayQueries.CapsuleCast(shape, segmentStart, segmentEnd, radius, maxDistance, out distance, out point, out normal);
+        ColliderRayQueries.CapsuleCast(target, point1, point2, radius, direction, maxDistance, out distance, out point, out normal);
 
     public static bool CapsuleCast(
-        in ShapeInstance shape,
-        Vector3 segmentStart,
-        Vector3 segmentEnd,
+        in ShapeInstance target,
+        Vector3 point1,
+        Vector3 point2,
         float radius,
-        float maxDistance,
-        out float distance) =>
-        ColliderRayQueries.CapsuleCast(shape, segmentStart, segmentEnd, radius, maxDistance, out distance);
-
-    public static bool BoxCast(
-        in ShapeInstance shape,
-        Vector3 center,
-        Quaternion rotation,
-        Vector3 halfExtents,
         Vector3 direction,
         float maxDistance,
         out float distance,
-        out Vector3 normal) =>
-        ColliderRayQueries.BoxCast(shape, center, rotation, halfExtents, direction, maxDistance, out distance, out normal);
+        out Vector3 point,
+        out Vector3 normal,
+        out int triangleIndex) =>
+        ColliderRayQueries.CapsuleCast(target, point1, point2, radius, direction, maxDistance, out distance, out point, out normal, out triangleIndex);
+
+    public static bool BoxCast(
+        in ShapeInstance target,
+        Vector3 center,
+        Vector3 halfExtents,
+        Quaternion orientation,
+        Vector3 direction,
+        float maxDistance,
+        out float distance,
+        out Vector3 point,
+        out Vector3 normal,
+        out int triangleIndex) =>
+        ColliderRayQueries.BoxCast(target, center, halfExtents, orientation, direction, maxDistance, out distance, out point, out normal, out triangleIndex);
 
     public static bool OverlapsSphere(in ShapeInstance shape, Vector3 center, float radius) =>
         ColliderOverlapQueries.OverlapsSphere(shape, center, radius);
@@ -78,10 +85,10 @@ internal static class ColliderGeometry
         ColliderOverlapQueries.Overlaps(shape, other);
 
     public static float CapsuleSeparation(
+        in ShapeInstance target,
         Vector3 point1,
         Vector3 point2,
         float radius,
-        in ShapeInstance shape,
-        out Vector3 direction) =>
-        ColliderOverlapQueries.CapsuleSeparation(point1, point2, radius, shape, out direction);
+        out Vector3 normal) =>
+        ColliderOverlapQueries.CapsuleSeparation(target, point1, point2, radius, out normal);
 }

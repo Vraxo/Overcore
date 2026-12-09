@@ -38,7 +38,7 @@ internal sealed class TerrainTransformSync
             }
         }
 
-        if (IsActive)
+        if (_terrain.IsActive)
         {
             TerrainRuntime.SyncPhysics();
         }
