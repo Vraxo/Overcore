@@ -1,0 +1,53 @@
+using Overcore;
+using Overcore.Components;
+using Overcore.Core;
+using Overcore.Core.Logging;
+using Overcore.Projects;
+using Overcore.Rendering.Headless;
+using Overcore.Rendering.OpenTK;
+using Overcore.Scripting;
+using Overcore.Utils;
+using OvercoreEditorSession.Host;
+using OpenTK.Graphics.OpenGL4;
+using System.Numerics;
+using System.Runtime.Loader;
+
+namespace OvercoreEditorSession;
+
+public sealed partial class EditorSession : Engine, IDisposable
+{
+    /// <summary>
+    /// Raised on the render thread when a click in the viewport picked an object, or null when it landed on empty
+    /// space. The host hands it to the UI's selection; nothing here knows what a selection is.
+    /// </summary>
+    public event Action<Guid?>? ObjectPicked;
+    /// <summary>
+    /// Renderer, vendor and GL version of the context in use, captured once it is current. Null until the
+    /// first frame; it is the quickest proof that the driver gave us the GL 3.3+ context the shaders need.
+    /// </summary>
+    public string? RendererInfo => _rendererInfo;
+
+    /// <summary>
+    /// Something the user should know about the scene that was opened — an empty file, a camera the editor had
+    /// to add, a file that is not a scene at all — or null when it opened exactly as it is on disk.
+    /// </summary>
+    /// <remarks>
+    /// The hierarchy shows the <em>session</em> and the content browser previews the <em>file</em>, so the two can
+    /// honestly differ. This is how the difference is said out loud instead of being left for the user to
+    /// work out.
+    /// </remarks>
+    public string? SceneNotice => _sceneNotice;
+
+    /// <summary>Runs the UI's pending edits against the active scene.</summary>
+    private void ExecuteCommands()
+    {
+        if (_commands is null || _commands.Pending == 0 || SceneManager.ActiveScene is not { } scene)
+        {
+            return;
+        }
+
+        _commands.Drain(scene, Logger.Info);
+    }
+
+    /// <inheritdoc />
+}

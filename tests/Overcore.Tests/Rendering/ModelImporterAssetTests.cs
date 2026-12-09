@@ -27,7 +27,7 @@ public class ModelImporterAssetTests : IDisposable
     {
         ImportedModel model = BuildImport();
 
-        IReadOnlyList<string> written = ModelImporter.WriteAssets(model, model.SourcePath);
+        IReadOnlyList<string> written = ModelAssetWriter.WriteAssets(model, model.SourcePath);
 
         written.Should().Equal(
             PathFor("Hero.skeletons.yaml"),
@@ -57,13 +57,13 @@ public class ModelImporterAssetTests : IDisposable
     public void ReimportOverwritesTheFilesAndKeepsTheirGuids()
     {
         ImportedModel model = BuildImport();
-        IReadOnlyList<string> written = ModelImporter.WriteAssets(model, model.SourcePath);
+        IReadOnlyList<string> written = ModelAssetWriter.WriteAssets(model, model.SourcePath);
 
         AssetMeta.TryGet(written[1], out string clipGuid).Should().BeTrue();
 
         // The model is re-imported with a longer walk: same files, new contents, same identities.
         model.Clips["Run"].Length = 2f;
-        IReadOnlyList<string> again = ModelImporter.WriteAssets(model, model.SourcePath);
+        IReadOnlyList<string> again = ModelAssetWriter.WriteAssets(model, model.SourcePath);
 
         again.Should().Equal(written);
         AssetMeta.GetOrCreate(again[1]).Should().Be(clipGuid, "re-import keeps the guid a scene references by");
