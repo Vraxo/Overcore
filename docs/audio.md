@@ -53,3 +53,9 @@ Overcore ships a pure-C#, backend-neutral, deterministic stereo float32 DSP audi
 ## Headless & Offline Rendering
 
 `new AudioSystem()` does not touch OpenAL or spawn threads until `Initialize()` is called. For deterministic automated tests or offline bounces, construct `new AudioSystem(new NullAudioOutputSink(), config)` and call `RenderOffline` / `RenderOfflineFrames` / `RenderOfflineSeconds`.
+
+## Audio Mixer panel (ImGui editor)
+
+In the native ImGui editor, right-click in the Content Browser and choose **Create Audio Mixer**, or double-click an existing `.mixer` file. **Window > Audio Mixer** reopens the dockable panel. Select strips to adjust volume, mute, solo, pitch and effect bypass; add or remove child groups, edit effect parameters, route sends and sidechains, and capture or recall snapshots. Removing a group also removes its descendants; snapshot entries for removed paths are not automatically pruned.
+
+The panel edits a detached `.mixer` draft, not the live audio thread or `.asset` mixers. **Save Mixer** writes the asset separately from scene Undo; the panel detects external file changes and refuses to overwrite them. **Reload / Discard Draft** discards unsaved edits. Close and reopen the panel to retain the draft during the current project session. Reload the scene to apply saved changes to playback; the panel does not display live meters or edit a running mixer. Project changes can discard the current draft, so save it before switching projects.
