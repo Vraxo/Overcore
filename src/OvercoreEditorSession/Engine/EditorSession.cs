@@ -29,35 +29,35 @@ namespace OvercoreEditorSession;
 /// desktop editor performs once the web UI can open projects.
 /// </para>
 /// </remarks>
-public sealed partial class EditorSession : Engine, IDisposable
+public sealed class EditorSession : Engine, IDisposable
 {
-    private readonly HeadlessBackend _backend;
-    private readonly IViewportSink _sink;
-    private readonly ISceneSnapshotSink? _snapshotSink;
-    private readonly EditorSceneRequest _scene;
-    private readonly EditorCommandDispatcher? _commands;
+    internal readonly HeadlessBackend _backend;
+    internal readonly IViewportSink _sink;
+    internal readonly ISceneSnapshotSink? _snapshotSink;
+    internal readonly EditorSceneRequest _scene;
+    internal readonly EditorCommandDispatcher? _commands;
 
     /// <summary>The prefab assets' values, kept warm for the snapshot's override diff. The render thread's alone.</summary>
-    private PrefabSourceIndex? _prefabSources;
-    private readonly EditorPlaySession _play;
+    internal PrefabSourceIndex? _prefabSources;
+    internal readonly EditorPlaySession _play;
 
-    private SceneFrameCapture? _capture;
-    private GameObject? _spinTarget;
-    private float _spinAngle;
-    private volatile bool _stopRequested;
-    private volatile string? _rendererInfo;
-    private volatile string? _selectedAssetPath;
-    private long _frameNumber;
-    private int _playRequest = NoPlayRequest;
-    private int _scriptReloadRequested;
-    private int _playState;
+    internal SceneFrameCapture? _capture;
+    internal GameObject? _spinTarget;
+    internal float _spinAngle;
+    internal volatile bool _stopRequested;
+    internal volatile string? _rendererInfo;
+    internal volatile string? _selectedAssetPath;
+    internal long _frameNumber;
+    internal int _session._playRequest = NoPlayRequest;
+    internal int _scriptReloadRequested;
+    internal int _session._playState;
 
-    private AssemblyLoadContext _scriptContext = NewScriptContext();
-    private readonly ProjectScriptWatcher? _scriptWatcher;
-    private readonly List<Type> _scriptTypes = [];
-    private readonly List<Type> _scriptableObjectTypes = [];
-    private IReadOnlyList<ComponentCatalog.Entry> _scriptComponents = [];
-    private volatile string? _sceneNotice;
+    internal AssemblyLoadContext _scriptContext = EditorSessionScripts.NewScriptContext();
+    internal readonly ProjectScriptWatcher? _scriptWatcher;
+    internal readonly List<Type> _scriptTypes = [];
+    internal readonly List<Type> _scriptableObjectTypes = [];
+    internal IReadOnlyList<ComponentCatalog.Entry> _scriptComponents = [];
+    internal volatile string? _session._sceneNotice;
 
     /// <summary>
     /// The project-relative path of the data asset the inspector has open for editing: the UI writes it,
@@ -68,18 +68,27 @@ public sealed partial class EditorSession : Engine, IDisposable
         get => Volatile.Read(ref _selectedAssetPath);
         set => Volatile.Write(ref _selectedAssetPath, value);
     }
-    private readonly ViewportCameraController _camera = new();
+    internal readonly ViewportCameraController _camera = new();
 
-    private GameObject? _cameraOwner;
+    internal GameObject? _session._cameraOwner;
 
     /// <summary>The rotation the camera was left in last frame, so a rotation from anywhere else can be noticed.</summary>
-    private Quaternion _cameraRotation;
+    internal Quaternion _session._cameraRotation;
 
     /// <summary>Path of a scene the UI asked for, waiting for the next frame. Consumed by <see cref="ApplySceneRequest"/>.</summary>
-    private string? _pendingScenePath;
+    internal string? _pendingScenePath;
 
     /// <summary>Sentinel for "no transport action is waiting"; every <see cref="PlaybackRequest"/> is zero or more.</summary>
-    private const int NoPlayRequest = -1;
+    internal const int NoPlayRequest = -1;
+
+    internal EditorSessionScripts ScriptsService { get; }
+    internal EditorSessionPlayback PlaybackService { get; }
+    internal EditorSessionScene SceneService { get; }
+    internal EditorSessionFrame FrameService { get; }
+    internal EditorSessionInput InputService { get; }
+    internal EditorSessionEditing EditingService { get; }
+    internal EditorSessionLifecycle LifecycleService { get; }
+
 
     /// <param name="backend">Off-screen rendering backend.</param>
     /// <param name="sink">Receives captured frames and the desired viewport size.</param>
@@ -109,13 +118,21 @@ public sealed partial class EditorSession : Engine, IDisposable
 
         // Before the first frame, because the first frame reads the scene: a factory that arrives afterwards would
         // be missing from the components the file names.
-        LoadProjectScripts();
+        ScriptsService = new EditorSessionScripts(this);
+        PlaybackService = new EditorSessionPlayback(this);
+        SceneService = new EditorSessionScene(this);
+        FrameService = new EditorSessionFrame(this);
+        InputService = new EditorSessionInput(this);
+        EditingService = new EditorSessionEditing(this);
+        LifecycleService = new EditorSessionLifecycle(this);
+
+        ScriptsService.LoadProjectScripts();
 
         if (_commands is not null)
         {
             // A command that writes a C# script attaches it in the same drain, which is only possible if it can ask
             // for a compile first.
-            _commands.ReloadScripts = ReloadProjectScripts;
+            _commands.ReloadScripts = ScriptsService.ReloadProjectScripts;
 
             // A command that instantiates a prefab reads the asset through the engine's loader, so the
             // factory-built components come back whole.
@@ -127,18 +144,93 @@ public sealed partial class EditorSession : Engine, IDisposable
             // Saving a script in another window is the usual way one changes, so the folder is the trigger. What the
             // watcher calls is a *request*: the compile still happens at the top of a frame, on the thread that owns
             // the scene.
-            _scriptWatcher = new ProjectScriptWatcher(projectRoot, OnScriptsChangedOnDisk);
+            _scriptWatcher = new ProjectScriptWatcher(projectRoot, ScriptsService.OnScriptsChangedOnDisk);
         }
 
         OnDrawUI = _ =>
         {
             // Everything the UI asked for lands at the top of the frame, before the snapshot below is taken:
             // which scene is open decides what the transport and the edits apply to, so it comes first.
-            ApplySceneRequest();
-            ApplyPlaybackRequest();
-            ApplyScriptReload();
-            ExecuteCommands();
-            CaptureAndPublish();
+            SceneService.ApplySceneRequest();
+            PlaybackService.ApplyPlaybackRequest();
+            ScriptsService.ApplyScriptReload();
+            EditingService.ExecuteCommands();
+            FrameService.CaptureAndPublish();
         };
     }
+
+    /// <summary>Raised after a click in the viewport picked an object or nothing.</summary>
+    public event Action<Guid?>? ObjectPicked
+    {
+        add => EditingService.ObjectPicked += value;
+        remove => EditingService.ObjectPicked -= value;
+    }
+
+    public string? RendererInfo => EditingService.RendererInfo;
+    public string? SceneNotice => EditingService.SceneNotice;
+
+    public void RequestStop() => LifecycleService.RequestStop();
+    public void Dispose() => LifecycleService.Dispose();
+
+    public bool RequestPlayback(PlaybackRequest request) => PlaybackService.RequestPlayback(request);
+    public EditorPlayState PlayState => PlaybackService.PlayState;
+
+    public bool RequestSceneOpen(string scenePath) => SceneService.RequestSceneOpen(scenePath);
+
+    public IReadOnlyList<Type> ScriptTypes => ScriptsService.ScriptTypes;
+    public IReadOnlyList<Type> ScriptableObjectTypes => ScriptsService.ScriptableObjectTypes;
+    public IReadOnlyList<ComponentCatalog.Entry> ScriptComponents => ScriptsService.ScriptComponents;
+    public bool RequestScriptReload() => ScriptsService.RequestScriptReload();
+    public IReadOnlyList<ComponentCatalog.Entry> ReloadProjectScripts() => ScriptsService.ReloadProjectScripts();
+
+    protected override void Update(float deltaTime)
+    {
+        if (_stopRequested)
+        {
+            // Dispose GL objects while the context is still current, then end the game loop.
+            _capture?.Dispose();
+            _capture = null;
+            _backend.Close();
+            return;
+        }
+
+        InputService.HandleViewportClick();
+        InputService.UpdateEditorCamera(deltaTime);
+
+        base.Update(deltaTime);
+
+        //Physics, audio and scripts advance only while play is running; a paused or edited scene stands still.
+        _play.Tick(deltaTime);
+
+        // Preview selected ParticleSystem in edit mode so VFX tweaks give immediate feedback.
+        if (!_play.IsRunning
+            && _play.State == EditorPlayState.Editing
+            && SceneManager.ActiveScene is { } editScene)
+        {
+            foreach (GameObject go in editScene.GameObjects)
+            {
+                if (!go.ActiveInHierarchy)
+                {
+                    continue;
+                }
+
+                foreach (ParticleSystem ps in go.GetComponents<ParticleSystem>())
+                {
+                    if (ps.Enabled && ps.PlayOnAwake)
+                    {
+                        ps.Step(deltaTime);
+                    }
+                }
+            }
+        }
+
+        if (_spinTarget is null || !_play.IsRunning)
+        {
+            return;
+        }
+
+        _spinAngle += deltaTime * 0.4f;
+        _spinTarget.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, _spinAngle);
+    }
+    protected override void LoadContent() => SceneService.LoadSceneContent();
 }

@@ -1,7 +1,6 @@
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
-using Overcore.Utils;
 using System.Globalization;
 using System.Numerics;
 using System.Reflection;
@@ -9,31 +8,22 @@ using System.Reflection;
 namespace Overcore.Serialization;
 
 /// <summary>
-/// Shared encoding, YAML representation, lookup, and clone-remapping helpers for serialized scene-object,
-/// prefab-asset, and data-asset references (<see cref="GameObject"/>, <see cref="Transform"/>,
-/// <see cref="Component"/> subclasses including <see cref="Script"/>, <see cref="PrefabAsset"/>,
-/// <see cref="ScriptableObjectAsset"/>, and <see cref="ScriptableObject"/> subclasses).
+/// Stable facade for object-reference encoding, lookup, YAML conversion, remap, and editor choice building.
 /// </summary>
-public static partial class ObjectReferenceResolver
+public static class ObjectReferenceResolver
 {
     public const string ObjectPrefix = "obj:";
     public const string PrefabPrefix = "prefab:";
     public const string AssetPrefix = "asset:";
 
-    private const string YamlObjectKey = "Object";
-    private const string YamlComponentKey = "Component";
-    private const string YamlIndexKey = "Index";
-    private const string YamlPrefabKey = "Prefab";
-    private const string YamlAssetKey = "Asset";
-    private const string YamlPathKey = "Path";
-    private const string YamlTypeKey = "Type";
+    internal const string YamlObjectKey = "Object";
+    internal const string YamlComponentKey = "Component";
+    internal const string YamlIndexKey = "Index";
+    internal const string YamlPrefabKey = "Prefab";
+    internal const string YamlAssetKey = "Asset";
+    internal const string YamlPathKey = "Path";
+    internal const string YamlTypeKey = "Type";
 
-    /// <summary>
-    /// True when <paramref name="type"/> is an inspector-editable and YAML-serializable scene object,
-    /// prefab asset, or data asset reference (<see cref="GameObject"/>, <see cref="Transform"/>, any
-    /// concrete or base <see cref="Component"/>, <see cref="PrefabAsset"/>, <see cref="ScriptableObjectAsset"/>,
-    /// or any <see cref="ScriptableObject"/> subclass).
-    /// </summary>
     public static bool IsReferenceType(Type type)
     {
         ArgumentNullException.ThrowIfNull(type);
@@ -67,4 +57,50 @@ public static partial class ObjectReferenceResolver
         return type == typeof(ScriptableObjectAsset)
             || typeof(ScriptableObject).IsAssignableFrom(type);
     }
+
+    public static string FormatToken(object? value) => ObjectReferenceTokens.FormatToken(value);
+
+    public static string FormatDisplayLabel(object? value, Type declaredType) =>
+        ObjectReferenceTokens.FormatDisplayLabel(value, declaredType);
+
+    public static bool TryResolveToken(
+        Type targetType,
+        string? text,
+        IEnumerable<GameObject>? candidates,
+        string? projectRoot,
+        out object? resolved,
+        out string? error) =>
+        ObjectReferenceLookup.TryResolveToken(targetType, text, candidates, projectRoot, out resolved, out error);
+
+    public static Dictionary<string, object>? ToYamlDictionary(
+        object? value,
+        IReadOnlyDictionary<GameObject, int>? prefabLocalIds = null,
+        string? projectRoot = null) =>
+        ObjectReferenceYaml.ToYamlDictionary(value, prefabLocalIds, projectRoot);
+
+    public static bool TryFromYamlValue(
+        Type targetType,
+        object? yamlValue,
+        IReadOnlyDictionary<Guid, GameObject>? objectsByGuid,
+        IReadOnlyDictionary<int, GameObject>? objectsByLocalId,
+        string? projectRoot,
+        out object? resolved) =>
+        ObjectReferenceYaml.TryFromYamlValue(targetType, yamlValue, objectsByGuid, objectsByLocalId, projectRoot, out resolved);
+
+    public static void RemapClonedHierarchy(IReadOnlyDictionary<GameObject, GameObject> originalToClone) =>
+        ObjectReferenceRemap.RemapClonedHierarchy(originalToClone);
+
+    public static (IReadOnlyList<string> Tokens, IReadOnlyList<string> Labels) BuildChoices(
+        Type targetType,
+        IEnumerable<GameObject>? sceneObjects,
+        string? projectRoot) =>
+        ObjectReferenceChoices.BuildChoices(targetType, sceneObjects, projectRoot);
+
+    public static bool TryExtractTargetFromGameObject(
+        Type targetType,
+        GameObject targetObject,
+        string? preferredComponentTypeName,
+        int index,
+        out object? resolved) =>
+        ObjectReferenceLookup.TryExtractTargetFromGameObject(targetType, targetObject, preferredComponentTypeName, index, out resolved);
 }

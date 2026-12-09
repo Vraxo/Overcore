@@ -11,57 +11,57 @@ using Veldrid.SPIRV;
 
 namespace Overcore;
 
-public partial class SceneRenderer : IDisposable
+public class SceneRenderer : IDisposable
 {
-    private readonly DeviceBuffer _mvpBuffer;
-    private readonly DeviceBuffer _lightingBuffer;
-    private readonly DeviceBuffer _shadowPropertiesBuffer;
-    private readonly DeviceBuffer _localShadowPropertiesBuffer;
-    private Pipeline _pipeline;
-    private Pipeline _doubleSidedPipeline;
-    private Pipeline _transparentPipeline;
-    private Pipeline _transparentDoubleSidedPipeline;
-    private readonly ResourceSet _mvpResourceSet;
-    private readonly GraphicsDevice _graphicsDevice;
-    private readonly VertexLayoutDescription _vertexLayout;
-    private readonly Shader _vertexShader;
-    private readonly Shader _fragmentShader;
-    private readonly ResourceLayout _mvpLayout;
-    private readonly ResourceLayout _environmentLayout;
-    private readonly ResourceLayout _shadowLayout;
-    private readonly Veldrid.Texture _brdfLutTexture;
-    private readonly TextureView _brdfLutView;
-    private readonly Texture _fallbackEnvironment;
-    private readonly Veldrid.Texture _fallbackShadowTexture;
-    private readonly TextureView _fallbackShadowView;
-    private readonly Veldrid.Texture _fallbackLocalShadowTexture;
-    private readonly TextureView _fallbackLocalShadowView;
-    private readonly Sampler _shadowSampler;
-    private ResourceSet? _shadowSet;
-    private object? _shadowHandle;
-    private object? _localShadowHandle;
-    private ResourceSet? _environmentSet;
-    private readonly Dictionary<(object Local, object Secondary, object Global), ResourceSet> _environmentSets = [];
+    internal readonly DeviceBuffer _mvpBuffer;
+    internal readonly DeviceBuffer _lightingBuffer;
+    internal readonly DeviceBuffer _shadowPropertiesBuffer;
+    internal readonly DeviceBuffer _localShadowPropertiesBuffer;
+    internal Pipeline _pipeline;
+    internal Pipeline _doubleSidedPipeline;
+    internal Pipeline _transparentPipeline;
+    internal Pipeline _transparentDoubleSidedPipeline;
+    internal readonly ResourceSet _mvpResourceSet;
+    internal readonly GraphicsDevice _graphicsDevice;
+    internal readonly VertexLayoutDescription _vertexLayout;
+    internal readonly Shader _vertexShader;
+    internal readonly Shader _fragmentShader;
+    internal readonly ResourceLayout _mvpLayout;
+    internal readonly ResourceLayout _environmentLayout;
+    internal readonly ResourceLayout _shadowLayout;
+    internal readonly Veldrid.Texture _brdfLutTexture;
+    internal readonly TextureView _brdfLutView;
+    internal readonly Texture _fallbackEnvironment;
+    internal readonly Veldrid.Texture _fallbackShadowTexture;
+    internal readonly TextureView _fallbackShadowView;
+    internal readonly Veldrid.Texture _fallbackLocalShadowTexture;
+    internal readonly TextureView _fallbackLocalShadowView;
+    internal readonly Sampler _shadowSampler;
+    internal ResourceSet? _shadowSet;
+    internal object? _shadowHandle;
+    internal object? _localShadowHandle;
+    internal ResourceSet? _environmentSet;
+    internal readonly Dictionary<(object Local, object Secondary, object Global), ResourceSet> _environmentSets = [];
 
     // Outline rendering resources
-    private readonly Shader _outlineVertexShader;
-    private readonly Shader _outlineFragmentShader;
-    private Pipeline _outlinePipeline;
+    internal readonly Shader _outlineVertexShader;
+    internal readonly Shader _outlineFragmentShader;
+    internal Pipeline _outlinePipeline;
 
     // Skinned variants: the same states with the joint palette bound at the last slot. Four material pipelines,
     // an outline, and their shaders — the static ones stay exactly as they are.
-    private readonly Shader _skinnedVertexShader;
-    private readonly Shader _skinnedFragmentShader;
-    private readonly Shader _skinnedOutlineVertexShader;
-    private readonly Shader _skinnedOutlineFragmentShader;
-    private readonly ResourceLayout _boneLayout;
-    private Pipeline _skinnedPipeline;
-    private Pipeline _skinnedDoubleSidedPipeline;
-    private Pipeline _skinnedTransparentPipeline;
-    private Pipeline _skinnedTransparentDoubleSidedPipeline;
-    private Pipeline _skinnedOutlinePipeline;
+    internal readonly Shader _skinnedVertexShader;
+    internal readonly Shader _skinnedFragmentShader;
+    internal readonly Shader _skinnedOutlineVertexShader;
+    internal readonly Shader _skinnedOutlineFragmentShader;
+    internal readonly ResourceLayout _boneLayout;
+    internal Pipeline _skinnedPipeline;
+    internal Pipeline _skinnedDoubleSidedPipeline;
+    internal Pipeline _skinnedTransparentPipeline;
+    internal Pipeline _skinnedTransparentDoubleSidedPipeline;
+    internal Pipeline _skinnedOutlinePipeline;
 
-    private readonly record struct TransparentDraw(
+    internal readonly record struct TransparentDraw(
         float ViewDepth,
         GameObject GameObject,
         MeshSubmesh Submesh,
@@ -73,6 +73,11 @@ public partial class SceneRenderer : IDisposable
     public ResourceLayout TextureLayout { get; }
     public ResourceLayout MaterialLayout { get; }
 
+
+    internal SceneRendererPipelines Pipelines { get; }
+    internal SceneRendererEnvironment Environment { get; }
+    internal SceneRendererShadows Shadows { get; }
+    internal SceneRendererRenderPass RenderPass { get; }
     public SceneRenderer(GraphicsDevice gd, VertexLayoutDescription vertexLayout)
     {
         _graphicsDevice = gd;
@@ -128,7 +133,7 @@ public partial class SceneRenderer : IDisposable
             AddressModeW = SamplerAddressMode.Clamp,
             Filter = SamplerFilter.MinPoint_MagPoint_MipPoint
         });
-        _fallbackEnvironment = CreateFallbackEnvironment(gd);
+        _fallbackEnvironment = SceneRendererEnvironment.CreateFallbackEnvironment(gd);
 
         TextureLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("BaseColorTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
@@ -155,10 +160,39 @@ public partial class SceneRenderer : IDisposable
             new ResourceLayoutElementDescription("BoneTexture", ResourceKind.TextureReadOnly, ShaderStages.Vertex),
             new ResourceLayoutElementDescription("BoneSampler", ResourceKind.Sampler, ShaderStages.Vertex)));
 
-        (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = LoadShaders(factory);
-        (_outlineVertexShader, _outlineFragmentShader, _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader) = LoadOutlineShaders(factory);
+        (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = SceneRendererShaders.LoadShaders(factory);
+        (_outlineVertexShader, _outlineFragmentShader, _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader) = SceneRendererShaders.LoadOutlineShaders(factory);
+
+        Pipelines = new SceneRendererPipelines(this);
+        Environment = new SceneRendererEnvironment(this);
+        Shadows = new SceneRendererShadows(this);
+        RenderPass = new SceneRendererRenderPass(this);
     }
 
+
+    public void SetFramebuffer(Framebuffer framebuffer) => Pipelines.SetFramebuffer(framebuffer);
+
+    public void Render(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        IEnumerable<GameObject> scene,
+        Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
+        IEnumerable<Light> lights,
+        Vector3 cameraPosition,
+        Vector3 cameraForward,
+        IResourceManager resources,
+        Sampler sampler,
+        Skybox? skybox,
+        ShadowFrame shadowFrame,
+        TextureView? shadowMap,
+        TextureView? localShadowMap,
+        ViewCuller? culler = null) =>
+        RenderPass.Render(commandList, view, projection, scene, backendDataProvider, lights, cameraPosition, cameraForward,
+            resources, sampler, skybox, shadowFrame, shadowMap, localShadowMap, culler);
+
+    public void RenderOutline(CommandList commandList, Matrix4x4 view, Matrix4x4 projection, GameObject gameObject, dynamic backendData) =>
+        RenderPass.RenderOutline(commandList, view, projection, gameObject, backendData);
 
     public void Dispose()
     {

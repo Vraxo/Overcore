@@ -30,36 +30,51 @@ namespace Overcore.Components;
 /// rigged character's bone transforms animate whether or not anything is skinned to them.
 /// </para>
 /// </remarks>
-public partial class Animator : Component
+public class Animator : Component
 {
-    private readonly AnimationPose _pose = new();
-    private readonly AnimationPose _scratch = new();
-    private readonly AnimationPose _sourceScratch = new();
-    private readonly AnimationEventDispatch _events = new();
-    private readonly List<LayerMachine> _machines = [];
+    internal readonly AnimationPose _pose = new();
+    internal readonly AnimationPose _scratch = new();
+    internal readonly AnimationPose _sourceScratch = new();
+    internal readonly AnimationEventDispatch _events = new();
+    internal readonly List<LayerMachine> _machines = [];
 
     /// <summary>Per-parameter spring velocity, so a damped set continues the motion it started instead of restarting.</summary>
-    private readonly Dictionary<string, float> _velocities = new(StringComparer.Ordinal);
+    internal readonly Dictionary<string, float> _velocities = new(StringComparer.Ordinal);
 
-    private readonly Dictionary<AvatarIKGoal, IKGoalState> _ikGoals = [];
-    private readonly Dictionary<AvatarIKHint, IKHintState> _ikHints = [];
+    internal readonly Dictionary<AvatarIKGoal, IKGoalState> _ikGoals = [];
+    internal readonly Dictionary<AvatarIKHint, IKHintState> _ikHints = [];
 
-    private bool _hasRootHistory;
-    private Vector3 _previousRootPosition;
-    private Quaternion _previousRootRotation = Quaternion.Identity;
+    internal bool _hasRootHistory;
+    internal Vector3 _previousRootPosition;
+    internal Quaternion _previousRootRotation = Quaternion.Identity;
 
-    private readonly Dictionary<AvatarIKGoal, PlantedFoot> _plantedFeet = [];
-    private readonly List<IKFrameBone> _ikFrameBones = [];
-    private Vector3 _warpTarget;
-    private float _warpRemaining;
+    internal readonly Dictionary<AvatarIKGoal, PlantedFoot> _plantedFeet = [];
+    internal readonly List<IKFrameBone> _ikFrameBones = [];
+    internal Vector3 _warpTarget;
+    internal float _warpRemaining;
 
-    private readonly record struct IKGoalState(Vector3 Position, Quaternion Rotation, float PositionWeight, float RotationWeight);
+    internal readonly record struct IKGoalState(Vector3 Position, Quaternion Rotation, float PositionWeight, float RotationWeight);
 
-    private readonly record struct IKHintState(Vector3 Position, float Weight);
+    internal readonly record struct IKHintState(Vector3 Position, float Weight);
 
-    private readonly record struct PlantedFoot(Vector3 Position);
+    internal readonly record struct PlantedFoot(Vector3 Position);
 
-    private readonly record struct IKFrameBone(Transform Bone, Vector3 Position, Quaternion Rotation, Vector3 Scale);
+    internal readonly record struct IKFrameBone(Transform Bone, Vector3 Position, Quaternion Rotation, Vector3 Scale);
+
+    internal AnimatorParameters ParametersService { get; }
+    internal AnimatorPlayback PlaybackService { get; }
+    internal AnimatorIK IKService { get; }
+    internal AnimatorRootMotion RootMotionService { get; }
+    internal AnimatorScriptHooks ScriptHooksService { get; }
+
+    public Animator()
+    {
+        ParametersService = new AnimatorParameters(this);
+        PlaybackService = new AnimatorPlayback(this);
+        IKService = new AnimatorIK(this);
+        RootMotionService = new AnimatorRootMotion(this);
+        ScriptHooksService = new AnimatorScriptHooks(this);
+    }
 
     /// <summary>The controller to play, or null for an Animator that writes nothing.</summary>
     public AnimatorController? Controller
@@ -78,7 +93,7 @@ public partial class Animator : Component
         }
     }
 
-    private AnimatorController? _controller;
+    internal AnimatorController? _controller;
 
     /// <summary>
     /// The human mapping of the rig this animator drives. A layer's <see cref="AvatarMask"/> resolves against it
@@ -102,14 +117,14 @@ public partial class Animator : Component
     /// skeleton. Readable whether or not an <c>OnAnimatorMove</c> consumed it.
     /// </summary>
     [HideInInspector]
-    public Vector3 DeltaPosition { get; private set; }
+    public Vector3 DeltaPosition { get; internal set; }
 
     /// <summary>
     /// The body-facing turn of this frame — Unity's <c>deltaRotation</c>. The same readability rules as
     /// <see cref="DeltaPosition"/>.
     /// </summary>
     [HideInInspector]
-    public Quaternion DeltaRotation { get; private set; } = Quaternion.Identity;
+    public Quaternion DeltaRotation { get; internal set; } = Quaternion.Identity;
 
     /// <summary>Which phase of the frame this evaluates in.</summary>
     public AnimatorUpdateMode UpdateMode { get; set; } = AnimatorUpdateMode.Normal;
@@ -118,10 +133,10 @@ public partial class Animator : Component
     public float Speed { get; set; } = 1f;
 
     /// <summary>The state the machine is in on layer zero, or null before the controller has run.</summary>
-    public AnimatorState? CurrentState => Machine(0)?.Current;
+    public AnimatorState? CurrentState => PlaybackService.Machine(0)?.Current;
 
     /// <summary>Normalized position in the current state of layer zero, <c>0..1</c> for a looping state.</summary>
-    public float NormalizedTime => Machine(0)?.NormalizedTime ?? 0f;
+    public float NormalizedTime => PlaybackService.Machine(0)?.NormalizedTime ?? 0f;
 
     /// <summary>True while a transition is in flight on any layer.</summary>
     public bool IsInTransition => _machines.Exists(machine => machine.IsInTransition);
@@ -134,6 +149,8 @@ public partial class Animator : Component
 
     /// <summary>Raised after a transition is taken, with the layer, the state it left and the one it entered.</summary>
     public event Action<int, AnimatorState?, AnimatorState>? StateChanged;
+
+    internal void RaiseStateChanged(int layer, AnimatorState? from, AnimatorState to) => StateChanged?.Invoke(layer, from, to);
 
     /// <summary>Gives the component a fresh machine when it is cloned, so two copies do not share a transition.</summary>
     internal override void OnInstantiated()
@@ -154,4 +171,43 @@ public partial class Animator : Component
         DeltaPosition = Vector3.Zero;
         DeltaRotation = Quaternion.Identity;
     }
+
+    // ---- Public API facade ------------------------------------------------------------------------------------
+
+    public void Advance(float deltaTime) => PlaybackService.Advance(deltaTime);
+
+    public void SetFloat(string name, float value) => ParametersService.SetFloat(name, value);
+    public void SetFloat(int hash, float value) => ParametersService.SetFloat(hash, value);
+    public void SetInt(string name, int value) => ParametersService.SetInt(name, value);
+    public void SetInt(int hash, int value) => ParametersService.SetInt(hash, value);
+    public void SetBool(string name, bool value) => ParametersService.SetBool(name, value);
+    public void SetBool(int hash, bool value) => ParametersService.SetBool(hash, value);
+    public void SetTrigger(string name) => ParametersService.SetTrigger(name);
+    public void SetTrigger(int hash) => ParametersService.SetTrigger(hash);
+    public void ResetTrigger(string name) => ParametersService.ResetTrigger(name);
+    public float GetFloat(string name) => ParametersService.GetFloat(name);
+    public int GetInt(string name) => ParametersService.GetInt(name);
+    public bool GetBool(string name) => ParametersService.GetBool(name);
+    public void SetFloat(string name, float target, float dampTime, float deltaTime) => ParametersService.SetFloat(name, target, dampTime, deltaTime);
+    public bool IsInState(string stateName, int layer = 0) => ParametersService.IsInState(stateName, layer);
+    public void Play(string stateName, int layer = 0, float normalizedTime = 0f) => ParametersService.Play(stateName, layer, normalizedTime);
+
+    public void SetIKPosition(AvatarIKGoal goal, Vector3 position) => IKService.SetIKPosition(goal, position);
+    public Vector3 GetIKPosition(AvatarIKGoal goal) => IKService.GetIKPosition(goal);
+    public void SetIKRotation(AvatarIKGoal goal, Quaternion rotation) => IKService.SetIKRotation(goal, rotation);
+    public Quaternion GetIKRotation(AvatarIKGoal goal) => IKService.GetIKRotation(goal);
+    public void SetIKPositionWeight(AvatarIKGoal goal, float weight) => IKService.SetIKPositionWeight(goal, weight);
+    public float GetIKPositionWeight(AvatarIKGoal goal) => IKService.GetIKPositionWeight(goal);
+    public void SetIKRotationWeight(AvatarIKGoal goal, float weight) => IKService.SetIKRotationWeight(goal, weight);
+    public float GetIKRotationWeight(AvatarIKGoal goal) => IKService.GetIKRotationWeight(goal);
+    public void SetIKHintPosition(AvatarIKHint hint, Vector3 position) => IKService.SetIKHintPosition(hint, position);
+    public Vector3 GetIKHintPosition(AvatarIKHint hint) => IKService.GetIKHintPosition(hint);
+    public void SetIKHintPositionWeight(AvatarIKHint hint, float weight) => IKService.SetIKHintPositionWeight(hint, weight);
+    public float GetIKHintPositionWeight(AvatarIKHint hint) => IKService.GetIKHintPositionWeight(hint);
+    public void PlantFoot(AvatarIKGoal foot) => IKService.PlantFoot(foot);
+    public void UnplantFoot(AvatarIKGoal foot) => IKService.UnplantFoot(foot);
+    public bool IsFootPlanted(AvatarIKGoal foot) => IKService.IsFootPlanted(foot);
+    public void WarpRootMotion(Vector3 target, float overSeconds) => IKService.WarpRootMotion(target, overSeconds);
+    public void ClearMotionWarp() => IKService.ClearMotionWarp();
+    public bool IsWarpingRootMotion => IKService.IsWarpingRootMotion;
 }

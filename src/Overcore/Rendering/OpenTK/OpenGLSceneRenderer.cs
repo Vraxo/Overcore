@@ -11,45 +11,45 @@ using System.Runtime.InteropServices;
 
 namespace Overcore.Rendering.OpenTK;
 
-internal partial class OpenGLSceneRenderer : IDisposable
+internal class OpenGLSceneRenderer : IDisposable
 {
-    private readonly record struct TransparentDraw(float ViewDepth, GameObject GameObject, MeshRenderer Renderer, MeshSubmesh Submesh);
+    internal readonly record struct TransparentDraw(float ViewDepth, GameObject GameObject, MeshRenderer Renderer, MeshSubmesh Submesh);
 
-    private const int MaxPointLights = 4;
-    private const int MaxSpotLights = 4;
+    internal const int MaxPointLights = 4;
+    internal const int MaxSpotLights = 4;
 
     /// <summary>The cascade array's length in the shader, which GLSL 330 requires to be a literal.</summary>
-    private const int MaxShadowCascades = 4;
+    internal const int MaxShadowCascades = 4;
 
     /// <summary>The bone palette's unit. Away from 0, which the material's diffuse texture owns.</summary>
-    private const TextureUnit BoneTextureUnit = TextureUnit.Texture1;
+    internal const TextureUnit BoneTextureUnit = TextureUnit.Texture1;
 
     /// <summary>
     /// The shadow map's unit. Beside the other two rather than inside <c>Program</c>, because the outer class binds and
     /// unbinds it as well as the program that samples it.
     /// </summary>
-    private const TextureUnit ShadowMapTextureUnit = TextureUnit.Texture2;
-    private const TextureUnit IrradianceTextureUnit = TextureUnit.Texture8;
-    private const TextureUnit PrefilteredTextureUnit = TextureUnit.Texture9;
-    private const TextureUnit BrdfLutTextureUnit = TextureUnit.Texture10;
+    internal const TextureUnit ShadowMapTextureUnit = TextureUnit.Texture2;
+    internal const TextureUnit IrradianceTextureUnit = TextureUnit.Texture8;
+    internal const TextureUnit PrefilteredTextureUnit = TextureUnit.Texture9;
+    internal const TextureUnit BrdfLutTextureUnit = TextureUnit.Texture10;
 
     /// <summary>
     /// The local shadow matrix data's unit. Texture 6 was the first one no receiver sampler used: material maps own
     /// 0, 3, 4, 5 and 7, the environment maps own 8 through 15, and the bone palette and shadow maps own 1 and 2.
     /// </summary>
-    private const TextureUnit LocalShadowMatrixTextureUnit = TextureUnit.Texture6;
+    internal const TextureUnit LocalShadowMatrixTextureUnit = TextureUnit.Texture6;
 
-    private const TextureUnit LocalShadowTextureUnit = TextureUnit.Texture11;
-    private const TextureUnit GlobalIrradianceTextureUnit = TextureUnit.Texture12;
-    private const TextureUnit GlobalPrefilteredTextureUnit = TextureUnit.Texture13;
-    private const TextureUnit SecondaryIrradianceTextureUnit = TextureUnit.Texture14;
-    private const TextureUnit SecondaryPrefilteredTextureUnit = TextureUnit.Texture15;
-    private readonly int _brdfLutHandle;
-    private readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
-    private readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
-    private List<GameObject> _frameObjects = [];
-    private ViewCuller _culler = ViewCuller.Everything;
-    private ITexture? _globalEnvironment;
+    internal const TextureUnit LocalShadowTextureUnit = TextureUnit.Texture11;
+    internal const TextureUnit GlobalIrradianceTextureUnit = TextureUnit.Texture12;
+    internal const TextureUnit GlobalPrefilteredTextureUnit = TextureUnit.Texture13;
+    internal const TextureUnit SecondaryIrradianceTextureUnit = TextureUnit.Texture14;
+    internal const TextureUnit SecondaryPrefilteredTextureUnit = TextureUnit.Texture15;
+    internal readonly int _brdfLutHandle;
+    internal readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
+    internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
+    internal List<GameObject> _frameObjects = [];
+    internal ViewCuller _culler = ViewCuller.Everything;
+    internal ITexture? _globalEnvironment;
 
     /// <summary>
     /// One shader program and the uniform locations that belong to it. Locations are indices into a <em>specific</em>
@@ -57,23 +57,29 @@ internal partial class OpenGLSceneRenderer : IDisposable
     /// matrix to whatever the other program happens to keep at that index.
     /// </summary>
 
-    private readonly Program _static;
-    private readonly Program _skinned;
-    private readonly int _boneTextureLocation;
+    internal readonly OpenGLSceneProgram _static;
+    internal readonly OpenGLSceneProgram _skinned;
+    internal readonly int _boneTextureLocation;
+
+    internal OpenGLSceneRendererMeshData MeshData { get; }
+    internal OpenGLSceneRendererRenderPass RenderPass { get; }
 
     public OpenGLSceneRenderer()
     {
-        _static = new Program("Shaders/scene.vert", "Shaders/scene.frag", "scene");
+        _static = new OpenGLSceneProgram("Shaders/scene.vert", "Shaders/scene.frag", "scene");
 
         // The skinning program: the same lighting, with the bone palette applied in the vertex stage. A second program
         // rather than a branch, because the branch would cost every static vertex a texture fetch it never uses.
-        _skinned = new Program("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
+        _skinned = new OpenGLSceneProgram("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
         _boneTextureLocation = _skinned.Location("uBoneTexture");
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
+
+        MeshData = new OpenGLSceneRendererMeshData(this);
+        RenderPass = new OpenGLSceneRendererRenderPass(this);
     }
 
-    private static int CreateBrdfLut()
+    internal static int CreateBrdfLut()
     {
         int handle = GL.GenTexture();
         GL.BindTexture(TextureTarget.Texture2D, handle);
@@ -88,14 +94,14 @@ internal partial class OpenGLSceneRenderer : IDisposable
     }
 
     /// <summary>One split, or <paramref name="fallback"/> when the list is shorter than the shader's vec4.</summary>
-    private static float At(float[] splits, int index, float fallback) =>
+    internal static float At(float[] splits, int index, float fallback) =>
         index < splits.Length ? splits[index] : fallback;
 
     /// <summary>
     /// One cascade's world units per texel, or the last cascade's when the shader's vec4 is longer than the frame —
     /// so an unused slot carries a sane number rather than zero, which would silently disable the normal offset.
     /// </summary>
-    private static float TexelSizeOf(ShadowFrame frame, int cascade)
+    internal static float TexelSizeOf(ShadowFrame frame, int cascade)
     {
         int count = frame.Cascades.Count;
 
@@ -116,6 +122,24 @@ internal partial class OpenGLSceneRenderer : IDisposable
     /// <param name="projection">The eye's projection matrix.</param>
     /// <param name="shadows">The frame the depth pass drew, or <see cref="ShadowFrame.None"/>.</param>
     /// <param name="shadowTexture">The depth texture, or zero when the pass was skipped.</param>
+
+    public void Render(
+        IEnumerable<GameObject> gameObjects,
+        IEnumerable<Light> lights,
+        Matrix4 view,
+        Matrix4 projection,
+        ShadowFrame shadows,
+        int shadowTexture = 0,
+        int localShadowTexture = 0,
+        IResourceManager? resourceManager = null,
+        ViewCuller? culler = null) =>
+        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler);
+
+    internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton) =>
+        MeshData.GetOrCreateSkinnedData(renderer, skeleton);
+
+    internal OpenGLMeshRendererData GetOrCreateBackendData(MeshRenderer mr) =>
+        MeshData.GetOrCreateBackendData(mr);
 
     public void Dispose()
     {

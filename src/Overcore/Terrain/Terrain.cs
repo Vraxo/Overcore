@@ -23,24 +23,37 @@ namespace Overcore.Terrain;
 /// ticking callback of its own.
 /// </para>
 /// </remarks>
-public sealed partial class Terrain : Component
+public sealed class Terrain : Component
 {
-    private readonly List<GameObject> _chunks = [];
-    private readonly List<TerrainMeshChunk> _chunkMeshes = [];
-    private readonly List<int> _columnSampleStarts = [];
-    private readonly List<int> _rowSampleStarts = [];
-    private readonly List<int> _columnCells = [];
-    private readonly List<int> _rowCells = [];
+    internal readonly List<GameObject> _chunks = [];
+    internal readonly List<TerrainMeshChunk> _chunkMeshes = [];
+    internal readonly List<int> _columnSampleStarts = [];
+    internal readonly List<int> _rowSampleStarts = [];
+    internal readonly List<int> _columnCells = [];
+    internal readonly List<int> _rowCells = [];
 
-    private TerrainData? _data;
-    private float _chunkSize = 64f;
-    private bool _generateCollider = true;
-    private bool _castShadows = true;
-    private int _chunkLayer;
-    private int _builtRevision = -1;
-    private bool _built;
-    private Matrix4x4 _lastWorldMatrix = Matrix4x4.Identity;
-    private bool _hasWorldMatrix;
+    internal TerrainData? _data;
+    internal float _chunkSize = 64f;
+    internal bool _generateCollider = true;
+    internal bool _castShadows = true;
+    internal int _chunkLayer;
+    internal int _builtRevision = -1;
+    internal bool _built;
+    internal Matrix4x4 _lastWorldMatrix = Matrix4x4.Identity;
+    internal bool _hasWorldMatrix;
+
+    internal TerrainChunkManager ChunkManager { get; }
+    internal TerrainSampler Sampler { get; }
+    internal TerrainRuntimeBridge RuntimeBridge { get; }
+    internal TerrainTransformSync TransformSync { get; }
+
+    public Terrain()
+    {
+        ChunkManager = new TerrainChunkManager(this);
+        Sampler = new TerrainSampler(this);
+        RuntimeBridge = new TerrainRuntimeBridge(this);
+        TransformSync = new TerrainTransformSync(this);
+    }
 
     /// <summary>The heightfield this terrain draws and collides with.</summary>
     public TerrainData? TerrainData
@@ -104,7 +117,7 @@ public sealed partial class Terrain : Component
             }
 
             _castShadows = value;
-            ApplyChunkSettings();
+            ChunkManager.ApplyChunkSettings();
         }
     }
 
@@ -143,10 +156,10 @@ public sealed partial class Terrain : Component
     }
 
     /// <summary>Number of generated chunks along X.</summary>
-    public int ChunkCountX { get; private set; }
+    public int ChunkCountX { get; internal set; }
 
     /// <summary>Number of generated chunks along Z.</summary>
-    public int ChunkCountZ { get; private set; }
+    public int ChunkCountZ { get; internal set; }
 
     /// <summary>The terrain's world-space bounds, including its full vertical range.</summary>
     public BoundingBox WorldBounds
@@ -159,7 +172,7 @@ public sealed partial class Terrain : Component
                 return new BoundingBox { Min = position, Max = position };
             }
 
-            return TransformBounds(_data.LocalBounds, Transform.GetModelMatrix());
+            return TerrainTransformSync.TransformBounds(_data.LocalBounds, Transform.GetModelMatrix());
         }
     }
 
@@ -182,19 +195,19 @@ public sealed partial class Terrain : Component
     {
         EnsureBuilt();
         TerrainRuntime.Register(this);
-        SetChunksActive(true);
+        ChunkManager.SetChunksActive(true);
         TerrainRuntime.InvalidateRenderObjects();
     }
     public override void OnDisable()
     {
-        SetChunksActive(false);
+        ChunkManager.SetChunksActive(false);
         TerrainRuntime.Unregister(this);
         TerrainRuntime.InvalidateRenderObjects();
     }
     public override void OnDestroy()
     {
         TerrainRuntime.Unregister(this);
-        DestroyChunks();
+        ChunkManager.DestroyChunks();
         TerrainRuntime.InvalidateRenderObjects();
     }
     internal override void OnInstantiated()
@@ -223,7 +236,7 @@ public sealed partial class Terrain : Component
         EnsureBuilt();
     }
 
-    private void Invalidate()
+    internal void Invalidate()
     {
         _built = false;
         if (GameObject is not null && HasAwoken && !IsDestroyed)
@@ -231,7 +244,7 @@ public sealed partial class Terrain : Component
             EnsureBuilt();
         }
     }
-    private void EnsureBuilt()
+    internal void EnsureBuilt()
     {
         if (GameObject is null || IsDestroyed)
         {
@@ -242,15 +255,15 @@ public sealed partial class Terrain : Component
         {
             if (_chunks.Count > 0)
             {
-                DestroyChunks();
+                ChunkManager.DestroyChunks();
             }
 
             return;
         }
 
-        if (!_built || _builtRevision != _data.Revision || !ChunksAreAlive())
+        if (!_built || _builtRevision != _data.Revision || !ChunkManager.ChunksAreAlive())
         {
-            BuildChunks();
+            ChunkManager.BuildChunks();
         }
     }
     /// <summary>Rebuilds dirty source data and keeps generated chunk transforms aligned with the terrain.</summary>
@@ -265,15 +278,15 @@ public sealed partial class Terrain : Component
         {
             if (_chunks.Count > 0)
             {
-                DestroyChunks();
+                ChunkManager.DestroyChunks();
             }
 
             return;
         }
 
-        if (!_built || _builtRevision != _data.Revision || !ChunksAreAlive())
+        if (!_built || _builtRevision != _data.Revision || !ChunkManager.ChunksAreAlive())
         {
-            BuildChunks();
+            ChunkManager.BuildChunks();
             return;
         }
 
@@ -282,13 +295,13 @@ public sealed partial class Terrain : Component
         {
             if (_chunks.Any(chunk => chunk.ActiveSelf))
             {
-                SetChunksActive(false);
+                ChunkManager.SetChunksActive(false);
                 activeChanged = true;
             }
         }
         else if (_chunks.Any(chunk => !chunk.ActiveSelf))
         {
-            SetChunksActive(true);
+            ChunkManager.SetChunksActive(true);
             activeChanged = true;
         }
 
@@ -297,7 +310,39 @@ public sealed partial class Terrain : Component
             TerrainRuntime.InvalidateRenderObjects();
         }
 
-        SyncWorldTransform();
+        TransformSync.SyncWorldTransform();
         TerrainRuntime.SyncPhysics();
     }
+
+    // ---- Query facade -----------------------------------------------------------------------------------------
+
+    /// <summary>Samples the terrain height at a world-space XZ position.</summary>
+    public float GetHeight(Vector3 worldPosition) => Sampler.GetHeight(worldPosition);
+
+    /// <summary>Samples the terrain height at a world-space XZ position.</summary>
+    public float GetHeight(float worldX, float worldZ) => Sampler.GetHeight(worldX, worldZ);
+
+    /// <summary>Samples the terrain's outward normal at a world-space XZ position.</summary>
+    public Vector3 GetNormal(Vector3 worldPosition) => Sampler.GetNormal(worldPosition);
+
+    /// <summary>True when the given world-space XZ point is inside the terrain footprint.</summary>
+    public bool Contains(float worldX, float worldZ) => Sampler.Contains(worldX, worldZ);
+
+    /// <summary>True when the given world-space XZ point is inside the terrain footprint.</summary>
+    public bool Contains(Vector3 worldPosition) => Sampler.Contains(worldPosition);
+
+    /// <summary>Returns the chunk at the given chunk coordinates, or null when out of range.</summary>
+    public TerrainMeshChunk? GetChunk(int x, int z) => Sampler.GetChunk(x, z);
+
+    /// <summary>Returns the chunk under a world-space point, or null when outside the terrain.</summary>
+    public TerrainMeshChunk? GetChunkAt(Vector3 worldPosition) => Sampler.GetChunkAt(worldPosition);
+
+    // ---- Runtime bridge facade --------------------------------------------------------------------------------
+
+    internal bool OwnsChunk(GameObject chunk) => RuntimeBridge.OwnsChunk(chunk);
+    internal void AppendRenderObjects(List<GameObject> destination) => RuntimeBridge.AppendRenderObjects(destination);
+    internal void EnsureRuntimePresence() => RuntimeBridge.EnsureRuntimePresence();
+    internal void SuspendForSceneChange() => RuntimeBridge.SuspendForSceneChange();
+    internal void SyncPhysicsRegistration(PhysicsSystem? world, bool physicsEnabled) => RuntimeBridge.SyncPhysicsRegistration(world, physicsEnabled);
+    internal void DestroyGeneratedChunks() => ChunkManager.DestroyGeneratedChunks();
 }
