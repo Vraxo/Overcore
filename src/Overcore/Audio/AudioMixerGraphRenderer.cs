@@ -13,8 +13,8 @@ internal sealed class AudioMixerGraphRenderer
     public (int Active, int Virtual) GetVoiceCounts(AudioMixerGroup group) =>
         _groupVoiceCounts.GetValueOrDefault(group);
 
-    public void SetVoiceCounts(AudioMixerGroup group, int active, int virtual) =>
-        _groupVoiceCounts[group] = (active, virtual);
+    public void SetVoiceCounts(AudioMixerGroup group, int activeVoices, int virtualVoices) =>
+        _groupVoiceCounts[group] = (activeVoices, virtualVoices);
 
     /// <summary>Clears every group buffer and voice counter for a new block.</summary>
     public void BeginBlock(IReadOnlyList<AudioMixer> mixers, int samples)

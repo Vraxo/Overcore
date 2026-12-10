@@ -240,6 +240,7 @@ internal sealed class PhysicsEventDispatcher
     private static void ReportCallbackFailure(Script script, CollisionPhase phase, Exception exception) =>
         Logger.Error(
             $"[Physics] {script.GetType().Name}.{phase} threw on " +
+            $"'{script.GameObject?.Name}': {exception.Message}");
 
     private Vector3 VelocityOf(Collider collider) => collider.AttachedRigidBody?.GetVelocity() ?? Vector3.Zero;
 
