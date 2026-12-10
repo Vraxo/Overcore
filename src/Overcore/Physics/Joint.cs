@@ -137,14 +137,11 @@ public abstract class Joint : Script
     [HideInInspector]
     public bool IsAttached => _attached;
 
-    private readonly List<(ConstraintHandle Handle, ImpulseShape Shape)> _constraints = [];
+    private readonly JointSolverBinding _binding = new();
     private readonly JointCollisionFilter _filter = new();
 
     private PhysicsSystem? _physics;
     private RigidBody? _ownBody;
-    private BodyHandle _handleA;
-    private BodyHandle _handleB;
-    private BodyHandle? _proxyHandle;
     private bool _attached;
     private int _geometryHash;
     private int _dynamicsHash;
@@ -169,8 +166,8 @@ public abstract class Joint : Script
             return false;
         }
 
-        a = _physics.Simulation.Bodies.GetBodyReference(_handleA);
-        b = _physics.Simulation.Bodies.GetBodyReference(_handleB);
+        a = _physics.Simulation.Bodies.GetBodyReference(_binding.A);
+        b = _physics.Simulation.Bodies.GetBodyReference(_binding.B);
         return a.Exists && b.Exists;
     }
 
@@ -267,23 +264,23 @@ public abstract class Joint : Script
         if (needsProxy)
         {
             // EnsureProxy also re-poses an existing proxy, so a static anchor's proxy follows its body every step.
-            EnsureProxy(proxyPose);
-            connectedHandle = _proxyHandle!.Value;
+            _binding.EnsureProxy(_physics.Simulation, proxyPose);
+            connectedHandle = _binding.Proxy!.Value;
         }
-        else if (_proxyHandle is { } staleProxy)
+        else if (_binding.Proxy is not null)
         {
-            RemoveProxy(staleProxy);
+            _binding.RemoveProxy(_physics.Simulation);
         }
 
         int geometryHash = ComputeGeometryHash(ownHandle, connectedHandle);
-        if (!_attached || geometryHash != _geometryHash || ConstraintsWereRemoved())
+        if (!_attached || geometryHash != _geometryHash || _binding.ConstraintsWereRemoved(_physics.Simulation))
         {
-            RemoveConstraints();
+            _binding.RemoveConstraints(_physics.Simulation);
             Frame frame = BuildFrame(ownHandle, connectedHandle);
             ComputeGeometry(frame);
-            BuildConstraints(_physics.Simulation, ownHandle, connectedHandle, _constraints);
-            _handleA = ownHandle;
-            _handleB = connectedHandle;
+            BuildConstraints(_physics.Simulation, ownHandle, connectedHandle, _binding.Constraints);
+            _binding.A = ownHandle;
+            _binding.B = connectedHandle;
             _geometryHash = geometryHash;
             _dynamicsHash = DynamicsHash();
 
@@ -302,8 +299,8 @@ public abstract class Joint : Script
         int dynamicsHash = DynamicsHash();
         if (dynamicsHash != _dynamicsHash)
         {
-            RemoveConstraints();
-            BuildConstraints(_physics.Simulation, _handleA, _handleB, _constraints);
+            _binding.RemoveConstraints(_physics.Simulation);
+            BuildConstraints(_physics.Simulation, _binding.A, _binding.B, _binding.Constraints);
             _dynamicsHash = dynamicsHash;
         }
     }
@@ -346,10 +343,9 @@ public abstract class Joint : Script
     internal override void OnInstantiated()
     {
         base.OnInstantiated();
-        _constraints.Clear();
+        _binding.Clear();
         _physics = null;
         _ownBody = null;
-        _proxyHandle = null;
         _attached = false;
         _connectedAnchorConfigured = false;
         _warnedNoBody = false;
@@ -372,7 +368,7 @@ public abstract class Joint : Script
             return;
         }
 
-        (CurrentForce, CurrentTorque) = JointBreakMonitor.Evaluate(_physics.Simulation, _constraints, step);
+        (CurrentForce, CurrentTorque) = JointBreakMonitor.Evaluate(_physics.Simulation, _binding.Constraints, step);
 
         if (CurrentForce > BreakForce || CurrentTorque > BreakTorque)
         {
@@ -454,43 +450,6 @@ public abstract class Joint : Script
         return false;
     }
 
-    private void EnsureProxy(RigidPose pose)
-    {
-        if (_physics is null)
-        {
-            return;
-        }
-
-        if (_proxyHandle is { } existing)
-        {
-            BodyReference body = _physics.Simulation.Bodies.GetBodyReference(existing);
-            if (body.Exists)
-            {
-                body.Pose = pose;
-                return;
-            }
-
-            _proxyHandle = null;
-        }
-
-        // A kinematic body with no shape: infinite mass, no collisions, just an anchor to constrain against.
-        BodyDescription description = BodyDescription.CreateKinematic(
-            pose,
-            new CollidableDescription(default, 0.1f),
-            new BodyActivityDescription(0.01f));
-        _proxyHandle = _physics.Simulation.Bodies.Add(description);
-    }
-
-    private void RemoveProxy(BodyHandle proxy)
-    {
-        if (_physics is not null && _physics.Simulation.Bodies.BodyExists(proxy))
-        {
-            _physics.Simulation.Bodies.Remove(proxy);
-        }
-
-        _proxyHandle = null;
-    }
-
     private Frame BuildFrame(BodyHandle a, BodyHandle b)
     {
         Simulation simulation = _physics!.Simulation;
@@ -537,45 +496,6 @@ public abstract class Joint : Script
         return hash.ToHashCode();
     }
 
-    /// <summary>
-    /// True when the solver has dropped one of the joint's constraints. Bepu removes a body's constraints when the
-    /// body is removed, and a rebuilt body can reuse the same handle value — so the geometry hash alone would not
-    /// notice. Detecting the missing constraint lets the joint re-attach instead of staying silently broken.
-    /// </summary>
-    private bool ConstraintsWereRemoved()
-    {
-        if (_physics is null)
-        {
-            return false;
-        }
-
-        foreach ((ConstraintHandle handle, _) in _constraints)
-        {
-            if (!_physics.Simulation.Solver.ConstraintExists(handle))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private void RemoveConstraints()
-    {
-        if (_physics is not null)
-        {
-            foreach ((ConstraintHandle handle, _) in _constraints)
-            {
-                if (_physics.Simulation.Solver.ConstraintExists(handle))
-                {
-                    _physics.Simulation.Solver.Remove(handle);
-                }
-            }
-        }
-
-        _constraints.Clear();
-    }
-
     private void Detach()
     {
         if (_physics is not null)
@@ -583,13 +503,8 @@ public abstract class Joint : Script
             _physics.AfterFixedStep -= OnAfterStep;
         }
 
-        RemoveConstraints();
-
-        if (_proxyHandle is { } proxy)
-        {
-            RemoveProxy(proxy);
-        }
-
+        _binding.RemoveConstraints(_physics?.Simulation);
+        _binding.RemoveProxy(_physics?.Simulation);
         _filter.Unregister(_physics);
         _attached = false;
         CurrentForce = 0.0f;
