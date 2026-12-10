@@ -40,7 +40,7 @@ internal sealed class EditorSessionInput
             Input.MousePosition,
             new Vector2(width, height));
 
-        ObjectPicked?.Invoke(picked?.Id);
+        _session.EditingService.RaiseObjectPicked(picked?.Id);
     }
 
     /// <summary>

@@ -58,7 +58,7 @@ internal sealed class EditorSessionScene
         global::Overcore.InputSystem.InputSystem.Default.SetGameInputEnabled(false);
         _session._rendererInfo = EditorSessionFrame.DescribeRenderer();
 
-        ResourceManager.LoadInitialAssets();
+        _session.ResourceManager.LoadInitialAssets();
 
         (Scene scene, string? notice) = OpenRequestedScene();
         _session._sceneNotice = notice;
@@ -79,12 +79,12 @@ internal sealed class EditorSessionScene
     {
         if (_session._scene.IsJointsDemo)
         {
-            return (new Scene(string.Empty, Overcore.Components.JointDemoScene.Create(ResourceManager)), null);
+            return (new Scene(string.Empty, Overcore.Components.JointDemoScene.Create(_session.ResourceManager)), null);
         }
 
         if (_session._scene.ProjectRoot is null || string.IsNullOrEmpty(_session._scene.ScenePath))
         {
-            return (DemoScene.Create(ResourceManager), null);
+            return (DemoScene.Create(_session.ResourceManager), null);
         }
 
         // The notices name the file rather than the project: it is the file's contents being explained.
@@ -105,7 +105,7 @@ internal sealed class EditorSessionScene
             {
                 Logger.Warning($"[web-editor] '{_session._scene.ScenePath}' {failure}; showing the demo scene.");
 
-                return (DemoScene.Create(ResourceManager),
+                return (DemoScene.Create(_session.ResourceManager),
                     $"{fileName} {failure}, so the demo scene is open instead.");
             }
         }
@@ -114,7 +114,7 @@ internal sealed class EditorSessionScene
             Logger.Error(
                 $"[web-editor] Could not open '{_session._scene.ScenePath}': {exception.Message}; showing the demo scene.");
 
-            return (DemoScene.Create(ResourceManager),
+            return (DemoScene.Create(_session.ResourceManager),
                 $"{fileName} could not be opened, so the demo scene is showing.");
         }
 
@@ -159,7 +159,7 @@ internal sealed class EditorSessionScene
             ProjectFiles.Initialize(projectRoot);
         }
 
-        List<GameObject> objects = SceneLoader.LoadScene(path);
+        List<GameObject> objects = _session.SceneLoader.LoadScene(path);
 
         // An empty scene and a file that is not a scene both load as no objects, and they are not the same
         // thing: the first is a project with nothing in it yet, the second is a broken start scene.

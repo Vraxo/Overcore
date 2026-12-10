@@ -148,7 +148,7 @@ public sealed class AudioMixerTests
         AudioMixerSnapshot def = mixer.FindSnapshot("Default")!;
         AudioMixerSnapshot paused = mixer.FindSnapshot("Paused")!; // Music = -12 dB
 
-        mixer.TransitionToSnapshots([def, paused], [0.5f, 0.5f], timeToReach: 0f);
+        mixer.TransitionToSnapshots([(def, 0.5f), (paused, 0.5f)], timeToReach: 0f);
         music.VolumeDb.Should().BeApproximately(-6f, 0.01f);
 
         // Timed ramp from -6 dB to -12 dB over 1.0s.

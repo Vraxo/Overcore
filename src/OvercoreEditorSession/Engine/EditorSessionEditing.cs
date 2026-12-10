@@ -25,6 +25,11 @@ internal sealed class EditorSessionEditing
     /// </summary>
     public event Action<Guid?>? ObjectPicked;
     /// <summary>
+    /// Raises <see cref="ObjectPicked"/>. The input service knows when a pick happened; only this class —
+    /// which owns the event — can raise it, because C# events fire from their declaring type alone.
+    /// </summary>
+    internal void RaiseObjectPicked(Guid? id) => ObjectPicked?.Invoke(id);
+    /// <summary>
     /// Renderer, vendor and GL version of the context in use, captured once it is current. Null until the
     /// first frame; it is the quickest proof that the driver gave us the GL 3.3+ context the shaders need.
     /// </summary>

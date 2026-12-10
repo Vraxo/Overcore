@@ -154,7 +154,7 @@ internal sealed class EditorSessionScripts
         foreach (Type type in result.ScriptTypes)
         {
             // The name the scene file carries: the class name, exactly as the ImGui editor registers it.
-            SceneLoader.RegisterComponentFactory(type.Name, _ => (Component)Activator.CreateInstance(type)!);
+            _session.SceneLoader.RegisterComponentFactory(type.Name, _ => (Component)Activator.CreateInstance(type)!);
             _session._scriptTypes.Add(type);
         }
 

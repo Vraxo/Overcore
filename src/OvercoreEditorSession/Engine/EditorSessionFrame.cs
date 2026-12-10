@@ -80,7 +80,7 @@ internal sealed class EditorSessionFrame
 
         // The prefab assets' values ride along in the snapshot, so the inspector can show what has drifted
         // from its source without ever reading a file on the UI thread.
-        _session._prefabSources ??= new PrefabSourceIndex(SceneLoader.LoadPrefab, _session._scene.ProjectRoot);
+        _session._prefabSources ??= new PrefabSourceIndex(_session.SceneLoader.LoadPrefab, _session._scene.ProjectRoot);
 
         // The selected data asset rides along the same way: its values are read here, on the thread that
         // owns the instance the edit commands write into, so the inspector never reflects over it.
