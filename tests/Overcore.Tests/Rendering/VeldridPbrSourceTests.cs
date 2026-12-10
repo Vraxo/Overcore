@@ -18,7 +18,7 @@ public class VeldridPbrSourceTests
     [Fact]
     public void VeldridSceneShaderSamplesEveryPbrMapAndUvSet()
     {
-        string source = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
+        string source = RendererUnit.Veldrid(RepositoryRoot());
         source.Should().Contain("layout(location = 4) in vec2 TexCoord1;");
         source.Should().Contain("layout(set = 1, binding = 8) uniform texture2D EmissiveTexture;");
         source.Should().Contain("layout(set = 1, binding = 10) uniform texture2D LightmapTexture;");
@@ -60,7 +60,7 @@ public class VeldridPbrSourceTests
         source.Should().Contain("BlendShapes.MorphPosition(source.Position, _mesh.MorphTargets");
         source.Should().Contain("commandList.UpdateBuffer(VertexBuffer, 0, _drawnVertices)");
         source.Should().Contain("commandList.UpdateBuffer(VertexBuffer, 0, _sourceVertices)");
-        string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
+        string scene = RendererUnit.Veldrid(RepositoryRoot());
         scene.Should().Contain("data.UpdateBlendShapes(commandList, skinnedMesh)");
         scene.Should().Contain("data.UpdatePalette(skinnedMesh!.Skeleton!");
     }
@@ -83,7 +83,7 @@ public class VeldridPbrSourceTests
         openglShadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler)");
         openglShadow.Should().Contain("ShadowCasters.IsVisibleToLight(gameObject, light)");
 
-        string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
+        string scene = RendererUnit.Veldrid(RepositoryRoot());
         scene.Should().Contain("float CascadeVisibility(int cascade");
         scene.Should().Contain("ShadowFilter.z");
         scene.Should().Contain("AlphaSettings.y < 0.5");
@@ -103,7 +103,7 @@ public class VeldridPbrSourceTests
     [Fact]
     public void VeldridReflectionProbeBindingsBlendGlobalIblAndBoxProjectSpecularSamples()
     {
-        string scene = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "SceneRenderer.cs"));
+        string scene = RendererUnit.Veldrid(RepositoryRoot());
         scene.Should().Contain("GlobalIrradianceTexture");
         scene.Should().Contain("GlobalPrefilteredEnvironment");
         scene.Should().Contain("EnvironmentProbeBinding");

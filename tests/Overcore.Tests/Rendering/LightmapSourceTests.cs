@@ -17,7 +17,7 @@ public class LightmapSourceTests
     {
         string root = RepositoryRoot();
         string shader = File.ReadAllText(Path.Combine(root, "src", "OvercoreEditor", "EditorResources", "Shaders", "scene.frag"));
-        string renderer = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs"));
+        string renderer = RendererUnit.OpenGl(root);
         shader.Should().Contain("uniform sampler2D uLightmap;")
             .And.Contain("texture(uLightmap, fsin_RawTexCoord1).rgb")
             .And.Contain("base.rgb * bakedDiffuse + bakedEmission")
@@ -33,7 +33,7 @@ public class LightmapSourceTests
     public void VeldridShaderAndTextureLayoutCarryLightmapBindingAndState()
     {
         string root = RepositoryRoot();
-        string renderer = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "SceneRenderer.cs"));
+        string renderer = RendererUnit.Veldrid(root);
         string resources = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "VeldridMeshRendererData.cs"));
         renderer.Should().Contain("LightmapTexture").And.Contain("LightmapSampler").And.Contain("LightmapSettings.x > 0.5")
             .And.Contain("mixedLightmap && packedIntensity < 0.0");

@@ -43,7 +43,7 @@ public class OpenGLMorphSourceTests
     {
         // The scene pass, its transparent branch and the shadow pass all run the morph upload before drawing, and
         // the static passes skip only meshes that HAVE a skeleton — a morph-only mesh draws and casts shadows.
-        string scene = Read("src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs");
+        string scene = RendererUnit.OpenGl(RepositoryRoot());
         scene.Should().Contain("data.UpdateBlendShapes(go.GetComponent<SkinnedMesh>())");
         scene.Should().Contain("data.UpdateBlendShapes(skinned);");
         scene.Should().Contain("skinnedData.UpdateBlendShapes(morphSource);");
