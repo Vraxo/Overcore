@@ -102,7 +102,7 @@ public abstract class Joint : Script
             }
 
             field = value;
-            RefreshCollisionFilter();
+            _filter.Refresh(_physics, _attached, EnableCollision, GameObject, ConnectedBody);
         }
     }
 
@@ -138,6 +138,7 @@ public abstract class Joint : Script
     public bool IsAttached => _attached;
 
     private readonly List<(ConstraintHandle Handle, ImpulseShape Shape)> _constraints = [];
+    private readonly JointCollisionFilter _filter = new();
 
     private PhysicsSystem? _physics;
     private RigidBody? _ownBody;
@@ -151,9 +152,6 @@ public abstract class Joint : Script
     private bool _warnedNoBody;
     private bool _warnedStaticBody;
     private bool _warnedConnectedBody;
-    private bool _filterRegistered;
-    private Collider? _filterA;
-    private Collider? _filterB;
 
     /// <summary>The stiff, critically damped spring the rigid constraint parts use — see <c>docs/joints.md</c> §6.</summary>
     protected static SpringSettings RigidSpring => new(30.0f, 1.0f);
@@ -296,7 +294,7 @@ public abstract class Joint : Script
             }
 
             _attached = true;
-            RefreshCollisionFilter();
+            _filter.Refresh(_physics, _attached, EnableCollision, GameObject, ConnectedBody);
             return;
         }
 
@@ -357,9 +355,7 @@ public abstract class Joint : Script
         _warnedNoBody = false;
         _warnedStaticBody = false;
         _warnedConnectedBody = false;
-        _filterRegistered = false;
-        _filterA = null;
-        _filterB = null;
+        _filter.Reset();
         CurrentForce = 0.0f;
         CurrentTorque = 0.0f;
         IsBroken = false;
@@ -376,25 +372,7 @@ public abstract class Joint : Script
             return;
         }
 
-        float linearSquared = 0.0f;
-        float angularSquared = 0.0f;
-        ImpulseCollector collector = new();
-
-        foreach ((ConstraintHandle handle, ImpulseShape shape) in _constraints)
-        {
-            if (!_physics.Simulation.Solver.ConstraintExists(handle))
-            {
-                continue;
-            }
-
-            collector.Count = 0;
-            _physics.Simulation.Solver.EnumerateAccumulatedImpulses(handle, ref collector);
-            AccumulateImpulses(shape, in collector, ref linearSquared, ref angularSquared);
-        }
-
-        float inverseStep = 1.0f / step;
-        CurrentForce = MathF.Sqrt(linearSquared) * inverseStep;
-        CurrentTorque = MathF.Sqrt(angularSquared) * inverseStep;
+        (CurrentForce, CurrentTorque) = JointBreakMonitor.Evaluate(_physics.Simulation, _constraints, step);
 
         if (CurrentForce > BreakForce || CurrentTorque > BreakTorque)
         {
@@ -612,190 +590,10 @@ public abstract class Joint : Script
             RemoveProxy(proxy);
         }
 
-        UnregisterCollisionFilter();
+        _filter.Unregister(_physics);
         _attached = false;
         CurrentForce = 0.0f;
         CurrentTorque = 0.0f;
     }
 
-    private void RefreshCollisionFilter()
-    {
-        UnregisterCollisionFilter();
-
-        if (EnableCollision || !_attached || _physics is null || GameObject is null || ConnectedBody is null)
-        {
-            return;
-        }
-
-        Collider? a = GameObject.GetComponent<Collider>();
-        Collider? b = ConnectedBody.GameObject?.GetComponent<Collider>();
-        if (a is null || b is null || ReferenceEquals(a, b))
-        {
-            return;
-        }
-
-        _physics.BlockCollisionPair(a, b);
-        _filterA = a;
-        _filterB = b;
-        _filterRegistered = true;
-    }
-
-    private void UnregisterCollisionFilter()
-    {
-        if (_filterRegistered && _physics is not null && _filterA is not null && _filterB is not null)
-        {
-            _physics.UnblockCollisionPair(_filterA, _filterB);
-        }
-
-        _filterRegistered = false;
-        _filterA = null;
-        _filterB = null;
-    }
-
-    /// <summary>Splits a constraint's accumulated impulses into linear and angular squared magnitudes by layout.</summary>
-    private static void AccumulateImpulses(ImpulseShape shape, in ImpulseCollector c, ref float linear, ref float angular)
-    {
-        switch (shape)
-        {
-            case ImpulseShape.Weld:
-                // Orientation (angular) first, then offset (linear).
-                angular += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                linear += c.V3 * c.V3 + c.V4 * c.V4 + c.V5 * c.V5;
-                break;
-
-            case ImpulseShape.Hinge:
-                // Ball socket (linear) first, then hinge (angular).
-                linear += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                angular += c.V3 * c.V3 + c.V4 * c.V4;
-                break;
-
-            case ImpulseShape.BallSocket:
-                linear += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                break;
-
-            case ImpulseShape.Twist:
-            case ImpulseShape.Swing:
-                angular += c.V0 * c.V0;
-                break;
-
-            case ImpulseShape.Distance:
-                linear += c.V0 * c.V0;
-                break;
-
-            case ImpulseShape.AngularServo:
-                angular += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Converts a world direction into a body-local direction, and a world point into a body-local offset. The
-    /// body frame, not the transform origin, is what the solver constrains — see <c>docs/joints.md</c> §1.1.
-    /// </summary>
-    protected static Vector3 ToLocalDirection(Vector3 world, Quaternion bodyRotation) =>
-        Vector3.Transform(world, Quaternion.Conjugate(bodyRotation));
-
-    /// <summary>A unit axis, falling back when the author left it zero so the solver never sees a NaN direction.</summary>
-    protected static Vector3 SafeAxis(Vector3 axis, Vector3 fallback) =>
-        axis.LengthSquared() > 1.0e-8f ? Vector3.Normalize(axis) : fallback;
-
-    /// <summary>
-    /// A rotation whose Z axis is <paramref name="z"/> — Bepu's twist basis convention (X = 0°, Y = 90°, Z = twist).
-    /// Built from one shared world basis on both sides so the measured twist is zero at rest.
-    /// </summary>
-    protected static Quaternion BasisFromZ(Vector3 z)
-    {
-        z = Vector3.Normalize(z);
-        float dot = Vector3.Dot(Vector3.UnitZ, z);
-        if (dot > 0.999999f)
-        {
-            return Quaternion.Identity;
-        }
-
-        if (dot < -0.999999f)
-        {
-            return Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI);
-        }
-
-        Vector3 axis = Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, z));
-        return Quaternion.CreateFromAxisAngle(axis, MathF.Acos(Math.Clamp(dot, -1.0f, 1.0f)));
-    }
-
-    /// <summary>
-    /// The signed twist angle between two bodies' bases, replicating Bepu's <c>TwistServo</c> measurement so a
-    /// hinge's <c>Angle</c> readout matches what the solver enforces. Right-hand positive around the twist axis.
-    /// </summary>
-    protected static float TwistAngle(Quaternion rotationA, Quaternion rotationB, Quaternion basisA, Quaternion basisB)
-    {
-        Quaternion worldA = rotationA * basisA;
-        Quaternion worldB = rotationB * basisB;
-
-        Vector3 ax = Vector3.Transform(Vector3.UnitX, worldA);
-        Vector3 ay = Vector3.Transform(Vector3.UnitY, worldA);
-        Vector3 az = Vector3.Transform(Vector3.UnitZ, worldA);
-        Vector3 bx = Vector3.Transform(Vector3.UnitX, worldB);
-        Vector3 bz = Vector3.Transform(Vector3.UnitZ, worldB);
-
-        Quaternion align = RotationBetween(bz, az);
-        Vector3 alignedBx = Vector3.Transform(bx, align);
-
-        float x = Vector3.Dot(alignedBx, ax);
-        float y = Vector3.Dot(alignedBx, ay);
-        float absolute = MathF.Acos(Math.Clamp(x, -1.0f, 1.0f));
-        return y < 0.0f ? -absolute : absolute;
-    }
-
-    /// <summary>The shortest-arc rotation taking one unit vector to another, Bepu's aligning rotation.</summary>
-    private static Quaternion RotationBetween(Vector3 from, Vector3 to)
-    {
-        float dot = Vector3.Dot(from, to);
-        if (dot > 0.999999f)
-        {
-            return Quaternion.Identity;
-        }
-
-        if (dot < -0.999999f)
-        {
-            Vector3 perpendicular = Vector3.Cross(from, Vector3.UnitX);
-            if (perpendicular.LengthSquared() < 1.0e-6f)
-            {
-                perpendicular = Vector3.Cross(from, Vector3.UnitY);
-            }
-
-            return Quaternion.CreateFromAxisAngle(Vector3.Normalize(perpendicular), MathF.PI);
-        }
-
-        Vector3 axis = Vector3.Normalize(Vector3.Cross(from, to));
-        return Quaternion.CreateFromAxisAngle(axis, MathF.Acos(Math.Clamp(dot, -1.0f, 1.0f)));
-    }
-
-    /// <summary>
-    /// Collects a constraint's accumulated impulses, one float per degree of freedom, without allocating. The
-    /// widest constraint (Weld) has six.
-    /// </summary>
-    private struct ImpulseCollector : IForEach<float>
-    {
-        public float V0;
-        public float V1;
-        public float V2;
-        public float V3;
-        public float V4;
-        public float V5;
-        public int Count;
-
-        public void LoopBody(float item)
-        {
-            switch (Count)
-            {
-                case 0: V0 = item; break;
-                case 1: V1 = item; break;
-                case 2: V2 = item; break;
-                case 3: V3 = item; break;
-                case 4: V4 = item; break;
-                case 5: V5 = item; break;
-            }
-
-            Count++;
-        }
-    }
 }
