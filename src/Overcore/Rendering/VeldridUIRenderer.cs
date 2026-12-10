@@ -16,7 +16,7 @@ internal sealed class VeldridUIRenderer : IDisposable
     private const int MaxAlphaMasks = 8;
     private const int RoundedMaskUniformFloatCount = MaxRoundedMasks * 8 + 4;
 
-    private readonly record struct Vertex(Vector2 Position, Vector2 UV, Vector4 Color, Vector2 ScreenPosition);
+    internal readonly record struct Vertex(Vector2 Position, Vector2 UV, Vector4 Color, Vector2 ScreenPosition);
 
     private sealed class Batch(ITexture texture, RectF? clipRect, IReadOnlyList<RoundedRectClip>? roundedClips)
     {
@@ -30,6 +30,7 @@ internal sealed class VeldridUIRenderer : IDisposable
     private readonly IResourceManager _resources;
     private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private readonly VeldridFontAtlas _fontAtlas;
+    private readonly VeldridUITextRenderer _textRenderer;
     private readonly Dictionary<string, ITexture> _resolvedTextures = new(StringComparer.OrdinalIgnoreCase);
     private IReadOnlyList<UIElement>? _preparedElements;
     private ITexture? _whiteTexture;
@@ -52,6 +53,7 @@ internal sealed class VeldridUIRenderer : IDisposable
         _device = device;
         _resources = resources;
         _fontAtlas = new VeldridFontAtlas(device);
+        _textRenderer = new VeldridUITextRenderer(_fontAtlas);
         ResourceFactory factory = device.ResourceFactory;
         ResourceLayoutElementDescription[] layoutElements =
         [
@@ -201,7 +203,7 @@ internal sealed class VeldridUIRenderer : IDisposable
                 }
                 RectF textClip = element.ClipRect is { } inherited ? inherited.Intersect(element.Rect) : element.Rect;
                 Batch textBatch = GetBatch(batches, _fontAtlas.Texture, textClip, element.RoundedClips);
-                RectF? caretRect = AppendText(textBatch.Vertices, element, style, width, height, content, color, caret, singleLine);
+                RectF? caretRect = _textRenderer.AppendText(textBatch.Vertices, element, style, width, height, content, color, caret, singleLine);
                 if (caretRect is { } caretBounds)
                 {
                     Batch caretBatch = GetBatch(batches, GetWhiteTexture(), textClip, element.RoundedClips);
@@ -383,112 +385,6 @@ internal sealed class VeldridUIRenderer : IDisposable
         return batch;
     }
 
-    private RectF? AppendText(List<Vertex> vertices, UIElement element, Text text, int width, int height,
-        string? contentOverride, Vector3? colorOverride, int? caretIndex, bool forceSingleLine)
-    {
-        string content = contentOverride ?? text.Content;
-        if ((String.IsNullOrEmpty(content) && !caretIndex.HasValue) || !float.IsFinite(text.FontSize)
-            || text.FontSize <= 0f || !float.IsFinite(text.Alpha) || text.Alpha <= 0f)
-        {
-            return null;
-        }
-
-        float canvasScale = element.Canvas.GetScale(width, height);
-        float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontAtlas.GetFontPixelSize(text.FontName));
-        float characterSpacing = float.IsFinite(text.CharacterSpacing) ? text.CharacterSpacing * canvasScale : 0f;
-        float lineSpacing = float.IsFinite(text.LineSpacing) ? text.LineSpacing * canvasScale : 0f;
-        float lineAdvance = text.FontSize * canvasScale + lineSpacing;
-        IReadOnlyList<string> lines = text.Wrap && !forceSingleLine
-            ? TextLayout.Wrap(content, element.Rect.Width,
-                line => MeasureLine(line, text.FontName, glyphScale, characterSpacing, text.Direction))
-            : content.Replace("\r", String.Empty).Split('\n');
-        VisualTextLine[] visualLines = lines.Select(line => ArabicTextLayout.ShapeLine(line, text.Direction)).ToArray();
-        float[] lineWidths = visualLines.Select(line => MeasureLine(line, text.FontName, glyphScale, characterSpacing)).ToArray();
-        float blockHeight = lines.Count == 0 ? 0f : text.FontSize * canvasScale + (lines.Count - 1) * lineAdvance;
-        float verticalOffset = text.VerticalAlignment switch
-        {
-            VerticalTextAlignment.Middle => (element.Rect.Height - blockHeight) * 0.5f,
-            VerticalTextAlignment.Bottom => element.Rect.Height - blockHeight,
-            _ => 0f
-        };
-        Vector3 color = Vector3.Clamp(colorOverride ?? text.Color, Vector3.Zero, Vector3.One);
-        float alpha = Math.Clamp(text.Alpha, 0f, 1f);
-
-        for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
-        {
-            float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
-                text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
-            float cursorX = element.Rect.X + horizontalOffset;
-            float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance;
-            int visibleGlyphs = 0;
-            foreach (VisualTextCluster cluster in visualLines[lineIndex].Clusters)
-            foreach (Rune codepoint in cluster.Text.EnumerateRunes())
-            {
-                if (!_fontAtlas.TryGetGlyph(text.FontName, codepoint, out VeldridFontAtlas.Glyph glyph)) continue;
-                float x0 = cursorX + glyph.X0 * glyphScale;
-                float y0 = lineTop + glyph.Y0 * glyphScale;
-                float x1 = cursorX + glyph.X1 * glyphScale;
-                float y1 = lineTop + glyph.Y1 * glyphScale;
-                if (x1 > x0 && y1 > y0)
-                {
-                    AppendQuad(vertices, new RectF(x0, y0, x1 - x0, y1 - y0),
-                        glyph.U0, glyph.V0, glyph.U1, glyph.V1, width, height, new Vector4(color, alpha));
-                }
-                if (glyph.AdvanceX > 0f)
-                {
-                    if (visibleGlyphs++ > 0) cursorX += characterSpacing;
-                    cursorX += glyph.AdvanceX * glyphScale;
-                }
-            }
-        }
-
-        if (caretIndex is not { } requestedCaret || lines.Count == 0) return null;
-        int caret = Math.Clamp(requestedCaret, 0, lines[0].Length);
-        float caretOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[0],
-            text.HorizontalAlignment, visualLines[0].IsRightToLeft);
-        float visualCaretOffset = visualLines[0].GetCaretOffset(caret,
-            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-        float caretX = element.Rect.X + caretOffset + visualCaretOffset;
-        return new RectF(caretX, element.Rect.Y + verticalOffset, MathF.Max(1f, canvasScale), text.FontSize * canvasScale);
-    }
-
-    private float MeasureLine(string line, string? fontName, float glyphScale, float characterSpacing,
-        TextDirection direction = TextDirection.Auto) =>
-        MeasureLine(ArabicTextLayout.ShapeLine(line, direction), fontName, glyphScale, characterSpacing);
-
-    private float MeasureLine(VisualTextLine line, string? fontName, float glyphScale, float characterSpacing)
-    {
-        float width = 0f;
-        int visibleGlyphs = 0;
-        foreach (VisualTextCluster cluster in line.Clusters)
-        foreach (Rune codepoint in cluster.Text.EnumerateRunes())
-        {
-            if (_fontAtlas.TryGetGlyph(fontName, codepoint, out VeldridFontAtlas.Glyph glyph)
-                && glyph.AdvanceX > 0f)
-            {
-                width += glyph.AdvanceX * glyphScale;
-                visibleGlyphs++;
-            }
-        }
-        return width + Math.Max(0, visibleGlyphs - 1) * characterSpacing;
-    }
-
-    private float MeasureGlyphSequence(string text, string? fontName, float glyphScale, float characterSpacing)
-    {
-        float width = 0f;
-        int visibleGlyphs = 0;
-        foreach (Rune codepoint in text.EnumerateRunes())
-        {
-            if (_fontAtlas.TryGetGlyph(fontName, codepoint, out VeldridFontAtlas.Glyph glyph)
-                && glyph.AdvanceX > 0f)
-            {
-                if (visibleGlyphs++ > 0) width += characterSpacing;
-                width += glyph.AdvanceX * glyphScale;
-            }
-        }
-        return width;
-    }
-
     private static void AppendSlider(List<Vertex> vertices, RectF rect, Slider slider, int width, int height)
     {
         float handle = Math.Clamp(slider.HandleSize, 0f, MathF.Max(0f, MathF.Min(rect.Width, rect.Height)));
@@ -539,7 +435,7 @@ internal sealed class VeldridUIRenderer : IDisposable
     private static void AppendSolid(List<Vertex> vertices, RectF rect, int width, int height, Vector3 color) =>
         AppendQuad(vertices, rect, 0f, 1f, 1f, 0f, width, height, new Vector4(Vector3.Clamp(color, Vector3.Zero, Vector3.One), 1f));
 
-    private static void AppendQuad(List<Vertex> vertices, RectF rect, float u0, float v0, float u1, float v1,
+    internal static void AppendQuad(List<Vertex> vertices, RectF rect, float u0, float v0, float u1, float v1,
         int viewportWidth, int viewportHeight, Vector4 color)
     {
         Vector2 topLeft = new(rect.X / viewportWidth * 2f - 1f, 1f - rect.Y / viewportHeight * 2f);
