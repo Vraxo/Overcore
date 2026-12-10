@@ -5,7 +5,6 @@ using Overcore.Core.Logging;
 using Overcore.Rendering.Headless;
 using OpenTK.Windowing.Desktop;
 using System.Diagnostics;
-using System.Net.WebSockets;
 
 namespace OvercoreEditorSession.Host;
 
@@ -40,9 +39,6 @@ public enum EditorStartFailure
 
 public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, ISceneSnapshotSink, IDisposable
 {
-    private const int MinimumViewport = 32;
-    private const int MaximumViewportWidth = 2560;
-    private const int MaximumViewportHeight = 1600;
     private const int ContextWidth = 1920;
     private const int ContextHeight = 1080;
 
@@ -59,29 +55,17 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     private readonly ManualResetEventSlim _exited = new(false);
     private readonly Action<string>? _log;
     private readonly EditorSceneRequest _scene;
+    private readonly EditorViewportBridge _viewport;
 
     /// <summary>Edits the UI asked for, and the session's undo history.</summary>
     private readonly EditorCommandDispatcher _commands;
 
-    private ViewerConnection? _activeConnection;
     private WebEditorServer? _server;
     private volatile EditorSession? _engine;
-    private int _width;
-    private int _height;
-
-    /// <summary>1 while the grid is drawn, 0 when it is not; an int so it can be read from another thread.</summary>
-    private int _showGrid = 1;
-
-    /// <summary>1 while the look button is held, 0 when it is not; an int so it can be read from another thread.</summary>
-    private int _lookDragging;
-
-    /// <summary>1 once a look drag has been seen, so the first one can be reported without repeating itself.</summary>
-    private int _lookReported;
     private int _shuttingDown;
     private volatile bool _renderFailed;
     private volatile bool _startFailed;
     private volatile string? _failureDetail;
-    private SceneSnapshot? _latestScene;
     private bool _disposed;
 
     /// <param name="options">Render, transport and sizing options.</param>
@@ -108,12 +92,11 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
         // The project folder travels with the edits: adding a script writes a file into it, and the demo scene
         // has none to write to.
         _commands = new EditorCommandDispatcher(_scene.ProjectRoot);
-        _width = options.Width;
-        _height = options.Height;
+        _viewport = new EditorViewportBridge(options);
     }
 
     /// <inheritdoc />
-    public (int Width, int Height) ViewportSize => (Volatile.Read(ref _width), Volatile.Read(ref _height));
+    public (int Width, int Height) ViewportSize => _viewport.ViewportSize;
 
     /// <summary>
     /// Whether the viewport draws the editor's grid; on unless the UI turns it off. Safe from any thread — the
@@ -121,12 +104,12 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     /// </summary>
     public bool ShowGrid
     {
-        get => Volatile.Read(ref _showGrid) != 0;
-        set => Volatile.Write(ref _showGrid, value ? 1 : 0);
+        get => _viewport.ShowGrid;
+        set => _viewport.ShowGrid = value;
     }
 
     /// <inheritdoc />
-    public bool LookDragging => Volatile.Read(ref _lookDragging) != 0;
+    public bool LookDragging => _viewport.LookDragging;
 
     /// <summary>URL the HTTP/WebSocket listener serves, or null before <see cref="Run"/> starts it.</summary>
     public string? Url => _server?.Url;
@@ -162,7 +145,7 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     }
 
     /// <summary>Most recent scene snapshot published by the render thread, or null before the first one.</summary>
-    public SceneSnapshot? LatestScene => Volatile.Read(ref _latestScene);
+    public SceneSnapshot? LatestScene => _viewport.LatestScene;
 
     /// <summary>What the transport is doing in the running session; editing when nothing is running.</summary>
     public EditorPlayState PlayState => _engine?.PlayState ?? EditorPlayState.Editing;
@@ -363,7 +346,7 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
             ? $"http://+:{_options.Port}/"
             : $"http://localhost:{_options.Port}/";
 
-        _server = new WebEditorServer(prefix, _webRoot, CreateConnection);
+        _server = new WebEditorServer(prefix, _webRoot, _viewport.CreateConnection);
 
         try
         {
@@ -444,111 +427,48 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
     }
 
     /// <inheritdoc />
-    public void PublishScene(SceneSnapshot snapshot)
-    {
-        Volatile.Write(ref _latestScene, snapshot);
-    }
+    public void PublishScene(SceneSnapshot snapshot) => _viewport.PublishScene(snapshot);
 
     /// <inheritdoc />
-    public void PublishFrame(ReadOnlySpan<byte> rgba, int width, int height, long sequence)
-    {
-        ViewerConnection? connection = Volatile.Read(ref _activeConnection);
-
-        if (connection is null)
-        {
-            return;
-        }
-
-        connection.PublishFrame(rgba, width, height, (int)(sequence & 0x7FFFFFFF));
-    }
+    public void PublishFrame(ReadOnlySpan<byte> rgba, int width, int height, long sequence) =>
+        _viewport.PublishFrame(rgba, width, height, sequence);
 
     /// <inheritdoc />
-    public void Resize(int width, int height)
-    {
-        Volatile.Write(ref _width, Math.Clamp(width, MinimumViewport, MaximumViewportWidth));
-        Volatile.Write(ref _height, Math.Clamp(height, MinimumViewport, MaximumViewportHeight));
-    }
+    public void Resize(int width, int height) => _viewport.Resize(width, height);
 
     /// <inheritdoc />
-    public void KeyChanged(string code, bool isDown)
-    {
-        if (BrowserKeyMap.TryMapKey(code, out Key key))
-        {
-            HeadlessInput.SetKey(key, isDown);
-        }
-    }
+    public void KeyChanged(string code, bool isDown) => _viewport.KeyChanged(code, isDown);
 
     /// <inheritdoc />
     public void GamepadChanged(int index, string name, float[] axes, float[] buttons, bool connected) =>
-        HeadlessInput.SetGamepad(index, name, Overcore.InputSystem.GamepadState.FromBrowser(axes, buttons), connected);
+        _viewport.GamepadChanged(index, name, axes, buttons, connected);
 
-    public void GamepadsDisconnected() => HeadlessInput.DisconnectGamepads();
-
-    public void TextInput(string text) => HeadlessInput.TypeText(text);
-
-    /// <inheritdoc />
-    public void MouseButtonChanged(int button, bool isDown)
-    {
-        if (BrowserKeyMap.TryMapMouseButton(button, out MouseButton mapped))
-        {
-            HeadlessInput.SetMouseButton(mapped, isDown);
-        }
-    }
+    public void GamepadsDisconnected() => _viewport.GamepadsDisconnected();
+    public void TextInput(string text) => _viewport.TextInput(text);
 
     /// <inheritdoc />
-    public void MouseMoved(float deltaX, float deltaY)
-    {
-        HeadlessInput.MoveMouse(deltaX, deltaY);
-    }
+    public void MouseButtonChanged(int button, bool isDown) => _viewport.MouseButtonChanged(button, isDown);
 
     /// <inheritdoc />
-    public void MouseMovedTo(float x, float y)
-    {
-        HeadlessInput.SetMousePosition(x, y);
-    }
+    public void MouseMoved(float deltaX, float deltaY) => _viewport.MouseMoved(deltaX, deltaY);
 
     /// <inheritdoc />
-    public void Wheel(float x, float y)
-    {
-        HeadlessInput.AddMouseWheel(x, y);
-    }
+    public void MouseMovedTo(float x, float y) => _viewport.MouseMovedTo(x, y);
 
     /// <inheritdoc />
-    public void MouseLockChanged(bool locked)
-    {
-        HeadlessInput.SetMouseLocked(locked);
-    }
+    public void Wheel(float x, float y) => _viewport.Wheel(x, y);
 
     /// <inheritdoc />
-    public void FocusLost()
-    {
-        // The look flag deliberately survives this. A pointer capture can take the focus with it, and a drag that
-        // ended there would stop the camera the moment the capture succeeded; with no movement arriving, a flag
-        // left set moves nothing anyway.
-        HeadlessInput.Reset();
-    }
+    public void MouseLockChanged(bool locked) => _viewport.MouseLockChanged(locked);
 
     /// <inheritdoc />
-    public void PageLog(string text)
-    {
-        if (!string.IsNullOrWhiteSpace(text))
-        {
-            Logger.Info($"[web-editor] page: {text}");
-        }
-    }
+    public void FocusLost() => _viewport.FocusLost();
 
     /// <inheritdoc />
-    public void LookChanged(bool isDown)
-    {
-        Interlocked.Exchange(ref _lookDragging, isDown ? 1 : 0);
+    public void PageLog(string text) => _viewport.PageLog(text);
 
-        // Said once per session: a viewport that receives no drags at all and one whose drags are being dropped
-        // elsewhere look the same from the outside, and one line in the console tells them apart.
-        if (isDown && Interlocked.Exchange(ref _lookReported, 1) == 0)
-        {
-            Logger.Info("[web-editor] A look drag reached the render thread.");
-        }
-    }
+    /// <inheritdoc />
+    public void LookChanged(bool isDown) => _viewport.LookChanged(isDown);
 
     /// <inheritdoc />
     public void Dispose()
@@ -582,23 +502,6 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
         GC.SuppressFinalize(this);
     }
 
-    private ViewerConnection CreateConnection(WebSocket socket)
-    {
-        (int width, int height) = ViewportSize;
-        string greeting = ViewportProtocol.CreateGreeting(width, height, _options.TargetFrameRate);
-        ViewerConnection connection = new(socket, this, greeting);
-
-        ViewerConnection? previous = Interlocked.Exchange(ref _activeConnection, connection);
-
-        if (previous is not null)
-        {
-            // One editor window at a time: drop the old client instead of sharing the render loop.
-            _ = previous.DisposeAsync().AsTask();
-        }
-
-        return connection;
-    }
-
     /// <summary>Forwards a pick from the render thread; a throwing handler must not end the render loop.</summary>
     private void OnObjectPicked(Guid? id)
     {
@@ -629,7 +532,7 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
             backend = _graphicsBackend!;
             backend.TargetFrameRate = _options.TargetFrameRate;
 
-            engine = new EditorSession(backend, this, this, _scene, _commands);
+            engine = new EditorSession(backend, _viewport, _viewport, _scene, _commands);
         }
         catch (Exception exception)
         {
@@ -669,7 +572,7 @@ public sealed class EditorSessionHost : IViewportSink, IViewportInputSink, IScen
             // destroy the hidden window from the thread that created it.
             backend.ReleaseGraphicsContext();
 
-            Interlocked.Exchange(ref _activeConnection, null);
+            _viewport.Disconnect();
             _shutdown.Set();
         }
     }
