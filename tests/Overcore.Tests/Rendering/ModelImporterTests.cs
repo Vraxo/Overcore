@@ -162,7 +162,7 @@ public class ModelImporterTests
         string outputDirectory = Path.Combine(Path.GetTempPath(), $"overcore-import-{Guid.NewGuid():N}");
         try
         {
-            IReadOnlyList<string> paths = ModelImporter.ExtractEmbeddedImages(imported, outputDirectory);
+            IReadOnlyList<string> paths = ModelAssetWriter.ExtractEmbeddedImages(imported, outputDirectory);
 
             paths.Should().ContainSingle();
             string extractedPath = Path.GetFullPath(paths[0]);
@@ -181,7 +181,7 @@ public class ModelImporterTests
             material.EmissiveTextureName.Should().Be(paths[0]);
 
             ImportedModel importedAgain = ModelImporter.Import(ReadFixture(), "fixture.glb")!;
-            IReadOnlyList<string> repeatedPaths = ModelImporter.ExtractEmbeddedImages(importedAgain, outputDirectory);
+            IReadOnlyList<string> repeatedPaths = ModelAssetWriter.ExtractEmbeddedImages(importedAgain, outputDirectory);
             repeatedPaths.Should().ContainSingle();
             repeatedPaths[0].Should().Be(paths[0]);
         }
@@ -290,7 +290,7 @@ public class ModelImporterTests
     [Fact]
     public void NormalizeInfluences_PinsAVertexWithNoWeightAtAllToBoneZero()
     {
-        (Vector4 indices, Vector4 weights) = ModelImporter.NormalizeInfluences(
+        (Vector4 indices, Vector4 weights) = ModelMeshImporter.NormalizeInfluences(
             Vector4.Zero,
             [new Vector4(3f, 2f, 1f, 0f)],
             0);
@@ -304,7 +304,7 @@ public class ModelImporterTests
     [Fact]
     public void NormalizeInfluences_DropsSlotsThatAreNotPositive()
     {
-        (Vector4 _, Vector4 weights) = ModelImporter.NormalizeInfluences(
+        (Vector4 _, Vector4 weights) = ModelMeshImporter.NormalizeInfluences(
             new Vector4(0.5f, 0f, -0.25f, 0.5f),
             [new Vector4(0f, 1f, 2f, 3f)],
             0);

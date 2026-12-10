@@ -230,13 +230,12 @@ public class LocalShadowMatrixDataTests
     [Fact]
     public void TheOpenGlRendererUsesOneSharedMatrixTextureOnAFreeUnit()
     {
-        string renderer = File.ReadAllText(Path.Combine(
-            RepositoryRoot(), "src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs"));
+        string renderer = RendererUnit.OpenGl(RepositoryRoot());
 
         renderer.Should().Contain("LocalShadowMatrixTextureUnit = TextureUnit.Texture6");
-        renderer.Should().Contain("LocalShadowMatrixData.Pack(shadows, _localShadowMatrixData)");
-        renderer.Should().Contain("_localShadowMatrixTexture.Upload(_localShadowMatrixData)");
-        renderer.Should().Contain("GL.Uniform1(_localShadowMatrices, (int)LocalShadowMatrixTextureUnit)");
+        renderer.Should().Contain("LocalShadowMatrixData.Pack(shadows, _renderer._localShadowMatrixData)");
+        renderer.Should().Contain("_renderer._localShadowMatrixTexture.Upload(_renderer._localShadowMatrixData)");
+        renderer.Should().Contain("GL.Uniform1(_localShadowMatrices, (int)OpenGLSceneRenderer.LocalShadowMatrixTextureUnit)");
         renderer.Should().NotContain("uLocalShadowMatrices[{i}]");
     }
 

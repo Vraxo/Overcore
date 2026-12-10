@@ -549,8 +549,8 @@ public sealed class MeshColliderTests
         node.AddComponent(new MeshRenderer { Mesh = mesh, MeshName = "Architecture", Material = null! });
         imported.ObjectsByPath.Add("Architecture", new ImportedObject(node, 0));
 
-        ModelImporter.GenerateMeshColliders(imported).Should().Be(1);
-        ModelImporter.GenerateMeshColliders(imported).Should().Be(0, "generation is idempotent");
+        ModelColliderGenerator.GenerateMeshColliders(imported).Should().Be(1);
+        ModelColliderGenerator.GenerateMeshColliders(imported).Should().Be(0, "generation is idempotent");
         MeshCollider generated = node.GetComponent<MeshCollider>()!;
         generated.SharedMesh.Should().BeSameAs(mesh);
         generated.MeshName.Should().Be("Architecture");

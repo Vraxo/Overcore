@@ -162,7 +162,7 @@ public class PbrShaderTests
     public void OpenGlEnvironmentUsesOnlyActiveEnabledSkyboxes()
     {
         string root = Path.GetFullPath(Path.Combine(ShaderDirectory(), "..", "..", "..", ".."));
-        string renderer = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs"));
+        string renderer = RendererUnit.OpenGl(root);
         renderer.Should().Contain(".Where(gameObject => gameObject.ActiveInHierarchy)");
         renderer.Should().Contain(".Where(skybox => skybox.Enabled)");
     }

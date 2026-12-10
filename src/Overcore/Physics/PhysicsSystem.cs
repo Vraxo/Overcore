@@ -338,7 +338,7 @@ public partial class PhysicsSystem : IDisposable
             return false;
         }
 
-        return colliderA is null || colliderB is null || Physics.LayersInteract(colliderA, colliderB);
+        return colliderA is null || colliderB is null || PhysicsLayerMatrix.LayersInteract(colliderA, colliderB);
     }
 
     /// <summary>Tells the world to ignore contacts between two colliders, for a joint with collision disabled.</summary>
@@ -567,7 +567,7 @@ public partial class PhysicsSystem : IDisposable
                     || other is CharacterController
                     || other.GameObject is null
                     || ReferenceEquals(other.GameObject, trigger.GameObject)
-                    || !Physics.LayersInteract(trigger, other))
+                    || !PhysicsLayerMatrix.LayersInteract(trigger, other))
                 {
                     continue;
                 }

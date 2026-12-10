@@ -39,8 +39,8 @@ public class TransparentSortingTests
     public void BothBackendsSortTransparentSubmeshesInViewDepthAndUseStraightAlpha()
     {
         string root = RepositoryRoot();
-        string veldrid = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "SceneRenderer.cs"));
-        string openGl = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "OpenTK", "OpenGLSceneRenderer.cs"));
+        string veldrid = RendererUnit.Veldrid(root);
+        string openGl = RendererUnit.OpenGl(root);
 
         // The depth sort still measures each submesh's centre; the SAME cached measurement now feeds the per-submesh
         // cull, so the two cannot disagree about where a section is.
