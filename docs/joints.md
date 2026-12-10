@@ -83,7 +83,7 @@ BepuPhysics 2.4.0 ships every constraint this layer needs. The mapping is exact,
 | `CharacterJoint` | `BallSocket` + `SwingLimit` + `TwistLimit` | Bepu's own ragdoll recipe. The swing cone is symmetric (§7). |
 | `ConfigurableJoint` | per-axis `LinearAxisLimit`/`LinearAxisServo`/`LinearAxisMotor` + `TwistLimit` + `SwingLimit` + `AngularServo` | Each linear axis is locked/limited/free with its own drive; angular X is twist, Y/Z collapse to one cone, and the slerp drive is an orientation servo (§8). |
 | `connectedBody == null` / static | kinematic proxy + the same two-body constraints | §1.2. |
-| `enableCollision == false` | a blocked collider pair in `PhysicsSystem.ContactsAllowed` | §5. |
+| `enableCollision == false` | a blocked collider pair in `PhysicsContactPolicy.ContactsAllowed` (`PhysicsSystem` forwards) | §5. |
 | `breakForce` / `breakTorque` | per-DOF accumulated impulse, split linear/angular, divided by the step | §4. |
 
 ### 2.1 Quaternion conventions
@@ -334,7 +334,11 @@ need a graphics run to confirm.
 
 | Piece | File |
 | :--- | :--- |
-| The base, anchors, proxy, lifecycle, break split | `src/Overcore/Physics/Joint.cs` |
+| The base: anchors, configuration, lifecycle, break dispatch | `src/Overcore/Physics/Joint.cs` |
+| The solver handles, constraint list and world-anchor proxy | `src/Overcore/Physics/JointSolverBinding.cs` |
+| Force/torque from the solver's accumulated impulses | `src/Overcore/Physics/JointBreakMonitor.cs` |
+| The collision pair suppressed by `EnableCollision` | `src/Overcore/Physics/JointCollisionFilter.cs` |
+| Axis, basis and twist math shared by the joint types | `src/Overcore/Physics/JointGeometry.cs` |
 | `FixedJoint` | `src/Overcore/Physics/FixedJoint.cs` |
 | `HingeJoint` | `src/Overcore/Physics/HingeJoint.cs` |
 | `SpringJoint` | `src/Overcore/Physics/SpringJoint.cs` |
@@ -342,7 +346,8 @@ need a graphics run to confirm.
 | `ConfigurableJoint` | `src/Overcore/Physics/ConfigurableJoint.cs` |
 | Unity-shaped aggregates (`JointDrive`, motions) | `src/Overcore/Physics/JointTypes.cs` |
 | The ragdoll builder (`Create`, `CreateFromAvatar`) | `src/Overcore/Physics/RagdollBuilder.cs` |
-| Post-step hook + blocked collision pairs | `src/Overcore/Physics/PhysicsSystem.cs` |
+| The post-step hook, and the tick the joints run in | `src/Overcore/Physics/PhysicsSystem.cs` |
+| Blocked collision pairs and contact filtering | `src/Overcore/Physics/PhysicsContactPolicy.cs` |
 | `OnJointBreak` message | `src/Overcore/Scripting/Script.cs` |
 | Add Component entries | `src/Overcore/Components/ComponentCatalog.cs` |
 | Load factories | `src/Overcore/Scenes/ComponentDeserializer.cs` |
