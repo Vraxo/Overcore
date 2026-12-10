@@ -86,7 +86,7 @@ light whose mask overlaps no drawn layer once per frame (a forward renderer cann
 carrying it into the shader, so this is the frame-level approximation), and §5.2's caster list is filtered by the
 casting light's mask, so a light that does not see a layer casts no shadow from it.
 
-`ShadowType`, `ShadowResolution` and the existing `LightType` are all drawn as enum popups by both front ends — `PropertyDrawer.cs:48` and `ComponentProperties.cs:360` — and all three round-trip through the existing serializer with no new code: `SerializeComponentProperties` reflects over public writable properties and writes each one only when it differs from a fresh instance's default, and `ComponentDeserializer.TryConvertValue` parses a `string` with `Enum.Parse(..., ignoreCase: true)` and a number with `Convert.ChangeType`. The inspector needs no new control kind either: `ShadowStrength`, `ShadowBias` and `ShadowNormalBias` are floats that `[Range]` already covers.
+`ShadowType`, `ShadowResolution` and the existing `LightType` are all drawn as enum popups by both front ends — `ComponentValueDrawer.DrawEnum` (`src/OvercoreEditor/Inspector/ComponentValueDrawer.cs`) and `ComponentProperties.cs:360` — and all three round-trip through the existing serializer with no new code: `SerializeComponentProperties` reflects over public writable properties and writes each one only when it differs from a fresh instance's default, and `ComponentDeserializer.TryConvertValue` parses a `string` with `Enum.Parse(..., ignoreCase: true)` and a number with `Convert.ChangeType`. The inspector needs no new control kind either: `ShadowStrength`, `ShadowBias` and `ShadowNormalBias` are floats that `[Range]` already covers.
 
 ### 2.2 Per renderer — on `MeshRenderer`
 

@@ -50,11 +50,11 @@ public sealed class CharacterJoint : Joint
         _localOffsetA = frame.LocalOffsetA;
         _localOffsetB = frame.LocalOffsetB;
 
-        Vector3 worldAxis = SafeAxis(Vector3.Transform(SafeAxis(Axis, Vector3.UnitX), frame.RotationA), Vector3.UnitX);
-        Quaternion worldBasis = BasisFromZ(worldAxis);
+        Vector3 worldAxis = JointGeometry.SafeAxis(Vector3.Transform(JointGeometry.SafeAxis(Axis, Vector3.UnitX), frame.RotationA), Vector3.UnitX);
+        Quaternion worldBasis = JointGeometry.BasisFromZ(worldAxis);
 
-        _swingAxisA = ToLocalDirection(worldAxis, frame.RotationA);
-        _swingAxisB = ToLocalDirection(worldAxis, frame.RotationB);
+        _swingAxisA = JointGeometry.ToLocalDirection(worldAxis, frame.RotationA);
+        _swingAxisB = JointGeometry.ToLocalDirection(worldAxis, frame.RotationB);
         _basisA = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationA) * worldBasis);
         _basisB = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationB) * worldBasis);
     }

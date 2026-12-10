@@ -165,11 +165,11 @@ public sealed class ConfigurableJoint : Joint
 
         // The joint frame is the object's local frame, which is body A's frame: X is the primary/twist axis.
         Vector3 worldX = Vector3.Transform(Vector3.UnitX, frame.RotationA);
-        Quaternion worldBasis = BasisFromZ(worldX);
+        Quaternion worldBasis = JointGeometry.BasisFromZ(worldX);
         _twistBasisA = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationA) * worldBasis);
         _twistBasisB = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationB) * worldBasis);
-        _swingAxisA = ToLocalDirection(worldX, frame.RotationA);
-        _swingAxisB = ToLocalDirection(worldX, frame.RotationB);
+        _swingAxisA = JointGeometry.ToLocalDirection(worldX, frame.RotationA);
+        _swingAxisB = JointGeometry.ToLocalDirection(worldX, frame.RotationB);
         _attachRelativeRotation = Quaternion.Conjugate(frame.RotationA) * frame.RotationB;
 
         float inverseMassTotal = frame.InverseMassA + frame.InverseMassB;

@@ -78,7 +78,7 @@ public sealed class HingeJoint : Joint
 
             // Bepu measures the twist of B relative to A; Unity's angle is this body's rotation relative to the
             // connected anchor (A relative to B), the same right-hand sense as the Velocity readout below.
-            return -TwistAngle(a.Pose.Orientation, b.Pose.Orientation, _basisA, _basisB) * Rad2Deg;
+            return -JointGeometry.TwistAngle(a.Pose.Orientation, b.Pose.Orientation, _basisA, _basisB) * Rad2Deg;
         }
     }
 
@@ -152,13 +152,13 @@ public sealed class HingeJoint : Joint
         _localOffsetA = frame.LocalOffsetA;
         _localOffsetB = frame.LocalOffsetB;
 
-        Vector3 worldAxis = SafeAxis(Vector3.Transform(SafeAxis(Axis, Vector3.UnitY), frame.RotationA), Vector3.UnitY);
-        Quaternion worldBasis = BasisFromZ(worldAxis);
+        Vector3 worldAxis = JointGeometry.SafeAxis(Vector3.Transform(JointGeometry.SafeAxis(Axis, Vector3.UnitY), frame.RotationA), Vector3.UnitY);
+        Quaternion worldBasis = JointGeometry.BasisFromZ(worldAxis);
 
         _basisA = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationA) * worldBasis);
         _basisB = Quaternion.Normalize(Quaternion.Conjugate(frame.RotationB) * worldBasis);
-        _localAxisA = ToLocalDirection(worldAxis, frame.RotationA);
-        _localAxisB = ToLocalDirection(worldAxis, frame.RotationB);
+        _localAxisA = JointGeometry.ToLocalDirection(worldAxis, frame.RotationA);
+        _localAxisB = JointGeometry.ToLocalDirection(worldAxis, frame.RotationB);
 
         // The effective angular inertia around the hinge axis, for the spring's frequency/damping conversion.
         float inverseA = AxisInverseInertia(_localAxisA, frame.InverseInertiaA);

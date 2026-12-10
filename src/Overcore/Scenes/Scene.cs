@@ -65,6 +65,9 @@ public class Scene : IDisposable
     /// <summary>True once the scene has been started: its components woken and its scripts started.</summary>
     public bool IsStarted => _physicsSystem is not null;
 
+    /// <summary>The physics world the scene was started with, for the ticker that runs its scripts.</summary>
+    internal PhysicsSystem? PhysicsWorld => _physicsSystem;
+
     /// <summary>Scaled seconds the scene has been running, which is the clock coroutines and timed calls count on.</summary>
     public float Clock => _clock;
 
@@ -74,9 +77,11 @@ public class Scene : IDisposable
 
     private float _debugLogTimer;
     private float _clock;
+    private readonly SceneScriptTicker _ticker;
 
     public Scene(string filePath, List<GameObject> gameObjects)
     {
+        _ticker = new SceneScriptTicker(this);
         FilePath = filePath;
 
         Name = string.IsNullOrEmpty(filePath)
@@ -208,8 +213,8 @@ public class Scene : IDisposable
         audioSystem.MakeActive();
 
         // One handler per scene start, however often the scene is started.
-        physicsSystem.FixedStep -= OnFixedStep;
-        physicsSystem.FixedStep += OnFixedStep;
+        physicsSystem.FixedStep -= _ticker.OnFixedStep;
+        physicsSystem.FixedStep += _ticker.OnFixedStep;
 
         // Unity's order: everything wakes, everything switches on, then scripts start.
         for (int index = 0; index < GameObjects.Count; index++)
@@ -238,7 +243,7 @@ public class Scene : IDisposable
                     continue;
                 }
 
-                StartScript(gameObject, script, physicsSystem);
+                SceneScriptTicker.StartScript(gameObject, script, physicsSystem);
             }
 
             foreach (AudioSource audioSource in gameObject.GetComponents<AudioSource>())
@@ -259,38 +264,6 @@ public class Scene : IDisposable
         }
 
         CreateDefaultCamera();
-    }
-
-    /// <summary>
-    /// Runs Start() on a script, once: a rigid body gets its physics body first. A throw is logged and holds the
-    /// script back (<see cref="Script.IsSuspended"/>), so it is not thrown again every frame.
-    /// </summary>
-    private static void StartScript(GameObject gameObject, Script script, PhysicsSystem physicsSystem)
-    {
-        script.HasStarted = true;
-        Logger.Info($"[Scene] Initializing script '{script.GetType().Name}' on '{gameObject.Name}'");
-
-        if (script is RigidBody rb)
-        {
-            try
-            {
-                rb.Initialize(physicsSystem);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"[Scene] Failed to initialize RigidBody on '{gameObject.Name}': {ex.Message}");
-            }
-        }
-
-        try
-        {
-            script.Start();
-        }
-        catch (Exception ex)
-        {
-            Logger.Error($"[Scene] Exception in {script.GetType().Name}.Start() on '{gameObject.Name}': {ex.Message}\n{ex.StackTrace}");
-            script.IsSuspended = true;
-        }
     }
 
     /// <summary>
@@ -323,410 +296,18 @@ public class Scene : IDisposable
 
             foreach (Script script in gameObject.GetComponents<Script>().ToList())
             {
-                TickUpdate(gameObject, script, deltaTime);
+                _ticker.TickUpdate(gameObject, script, deltaTime);
             }
         }
 
-        AdvanceCoroutines(CoroutinePhase.Update, deltaTime);
-        AdvanceNavigation(deltaTime);
-        AdvanceAnimation(deltaTime);
-        AdvanceParticles(deltaTime);
-        AdvanceLateUpdate();
-        AdvanceCoroutines(CoroutinePhase.EndOfFrame, 0.0f);
+        _ticker.AdvanceCoroutines(CoroutinePhase.Update, deltaTime);
+        SceneNavigationStep.Advance(this, deltaTime);
+        SceneAnimationStep.Advance(this, deltaTime);
+        SceneParticleStep.Advance(this, deltaTime);
+        _ticker.AdvanceLateUpdate();
+        _ticker.AdvanceCoroutines(CoroutinePhase.EndOfFrame, 0.0f);
 
         PendingDestruction.Flush(deltaTime);
-    }
-
-    private void AdvanceNavigation(float deltaTime)
-    {
-        // Only advance NavMesh obstacles & agents when the scene has been started (play mode / runtime).
-        if (_physicsSystem is null || deltaTime <= 0f)
-        {
-            return;
-        }
-
-        List<NavMeshSurface> surfaces = [];
-        List<NavMeshObstacle> obstacles = [];
-        List<NavMeshAgent> agents = [];
-
-        int count = GameObjects.Count;
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject go = GameObjects[index];
-            if (!go.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (NavMeshSurface surface in go.GetComponents<NavMeshSurface>())
-            {
-                if (!surface.IsDestroyed && surface.Enabled)
-                {
-                    surfaces.Add(surface);
-                }
-            }
-
-            foreach (NavMeshObstacle obstacle in go.GetComponents<NavMeshObstacle>())
-            {
-                if (!obstacle.IsDestroyed)
-                {
-                    obstacles.Add(obstacle);
-                }
-            }
-
-            foreach (NavMeshAgent agent in go.GetComponents<NavMeshAgent>())
-            {
-                if (!agent.IsDestroyed && agent.Enabled)
-                {
-                    agents.Add(agent);
-                }
-            }
-        }
-
-        // If any carving obstacle moved beyond its threshold, rebuild active surfaces so agents replan cleanly.
-        bool anyCarveDirty = false;
-        foreach (NavMeshObstacle obstacle in obstacles)
-        {
-            if (obstacle.PollCarveDirty(deltaTime))
-            {
-                anyCarveDirty = true;
-            }
-        }
-
-        if (anyCarveDirty)
-        {
-            foreach (NavMeshSurface surface in surfaces)
-            {
-                try
-                {
-                    surface.BuildNavMesh(GameObjects);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"[Scene] Exception in NavMeshSurface.BuildNavMesh() on '{surface.GameObject?.Name}': {ex.Message}");
-                }
-            }
-        }
-
-        foreach (NavMeshAgent agent in agents)
-        {
-            try
-            {
-                agent.Step(deltaTime, agents, obstacles);
-            }
-            catch (Exception ex)
-            {
-                Logger.Error($"[Scene] Exception in NavMeshAgent.Step() on '{agent.GameObject?.Name}': {ex.Message}");
-            }
-        }
-    }
-
-    private void AdvanceParticles(float deltaTime)
-    {
-        if (deltaTime <= 0f)
-        {
-            return;
-        }
-
-        int count = GameObjects.Count;
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject go = GameObjects[index];
-            if (!go.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (ParticleSystem ps in go.GetComponents<ParticleSystem>().ToList())
-            {
-                if (ps.IsDestroyed || !ps.Enabled)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    ps.Step(deltaTime);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"[Scene] Exception in ParticleSystem.Step() on '{go.Name}': {ex.Message}");
-                }
-            }
-        }
-    }
-
-    private void TickUpdate(GameObject gameObject, Script script, float deltaTime)
-    {
-        if (script.IsDestroyed || !script.Enabled || script.IsSuspended)
-        {
-            return;
-        }
-
-        // Switched on after the scene was started, or off when it was: Start() runs now, before the first tick. A
-        // scene that was never started — the desktop editor's edit mode — starts nothing here.
-        if (!script.HasStarted && _physicsSystem is { } physicsSystem)
-        {
-            if (!script.IsActive)
-            {
-                script.AwakeComponent();
-            }
-
-            if (!script.IsActive)
-            {
-                return;
-            }
-
-            StartScript(gameObject, script, physicsSystem);
-
-            if (script.IsSuspended || !script.IsActive)
-            {
-                return;
-            }
-        }
-
-        try
-        {
-            script.Update(deltaTime);
-        }
-        catch (Exception ex)
-        {
-            Logger.Error($"[Scene] Exception in {script.GetType().Name}.Update() on '{gameObject.Name}': {ex.Message}");
-            script.IsSuspended = true;
-        }
-    }
-
-    private void AdvanceCoroutines(CoroutinePhase phase, float deltaTime)
-    {
-        int count = GameObjects.Count;
-
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject gameObject = GameObjects[index];
-
-            if (!gameObject.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (Script script in gameObject.GetComponents<Script>().ToList())
-            {
-                if (script.IsDestroyed || !script.IsActive || script.IsSuspended)
-                {
-                    continue;
-                }
-
-                if (phase == CoroutinePhase.Update && deltaTime > 0.0f)
-                {
-                    script.TickInvokes(deltaTime);
-                }
-
-                try
-                {
-                    script.TickCoroutines(phase, _clock);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error(
-                        $"[Scene] Exception in a {script.GetType().Name} coroutine on '{gameObject.Name}': {ex.Message}");
-                    script.IsSuspended = true;
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Advances every <see cref="AnimationPlayer"/> and writes its pose, between <c>Update</c> and <c>LateUpdate</c>.
-    /// </summary>
-    /// <remarks>
-    /// That placement is Unity's and it matters: a script that moves a bone in <c>Update</c> is overridden by the clip
-    /// that drives it, and a script that wants the final pose reads it in <c>LateUpdate</c>. An <see cref="AnimationPlayer"/>
-    /// whose clock is paused still applies its pose, so a scrubber needs no playback.
-    /// </remarks>
-    /// <param name="deltaTime">Seconds since the previous frame, in scaled time.</param>
-    private void AdvanceAnimation(float deltaTime)
-    {
-        int count = GameObjects.Count;
-
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject gameObject = GameObjects[index];
-
-            if (!gameObject.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (AnimationPlayer animation in gameObject.GetComponents<AnimationPlayer>().ToList())
-            {
-                if (animation.IsDestroyed || !animation.IsActive)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    animation.Advance(animation.UseUnscaledTime
-                        ? Time.UnscaledDeltaTime
-                        : deltaTime);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error(
-                        $"[Scene] Exception in AnimationPlayer.Advance() on '{gameObject.Name}': {ex.Message}");
-                }
-            }
-
-            // An Animator that asked for the physics phase is stepped by OnFixedStep instead, so it is skipped here
-            // rather than advanced twice in one frame.
-            foreach (Animator animator in gameObject.GetComponents<Animator>().ToList())
-            {
-                if (animator.IsDestroyed || !animator.IsActive ||
-                    animator.UpdateMode == AnimatorUpdateMode.AnimatePhysics)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    animator.Advance(animator.UpdateMode == AnimatorUpdateMode.UnscaledTime
-                        ? Time.UnscaledDeltaTime
-                        : deltaTime);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error(
-                        $"[Scene] Exception in Animator.Advance() on '{gameObject.Name}': {ex.Message}");
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Advances the animators that asked for the physics phase, once per fixed step and after the step's physics.
-    /// </summary>
-    /// <remarks>
-    /// This is what a pose that drives colliders needs: an AnimationMode of <c>AnimatePhysics</c> means the pose is
-    /// computed on the fixed clock, so a hitbox moved by a clip lands on the same schedule the solver runs on.
-    /// </remarks>
-    /// <param name="step">The step's length in seconds.</param>
-    private void AdvancePhysicsAnimation(float step)
-    {
-        int count = GameObjects.Count;
-
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject gameObject = GameObjects[index];
-
-            if (!gameObject.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (Animator animator in gameObject.GetComponents<Animator>().ToList())
-            {
-                if (animator.IsDestroyed || !animator.IsActive ||
-                    animator.UpdateMode != AnimatorUpdateMode.AnimatePhysics)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    animator.Advance(step);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error(
-                        $"[Scene] Exception in Animator.Advance() on '{gameObject.Name}': {ex.Message}");
-                }
-            }
-        }
-    }
-
-    private void AdvanceLateUpdate()
-    {
-        int count = GameObjects.Count;
-
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject gameObject = GameObjects[index];
-
-            if (!gameObject.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (Script script in gameObject.GetComponents<Script>().ToList())
-            {
-                if (script.IsDestroyed || !script.IsActive || script.IsSuspended)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    script.LateUpdate();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"[Scene] Exception in {script.GetType().Name}.LateUpdate() on '{gameObject.Name}': {ex.Message}");
-                    script.IsSuspended = true;
-                }
-            }
-        }
-    }
-
-    /// <summary>
-    /// Runs <see cref="Script.FixedUpdate"/> on every active script, and the coroutines waiting for a step. The
-    /// physics world raises this before each step it simulates.
-    /// </summary>
-    /// <param name="step">The step's length in seconds.</param>
-    private void OnFixedStep(float step)
-    {
-        int count = GameObjects.Count;
-
-        for (int index = 0; index < count && index < GameObjects.Count; index++)
-        {
-            GameObject gameObject = GameObjects[index];
-
-            if (!gameObject.ActiveInHierarchy)
-            {
-                continue;
-            }
-
-            foreach (Script script in gameObject.GetComponents<Script>().ToList())
-            {
-                if (script.IsDestroyed || !script.IsActive || script.IsSuspended)
-                {
-                    continue;
-                }
-
-                try
-                {
-                    script.FixedUpdate();
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"[Scene] Exception in {script.GetType().Name}.FixedUpdate() on '{gameObject.Name}': {ex.Message}");
-                    script.IsSuspended = true;
-                }
-
-                try
-                {
-                    script.TickCoroutines(CoroutinePhase.Fixed, _clock);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Error($"[Scene] Exception in a {script.GetType().Name} coroutine on '{gameObject.Name}': {ex.Message}");
-                    script.IsSuspended = true;
-                }
-            }
-        }
-
-        AdvancePhysicsAnimation(step);
-
-        _ = step;
     }
 
     public void FindMainComponents()
@@ -765,7 +346,7 @@ public class Scene : IDisposable
     {
         if (_physicsSystem is { } physicsSystem)
         {
-            physicsSystem.FixedStep -= OnFixedStep;
+            physicsSystem.FixedStep -= _ticker.OnFixedStep;
         }
 
         foreach (GameObject gameObject in GameObjects.ToList())

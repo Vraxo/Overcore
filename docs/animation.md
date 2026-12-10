@@ -743,7 +743,7 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ Event dispatch by reflection | `src/Overcore/Animation/AnimationEventDispatch.cs` |
 | ✔ The controller as data: parameters, states, transitions, layers, 1D blend | `src/Overcore/Animation/AnimatorController.cs` |
 | ✔ `Animator` — the state machine and the frame step | `src/Overcore/Animation/Animator.cs` |
-| ✔ The physics-phase step | `src/Overcore/Scenes/Scene.cs` (`AdvanceAnimation`, `AdvancePhysicsAnimation`) |
+| ✔ The physics-phase step | `src/Overcore/Scenes/SceneAnimationStep.cs` (`Advance`, `AdvanceFixed`) |
 | … Controller asset (YAML) | `src/Overcore/Scenes/SceneSerializer.cs`, `SceneLoader.cs` |
 | ✔ The palette packing — texel stride, column order, identity fill | `src/Overcore/Animation/BonePalette.cs` |
 | ✔ The bone texture and its upload | `src/Overcore/Rendering/OpenTK/OpenGLBoneTexture.cs` |

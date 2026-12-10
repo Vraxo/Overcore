@@ -102,7 +102,7 @@ public abstract class Joint : Script
             }
 
             field = value;
-            RefreshCollisionFilter();
+            _filter.Refresh(_physics, _attached, EnableCollision, GameObject, ConnectedBody);
         }
     }
 
@@ -137,13 +137,11 @@ public abstract class Joint : Script
     [HideInInspector]
     public bool IsAttached => _attached;
 
-    private readonly List<(ConstraintHandle Handle, ImpulseShape Shape)> _constraints = [];
+    private readonly JointSolverBinding _binding = new();
+    private readonly JointCollisionFilter _filter = new();
 
     private PhysicsSystem? _physics;
     private RigidBody? _ownBody;
-    private BodyHandle _handleA;
-    private BodyHandle _handleB;
-    private BodyHandle? _proxyHandle;
     private bool _attached;
     private int _geometryHash;
     private int _dynamicsHash;
@@ -151,9 +149,6 @@ public abstract class Joint : Script
     private bool _warnedNoBody;
     private bool _warnedStaticBody;
     private bool _warnedConnectedBody;
-    private bool _filterRegistered;
-    private Collider? _filterA;
-    private Collider? _filterB;
 
     /// <summary>The stiff, critically damped spring the rigid constraint parts use — see <c>docs/joints.md</c> §6.</summary>
     protected static SpringSettings RigidSpring => new(30.0f, 1.0f);
@@ -171,8 +166,8 @@ public abstract class Joint : Script
             return false;
         }
 
-        a = _physics.Simulation.Bodies.GetBodyReference(_handleA);
-        b = _physics.Simulation.Bodies.GetBodyReference(_handleB);
+        a = _physics.Simulation.Bodies.GetBodyReference(_binding.A);
+        b = _physics.Simulation.Bodies.GetBodyReference(_binding.B);
         return a.Exists && b.Exists;
     }
 
@@ -269,23 +264,23 @@ public abstract class Joint : Script
         if (needsProxy)
         {
             // EnsureProxy also re-poses an existing proxy, so a static anchor's proxy follows its body every step.
-            EnsureProxy(proxyPose);
-            connectedHandle = _proxyHandle!.Value;
+            _binding.EnsureProxy(_physics.Simulation, proxyPose);
+            connectedHandle = _binding.Proxy!.Value;
         }
-        else if (_proxyHandle is { } staleProxy)
+        else if (_binding.Proxy is not null)
         {
-            RemoveProxy(staleProxy);
+            _binding.RemoveProxy(_physics.Simulation);
         }
 
         int geometryHash = ComputeGeometryHash(ownHandle, connectedHandle);
-        if (!_attached || geometryHash != _geometryHash || ConstraintsWereRemoved())
+        if (!_attached || geometryHash != _geometryHash || _binding.ConstraintsWereRemoved(_physics.Simulation))
         {
-            RemoveConstraints();
+            _binding.RemoveConstraints(_physics.Simulation);
             Frame frame = BuildFrame(ownHandle, connectedHandle);
             ComputeGeometry(frame);
-            BuildConstraints(_physics.Simulation, ownHandle, connectedHandle, _constraints);
-            _handleA = ownHandle;
-            _handleB = connectedHandle;
+            BuildConstraints(_physics.Simulation, ownHandle, connectedHandle, _binding.Constraints);
+            _binding.A = ownHandle;
+            _binding.B = connectedHandle;
             _geometryHash = geometryHash;
             _dynamicsHash = DynamicsHash();
 
@@ -296,7 +291,7 @@ public abstract class Joint : Script
             }
 
             _attached = true;
-            RefreshCollisionFilter();
+            _filter.Refresh(_physics, _attached, EnableCollision, GameObject, ConnectedBody);
             return;
         }
 
@@ -304,8 +299,8 @@ public abstract class Joint : Script
         int dynamicsHash = DynamicsHash();
         if (dynamicsHash != _dynamicsHash)
         {
-            RemoveConstraints();
-            BuildConstraints(_physics.Simulation, _handleA, _handleB, _constraints);
+            _binding.RemoveConstraints(_physics.Simulation);
+            BuildConstraints(_physics.Simulation, _binding.A, _binding.B, _binding.Constraints);
             _dynamicsHash = dynamicsHash;
         }
     }
@@ -348,18 +343,15 @@ public abstract class Joint : Script
     internal override void OnInstantiated()
     {
         base.OnInstantiated();
-        _constraints.Clear();
+        _binding.Clear();
         _physics = null;
         _ownBody = null;
-        _proxyHandle = null;
         _attached = false;
         _connectedAnchorConfigured = false;
         _warnedNoBody = false;
         _warnedStaticBody = false;
         _warnedConnectedBody = false;
-        _filterRegistered = false;
-        _filterA = null;
-        _filterB = null;
+        _filter.Reset();
         CurrentForce = 0.0f;
         CurrentTorque = 0.0f;
         IsBroken = false;
@@ -376,25 +368,7 @@ public abstract class Joint : Script
             return;
         }
 
-        float linearSquared = 0.0f;
-        float angularSquared = 0.0f;
-        ImpulseCollector collector = new();
-
-        foreach ((ConstraintHandle handle, ImpulseShape shape) in _constraints)
-        {
-            if (!_physics.Simulation.Solver.ConstraintExists(handle))
-            {
-                continue;
-            }
-
-            collector.Count = 0;
-            _physics.Simulation.Solver.EnumerateAccumulatedImpulses(handle, ref collector);
-            AccumulateImpulses(shape, in collector, ref linearSquared, ref angularSquared);
-        }
-
-        float inverseStep = 1.0f / step;
-        CurrentForce = MathF.Sqrt(linearSquared) * inverseStep;
-        CurrentTorque = MathF.Sqrt(angularSquared) * inverseStep;
+        (CurrentForce, CurrentTorque) = JointBreakMonitor.Evaluate(_physics.Simulation, _binding.Constraints, step);
 
         if (CurrentForce > BreakForce || CurrentTorque > BreakTorque)
         {
@@ -476,43 +450,6 @@ public abstract class Joint : Script
         return false;
     }
 
-    private void EnsureProxy(RigidPose pose)
-    {
-        if (_physics is null)
-        {
-            return;
-        }
-
-        if (_proxyHandle is { } existing)
-        {
-            BodyReference body = _physics.Simulation.Bodies.GetBodyReference(existing);
-            if (body.Exists)
-            {
-                body.Pose = pose;
-                return;
-            }
-
-            _proxyHandle = null;
-        }
-
-        // A kinematic body with no shape: infinite mass, no collisions, just an anchor to constrain against.
-        BodyDescription description = BodyDescription.CreateKinematic(
-            pose,
-            new CollidableDescription(default, 0.1f),
-            new BodyActivityDescription(0.01f));
-        _proxyHandle = _physics.Simulation.Bodies.Add(description);
-    }
-
-    private void RemoveProxy(BodyHandle proxy)
-    {
-        if (_physics is not null && _physics.Simulation.Bodies.BodyExists(proxy))
-        {
-            _physics.Simulation.Bodies.Remove(proxy);
-        }
-
-        _proxyHandle = null;
-    }
-
     private Frame BuildFrame(BodyHandle a, BodyHandle b)
     {
         Simulation simulation = _physics!.Simulation;
@@ -559,45 +496,6 @@ public abstract class Joint : Script
         return hash.ToHashCode();
     }
 
-    /// <summary>
-    /// True when the solver has dropped one of the joint's constraints. Bepu removes a body's constraints when the
-    /// body is removed, and a rebuilt body can reuse the same handle value — so the geometry hash alone would not
-    /// notice. Detecting the missing constraint lets the joint re-attach instead of staying silently broken.
-    /// </summary>
-    private bool ConstraintsWereRemoved()
-    {
-        if (_physics is null)
-        {
-            return false;
-        }
-
-        foreach ((ConstraintHandle handle, _) in _constraints)
-        {
-            if (!_physics.Simulation.Solver.ConstraintExists(handle))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private void RemoveConstraints()
-    {
-        if (_physics is not null)
-        {
-            foreach ((ConstraintHandle handle, _) in _constraints)
-            {
-                if (_physics.Simulation.Solver.ConstraintExists(handle))
-                {
-                    _physics.Simulation.Solver.Remove(handle);
-                }
-            }
-        }
-
-        _constraints.Clear();
-    }
-
     private void Detach()
     {
         if (_physics is not null)
@@ -605,197 +503,12 @@ public abstract class Joint : Script
             _physics.AfterFixedStep -= OnAfterStep;
         }
 
-        RemoveConstraints();
-
-        if (_proxyHandle is { } proxy)
-        {
-            RemoveProxy(proxy);
-        }
-
-        UnregisterCollisionFilter();
+        _binding.RemoveConstraints(_physics?.Simulation);
+        _binding.RemoveProxy(_physics?.Simulation);
+        _filter.Unregister(_physics);
         _attached = false;
         CurrentForce = 0.0f;
         CurrentTorque = 0.0f;
     }
 
-    private void RefreshCollisionFilter()
-    {
-        UnregisterCollisionFilter();
-
-        if (EnableCollision || !_attached || _physics is null || GameObject is null || ConnectedBody is null)
-        {
-            return;
-        }
-
-        Collider? a = GameObject.GetComponent<Collider>();
-        Collider? b = ConnectedBody.GameObject?.GetComponent<Collider>();
-        if (a is null || b is null || ReferenceEquals(a, b))
-        {
-            return;
-        }
-
-        _physics.BlockCollisionPair(a, b);
-        _filterA = a;
-        _filterB = b;
-        _filterRegistered = true;
-    }
-
-    private void UnregisterCollisionFilter()
-    {
-        if (_filterRegistered && _physics is not null && _filterA is not null && _filterB is not null)
-        {
-            _physics.UnblockCollisionPair(_filterA, _filterB);
-        }
-
-        _filterRegistered = false;
-        _filterA = null;
-        _filterB = null;
-    }
-
-    /// <summary>Splits a constraint's accumulated impulses into linear and angular squared magnitudes by layout.</summary>
-    private static void AccumulateImpulses(ImpulseShape shape, in ImpulseCollector c, ref float linear, ref float angular)
-    {
-        switch (shape)
-        {
-            case ImpulseShape.Weld:
-                // Orientation (angular) first, then offset (linear).
-                angular += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                linear += c.V3 * c.V3 + c.V4 * c.V4 + c.V5 * c.V5;
-                break;
-
-            case ImpulseShape.Hinge:
-                // Ball socket (linear) first, then hinge (angular).
-                linear += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                angular += c.V3 * c.V3 + c.V4 * c.V4;
-                break;
-
-            case ImpulseShape.BallSocket:
-                linear += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                break;
-
-            case ImpulseShape.Twist:
-            case ImpulseShape.Swing:
-                angular += c.V0 * c.V0;
-                break;
-
-            case ImpulseShape.Distance:
-                linear += c.V0 * c.V0;
-                break;
-
-            case ImpulseShape.AngularServo:
-                angular += c.V0 * c.V0 + c.V1 * c.V1 + c.V2 * c.V2;
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Converts a world direction into a body-local direction, and a world point into a body-local offset. The
-    /// body frame, not the transform origin, is what the solver constrains — see <c>docs/joints.md</c> §1.1.
-    /// </summary>
-    protected static Vector3 ToLocalDirection(Vector3 world, Quaternion bodyRotation) =>
-        Vector3.Transform(world, Quaternion.Conjugate(bodyRotation));
-
-    /// <summary>A unit axis, falling back when the author left it zero so the solver never sees a NaN direction.</summary>
-    protected static Vector3 SafeAxis(Vector3 axis, Vector3 fallback) =>
-        axis.LengthSquared() > 1.0e-8f ? Vector3.Normalize(axis) : fallback;
-
-    /// <summary>
-    /// A rotation whose Z axis is <paramref name="z"/> — Bepu's twist basis convention (X = 0°, Y = 90°, Z = twist).
-    /// Built from one shared world basis on both sides so the measured twist is zero at rest.
-    /// </summary>
-    protected static Quaternion BasisFromZ(Vector3 z)
-    {
-        z = Vector3.Normalize(z);
-        float dot = Vector3.Dot(Vector3.UnitZ, z);
-        if (dot > 0.999999f)
-        {
-            return Quaternion.Identity;
-        }
-
-        if (dot < -0.999999f)
-        {
-            return Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI);
-        }
-
-        Vector3 axis = Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, z));
-        return Quaternion.CreateFromAxisAngle(axis, MathF.Acos(Math.Clamp(dot, -1.0f, 1.0f)));
-    }
-
-    /// <summary>
-    /// The signed twist angle between two bodies' bases, replicating Bepu's <c>TwistServo</c> measurement so a
-    /// hinge's <c>Angle</c> readout matches what the solver enforces. Right-hand positive around the twist axis.
-    /// </summary>
-    protected static float TwistAngle(Quaternion rotationA, Quaternion rotationB, Quaternion basisA, Quaternion basisB)
-    {
-        Quaternion worldA = rotationA * basisA;
-        Quaternion worldB = rotationB * basisB;
-
-        Vector3 ax = Vector3.Transform(Vector3.UnitX, worldA);
-        Vector3 ay = Vector3.Transform(Vector3.UnitY, worldA);
-        Vector3 az = Vector3.Transform(Vector3.UnitZ, worldA);
-        Vector3 bx = Vector3.Transform(Vector3.UnitX, worldB);
-        Vector3 bz = Vector3.Transform(Vector3.UnitZ, worldB);
-
-        Quaternion align = RotationBetween(bz, az);
-        Vector3 alignedBx = Vector3.Transform(bx, align);
-
-        float x = Vector3.Dot(alignedBx, ax);
-        float y = Vector3.Dot(alignedBx, ay);
-        float absolute = MathF.Acos(Math.Clamp(x, -1.0f, 1.0f));
-        return y < 0.0f ? -absolute : absolute;
-    }
-
-    /// <summary>The shortest-arc rotation taking one unit vector to another, Bepu's aligning rotation.</summary>
-    private static Quaternion RotationBetween(Vector3 from, Vector3 to)
-    {
-        float dot = Vector3.Dot(from, to);
-        if (dot > 0.999999f)
-        {
-            return Quaternion.Identity;
-        }
-
-        if (dot < -0.999999f)
-        {
-            Vector3 perpendicular = Vector3.Cross(from, Vector3.UnitX);
-            if (perpendicular.LengthSquared() < 1.0e-6f)
-            {
-                perpendicular = Vector3.Cross(from, Vector3.UnitY);
-            }
-
-            return Quaternion.CreateFromAxisAngle(Vector3.Normalize(perpendicular), MathF.PI);
-        }
-
-        Vector3 axis = Vector3.Normalize(Vector3.Cross(from, to));
-        return Quaternion.CreateFromAxisAngle(axis, MathF.Acos(Math.Clamp(dot, -1.0f, 1.0f)));
-    }
-
-    /// <summary>
-    /// Collects a constraint's accumulated impulses, one float per degree of freedom, without allocating. The
-    /// widest constraint (Weld) has six.
-    /// </summary>
-    private struct ImpulseCollector : IForEach<float>
-    {
-        public float V0;
-        public float V1;
-        public float V2;
-        public float V3;
-        public float V4;
-        public float V5;
-        public int Count;
-
-        public void LoopBody(float item)
-        {
-            switch (Count)
-            {
-                case 0: V0 = item; break;
-                case 1: V1 = item; break;
-                case 2: V2 = item; break;
-                case 3: V3 = item; break;
-                case 4: V4 = item; break;
-                case 5: V5 = item; break;
-            }
-
-            Count++;
-        }
-    }
 }
