@@ -6,7 +6,8 @@ namespace OvercoreEditorSession.Tests;
 /// <summary>
 /// The reset arrow reads from the snapshot by itself, which publishes every fifteenth frame and is polled: the
 /// click would lag both before the arrow appears and after it is used. The panel therefore has to go through
-/// <see cref="PendingResetStates"/> for both the arrow and the value it restores.
+/// <see cref="PendingResetStates"/> for both the arrow and the value it restores — held by the tracker the
+/// panel's code-behind delegates to.
 /// </summary>
 public class InspectorResetMarkupTests
 {
@@ -44,8 +45,9 @@ public class InspectorResetMarkupTests
     {
         string markup = ReadInspector();
 
-        markup.Should().Contain("_pendingResets.Reconcile(snapshot.Frame)");
-        markup.Should().Contain("_pendingResets.Acknowledge(key, revision, frame)");
+        // The click's answer is held by the tracker, so this is where the snapshot retires it.
+        markup.Should().Contain("_pendingResets.Reconcile(");
+        markup.Should().Contain("_pendingResets.Acknowledge(key, revision, executedFrame)");
     }
 
     private static string ReadInspector()
@@ -63,7 +65,13 @@ public class InspectorResetMarkupTests
                 string codeBehind = Path.Combine(
                     directory.FullName, "src", "OvercoreEditorPhotino", "Components", "InspectorPanel.razor.cs");
 
-                return File.ReadAllText(candidate) + "\n" + File.ReadAllText(codeBehind);
+                // The pending state itself lives in the tracker the code-behind delegates to.
+                string tracker = Path.Combine(
+                    directory.FullName, "src", "OvercoreEditorPhotino", "Components", "InspectorFieldEdits.cs");
+
+                return File.ReadAllText(candidate) + "\n"
+                    + File.ReadAllText(codeBehind) + "\n"
+                    + File.ReadAllText(tracker);
             }
 
             directory = directory.Parent;
