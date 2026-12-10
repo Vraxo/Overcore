@@ -80,10 +80,10 @@ public class PrefabSurfaceTests
 
         markup.Should().Contain("class=\"imgui-button inspector-overrides\"", "the object row carries Unity's dropdown");
         markup.Should().Contain("node.Overrides.Count", "its count is what has drifted");
-        markup.Should().Contain("Host.RevertOverride(", "each line reverts for real");
-        markup.Should().Contain("Host.ApplyOverride(", "and applies for real");
-        markup.Should().Contain("Host.RevertAllOverrides(", "the all-up steps sit beside them");
-        markup.Should().Contain("Host.ApplyAllOverrides(");
+        markup.Should().Contain("RevertOverride(node.Id, entry.PropertyPath)", "each line reverts for real");
+        markup.Should().Contain("ApplyOverride(node.Id, entry.PropertyPath)", "and applies for real");
+        markup.Should().Contain("RevertAllOverrides(node.Id, node.Name)", "the all-up steps sit beside them");
+        markup.Should().Contain("ApplyAllOverrides(node.Id, node.Name)");
         markup.Should().Contain("entry.SourceText", "the list shows the prefab's own value, not a guess");
     }
 
@@ -132,7 +132,8 @@ public class PrefabSurfaceTests
 
     private static string ReadInspector() =>
         Read("src", "OvercoreEditorPhotino", "Components", "InspectorPanel.razor") +
-        Read("src", "OvercoreEditorPhotino", "Components", "InspectorPanel.razor.cs");
+        Read("src", "OvercoreEditorPhotino", "Components", "InspectorPanel.razor.cs") +
+        Read("src", "OvercoreEditorPhotino", "Components", "InspectorPrefabOverrides.cs");
 
     private static string Stylesheet() =>
         Read("src", "OvercoreEditorPhotino", "wwwroot", "css", "theme.css") +
