@@ -19,7 +19,7 @@ public sealed class PropertyDrawer
     public PropertyDrawer(Editor editor, EditorTextureManager textures, HistoryManager history)
     {
         _history = history;
-        ObjectReferenceField references = new(editor);
+        ObjectReferenceField references = new();
         _componentValues = new ComponentValueDrawer(editor, textures, references);
         _assetValues = new AssetValueDrawer(editor, references);
     }
