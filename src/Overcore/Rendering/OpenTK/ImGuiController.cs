@@ -481,7 +481,7 @@ void main()
     private static int CompileShader(string name, ShaderType type, string source)
     {
         int shader = GL.CreateShader(type);
-        GL.ShaderSource(shader, source);
+        ShaderProgram.SetShaderSource(shader, source);
         GL.CompileShader(shader);
 
         GL.GetShader(shader, ShaderParameter.CompileStatus, out int success);
