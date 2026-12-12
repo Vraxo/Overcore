@@ -1,6 +1,7 @@
 using Overcore.Core.Logging;
 using Overcore.Utils;
 using OpenTK.Graphics.OpenGL4;
+using System.Text;
 
 namespace Overcore.Rendering.OpenTK;
 
@@ -82,10 +83,20 @@ public class ShaderProgram : IDisposable
         }
     }
 
+    // OpenTK's two-argument overload passes string.Length as the GL byte count. GLSL source is
+    // marshalled as UTF-8, so non-ASCII comments otherwise truncate the end of the shader.
+    internal static int ShaderSourceByteCount(string source) => Encoding.UTF8.GetByteCount(source);
+
+    internal static unsafe void SetShaderSource(int shader, string source)
+    {
+        int length = ShaderSourceByteCount(source);
+        GL.ShaderSource((uint)shader, 1, new[] { source }, &length);
+    }
+
     private static int CompileShader(ShaderType type, string source)
     {
         int shader = GL.CreateShader(type);
-        GL.ShaderSource(shader, source);
+        SetShaderSource(shader, source);
         GL.CompileShader(shader);
 
         GL.GetShader(shader, ShaderParameter.CompileStatus, out int compileStatus);
