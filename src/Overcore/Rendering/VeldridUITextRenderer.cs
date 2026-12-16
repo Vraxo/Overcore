@@ -48,9 +48,9 @@ internal sealed class VeldridUITextRenderer
         float inputTextOffset = 0f;
         if (inputField is not null && visualLines.Length > 0)
         {
-            float caretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
+            float currentCaretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
                 cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
+            inputField.EnsureCaretVisible(currentCaretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
             inputTextOffset = InputTextPadding - inputField.ScrollOffset;
         }
 
