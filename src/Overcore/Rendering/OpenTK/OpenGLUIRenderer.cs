@@ -207,6 +207,10 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 {
                     imageColor *= _events.GetTint(toggle);
                 }
+                else if (element.InputField is { } inputField)
+                {
+                    imageColor *= _events.GetTint(inputField);
+                }
 
                 if (image.Alpha > 0f)
                 {

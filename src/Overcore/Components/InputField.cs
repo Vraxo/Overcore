@@ -101,6 +101,43 @@ public sealed class InputField : Component
         MarkCaretActivity();
     }
 
+    internal void SelectWordAt(int position)
+    {
+        if (_value.Length == 0) return;
+        int index = Math.Clamp(position, 0, _value.Length);
+        if (index == _value.Length) index = PreviousCharacterIndex(_value, index);
+        if (!IsWordCharacterAt(_value, index))
+        {
+            int start = index;
+            int end = NextCharacterIndex(_value, index);
+            _selectionAnchor = start;
+            CaretPosition = end;
+            MarkCaretActivity();
+            return;
+        }
+
+        int wordStart = index;
+        while (wordStart > 0)
+        {
+            int previous = PreviousCharacterIndex(_value, wordStart);
+            if (!IsWordCharacterAt(_value, previous)) break;
+            wordStart = previous;
+        }
+        int wordEnd = NextCharacterIndex(_value, index);
+        while (wordEnd < _value.Length && IsWordCharacterAt(_value, wordEnd))
+            wordEnd = NextCharacterIndex(_value, wordEnd);
+        _selectionAnchor = wordStart;
+        CaretPosition = wordEnd;
+        MarkCaretActivity();
+    }
+
+    private static bool IsWordCharacterAt(string value, int index)
+    {
+        if (index < 0 || index >= value.Length) return false;
+        Rune rune = Rune.GetRuneAt(value, index);
+        return Rune.IsLetterOrDigit(rune) || rune.Value == '_';
+    }
+
     internal void SetCaretFromPointer(int position, bool extendSelection)
     {
         CaretPosition = Math.Clamp(position, 0, _value.Length);

@@ -188,6 +188,7 @@ internal sealed class VeldridUIRenderer : IDisposable
                 Vector3 tint = image.Color;
                 if (element.Button is { } button) tint *= _events.GetTint(button);
                 else if (element.Toggle is { } toggle) tint *= _events.GetTint(toggle);
+                else if (element.InputField is { } inputField) tint *= _events.GetTint(inputField);
                 tint = Vector3.Clamp(tint, Vector3.Zero, Vector3.One);
                 float alpha = Math.Clamp(image.Alpha, 0f, 1f);
                 ResolvedSprite sprite = SpriteAssetLoader.Resolve(image);

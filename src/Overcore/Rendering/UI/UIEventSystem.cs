@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.InputSystem;
+using System.Diagnostics;
 using System.Numerics;
 
 namespace Overcore.Rendering.UI;
@@ -31,6 +32,9 @@ public sealed class UIEventSystem : IDisposable
     private Component? _focusedControl;
     private bool _wasPointerDown;
     private InputField? _pointerSelectingInput;
+    private InputField? _lastClickedInput;
+    private Vector2 _lastInputClickPosition;
+    private long _lastInputClickTimestamp;
 
     /// <summary>Renderer-supplied hit test that maps a text field's local X coordinate to a caret stop.</summary>
     public Func<InputField, UIElement, float, int>? InputCaretResolver { get; set; }
@@ -94,12 +98,29 @@ public sealed class UIEventSystem : IDisposable
 
             if (HoveredControl is InputField inputField)
             {
-                _pointerSelectingInput = inputField;
                 UpdateInputCaretFromPointer(elements, inputField, pointerPosition, extendSelection: false);
+                long now = Stopwatch.GetTimestamp();
+                bool doubleClick = ReferenceEquals(_lastClickedInput, inputField)
+                    && Stopwatch.GetElapsedTime(_lastInputClickTimestamp, now).TotalMilliseconds <= 500d
+                    && Vector2.DistanceSquared(pointerPosition, _lastInputClickPosition) <= 25f;
+                if (doubleClick)
+                {
+                    inputField.SelectWordAt(inputField.CaretPosition);
+                    _pointerSelectingInput = null;
+                    _lastClickedInput = null;
+                }
+                else
+                {
+                    _pointerSelectingInput = inputField;
+                    _lastClickedInput = inputField;
+                    _lastInputClickPosition = pointerPosition;
+                    _lastInputClickTimestamp = now;
+                }
             }
             else
             {
                 _pointerSelectingInput = null;
+                _lastClickedInput = null;
             }
         }
 
@@ -178,6 +199,15 @@ public sealed class UIEventSystem : IDisposable
         }
 
         return toggle.IsOn ? toggle.OnColor : toggle.OffColor;
+    }
+
+    public Vector3 GetTint(InputField inputField)
+    {
+        if (!inputField.Interactable) return new Vector3(0.48f);
+        if (inputField.ReadOnly) return new Vector3(0.86f);
+        if (ReferenceEquals(_focusedControl, inputField)) return new Vector3(0.94f, 0.97f, 1f);
+        if (ReferenceEquals(HoveredControl, inputField)) return new Vector3(1.08f);
+        return Vector3.One;
     }
 
     private static Component? HitControl(IReadOnlyList<UIElement> elements, Vector2 position)
