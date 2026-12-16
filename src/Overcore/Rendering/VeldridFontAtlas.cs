@@ -89,9 +89,19 @@ internal sealed class VeldridFontAtlas : IDisposable
             source = _arabicFallbackFont.FindGlyphNoFallback(atlasCodepoint);
         }
         if (source.NativePtr == null) source = font.FindGlyph(atlasCodepoint);
-        glyph = new Glyph(source.AdvanceX, source.X0, source.Y0, source.X1, source.Y1,
-            source.U0, source.V0, source.U1, source.V1);
-        return source.AdvanceX > 0f || (source.X0 != source.X1 && source.Y0 != source.Y1);
+        if (source.NativePtr == null)
+        {
+            glyph = default;
+            return false;
+        }
+
+        // ImGui packs Colored, Visible and Codepoint into one uint. ImGui.NET 1.89.4
+        // exposes them as three uint fields, shifting every subsequent generated field
+        // accessor by eight bytes. Read the native layout directly so metrics and UVs are valid.
+        float* metrics = (float*)((byte*)source.NativePtr + sizeof(uint));
+        glyph = new Glyph(metrics[0], metrics[1], metrics[2], metrics[3], metrics[4],
+            metrics[5], metrics[6], metrics[7], metrics[8]);
+        return metrics[0] > 0f || (metrics[1] != metrics[3] && metrics[2] != metrics[4]);
     }
 
     private ImFontPtr GetFont(string? fontName)
