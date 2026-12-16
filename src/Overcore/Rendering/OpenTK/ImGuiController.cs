@@ -86,6 +86,9 @@ public class ImGuiController : IUIController
 
     internal float GetFontPixelSize(string? fontName) => GetFont(fontName).FontSize;
 
+    /// <summary>Distance from a font's top-of-line to its baseline, in atlas pixels.</summary>
+    internal float GetFontAscent(string? fontName) => GetFont(fontName).Ascent;
+
     internal bool EnsureFont(string? fontName)
     {
         if (String.IsNullOrWhiteSpace(fontName))

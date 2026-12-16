@@ -75,6 +75,9 @@ internal sealed class VeldridFontAtlas : IDisposable
 
     public float GetFontPixelSize(string? fontName) => GetFont(fontName).FontSize;
 
+    /// <summary>Distance from a font's top-of-line to its baseline, in atlas pixels.</summary>
+    public float GetFontAscent(string? fontName) => GetFont(fontName).Ascent;
+
     public unsafe bool TryGetGlyph(string? fontName, Rune codepoint, out Glyph glyph)
     {
         // ImGui.NET 1.89 exposes ushort glyph lookup; retain supplementary characters as one fallback glyph.

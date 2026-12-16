@@ -25,6 +25,7 @@ internal sealed class VeldridUITextRenderer
 
         float canvasScale = element.Canvas.GetScale(width, height);
         float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontAtlas.GetFontPixelSize(text.FontName));
+        float fontAscent = _fontAtlas.GetFontAscent(text.FontName);
         float characterSpacing = float.IsFinite(text.CharacterSpacing) ? text.CharacterSpacing * canvasScale : 0f;
         float lineSpacing = float.IsFinite(text.LineSpacing) ? text.LineSpacing * canvasScale : 0f;
         float lineAdvance = text.FontSize * canvasScale + lineSpacing;
@@ -49,7 +50,8 @@ internal sealed class VeldridUITextRenderer
             float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
                 text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
             float cursorX = element.Rect.X + horizontalOffset;
-            float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance;
+            // ImFontGlyph Y0/Y1 are baseline-relative; place the baseline one font ascent below the line top.
+            float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance + fontAscent * glyphScale;
             int visibleGlyphs = 0;
             foreach (VisualTextCluster cluster in visualLines[lineIndex].Clusters)
             foreach (Rune codepoint in cluster.Text.EnumerateRunes())
