@@ -265,7 +265,10 @@ void main()
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.Repeat);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
         GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
-        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba, width, height, 0, PixelFormat.Bgra, PixelType.UnsignedByte, pixels);
+        // ImGui's GetTexDataAsRGBA32 returns bytes in R, G, B, A order. Uploading as
+        // BGRA swaps the red and blue channels and can break colored glyph coverage on drivers
+        // that do not treat the atlas as an alpha-only texture.
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba, width, height, 0, PixelFormat.Rgba, PixelType.UnsignedByte, pixels);
 
         io.Fonts.SetTexID(_fontTexture);
         io.Fonts.ClearTexData();
