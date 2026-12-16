@@ -29,6 +29,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
     private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private static readonly Text DefaultInputFieldText = new() { FontSize = 24f };
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
+    private static readonly Vector3 TextSelectionColor = new(0.20f, 0.40f, 0.78f);
 
     private sealed class UIBatch(int textureHandle, RectF? clipRect, IReadOnlyList<RoundedRectClip>? roundedClips)
     {
@@ -257,8 +258,12 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 {
                     string content = String.IsNullOrEmpty(inputField.Value) ? inputField.Placeholder : inputField.Value;
                     Vector3? color = String.IsNullOrEmpty(inputField.Value) ? inputField.PlaceholderColor : null;
-                    int? caret = ReferenceEquals(_events.FocusedInputField, inputField) ? inputField.CaretPosition : null;
-                    AppendText(batch.Vertices, element, textStyle, width, height, content, color, caret, forceSingleLine: true);
+                    bool focused = ReferenceEquals(_events.FocusedInputField, inputField);
+                    int? caret = focused ? inputField.CaretPosition : null;
+                    int? selectionStart = focused && inputField.HasSelection ? inputField.SelectionStart : null;
+                    int? selectionEnd = focused && inputField.HasSelection ? inputField.SelectionEnd : null;
+                    AppendText(batch.Vertices, element, textStyle, width, height, content, color, caret,
+                        forceSingleLine: true, selectionStart: selectionStart, selectionEnd: selectionEnd);
                 }
                 else
                 {
@@ -507,7 +512,8 @@ internal sealed class OpenGLUIRenderer : IDisposable
     }
 
     private void AppendText(List<float> vertices, UIElement element, Text text, int viewportWidth, int viewportHeight,
-        string? contentOverride = null, Vector3? colorOverride = null, int? caretIndex = null, bool forceSingleLine = false)
+        string? contentOverride = null, Vector3? colorOverride = null, int? caretIndex = null, bool forceSingleLine = false,
+        int? selectionStart = null, int? selectionEnd = null)
     {
         string content = contentOverride ?? text.Content;
         if (_fontSource is null || (String.IsNullOrEmpty(content) && !caretIndex.HasValue) || text.FontSize <= 0f || text.Alpha <= 0f)
@@ -536,6 +542,20 @@ internal sealed class OpenGLUIRenderer : IDisposable
         };
         Vector3 color = Vector3.Clamp(colorOverride ?? text.Color, Vector3.Zero, Vector3.One);
         float alpha = Math.Clamp(text.Alpha, 0f, 1f);
+
+        if (selectionStart is { } selectedStart && selectionEnd is { } selectedEnd
+            && selectedEnd > selectedStart && visualLines.Length > 0)
+        {
+            float selectionX0 = visualLines[0].GetCaretOffset(Math.Clamp(selectedStart, 0, content.Length),
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            float selectionX1 = visualLines[0].GetCaretOffset(Math.Clamp(selectedEnd, 0, content.Length),
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            float selectionLeft = element.Rect.X + ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[0],
+                text.HorizontalAlignment, visualLines[0].IsRightToLeft) + MathF.Min(selectionX0, selectionX1);
+            AppendSolidRect(vertices, new RectF(selectionLeft, element.Rect.Y + verticalOffset,
+                MathF.Abs(selectionX1 - selectionX0), text.FontSize * canvasScale),
+                viewportWidth, viewportHeight, TextSelectionColor, 0.72f);
+        }
 
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {

@@ -323,13 +323,20 @@ public sealed class UIEventSystem : IDisposable
 
         if (_acceptLegacyEdges) inputField.InsertText(Input.TextInput);
         TextDirection direction = inputField.GameObject?.GetComponent<Text>()?.Direction ?? TextDirection.Auto;
+        bool control = Input.IsKeyDown(Key.ControlLeft) || Input.IsKeyDown(Key.ControlRight);
+        bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
+        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.A))
+        {
+            inputField.SelectAll();
+        }
+
         foreach (Key key in new[] { Key.Left, Key.Right, Key.Home, Key.End, Key.BackSpace, Key.Delete })
         {
             if (!_acceptLegacyEdges || !Input.WasKeyPressed(key)) continue;
-            IReadOnlyList<int>? visualCaretStops = key is Key.Left or Key.Right
+            IReadOnlyList<int>? visualCaretStops = !control && (key is Key.Left or Key.Right)
                 ? ArabicTextLayout.ShapeLine(inputField.Value, direction).GetVisualCaretStops()
                 : null;
-            inputField.HandleKey(key, visualCaretStops);
+            inputField.HandleKey(key, visualCaretStops, extendSelection: shift, control: control);
         }
 
         if ((Performed("Submit") && !(_acceptLegacyEdges && Input.WasKeyPressed(Key.Space)))

@@ -34,6 +34,10 @@ public sealed class InputField : Component
 
     /// <summary>Current insertion point in UTF-16 code units; runtime-only.</summary>
     internal int CaretPosition { get; private set; }
+    private int _selectionAnchor;
+    internal int SelectionStart => Math.Min(CaretPosition, _selectionAnchor);
+    internal int SelectionEnd => Math.Max(CaretPosition, _selectionAnchor);
+    internal bool HasSelection => SelectionStart != SelectionEnd;
 
     /// <summary>Raised when the text value changes.</summary>
     public event Action<string>? ValueChanged;
@@ -57,7 +61,8 @@ public sealed class InputField : Component
             }
 
             string value = rune.ToString();
-            if (_maxLength == 0 || _value.Length + inserted.Length + value.Length <= _maxLength)
+            int retainedLength = _value.Length - (SelectionEnd - SelectionStart);
+            if (_maxLength == 0 || retainedLength + inserted.Length + value.Length <= _maxLength)
             {
                 inserted.Append(value);
             }
@@ -68,20 +73,48 @@ public sealed class InputField : Component
             return;
         }
 
-        string updated = _value.Insert(CaretPosition, inserted.ToString());
-        CaretPosition += inserted.Length;
+        int insertionPoint = SelectionStart;
+        string updated = _value.Remove(SelectionStart, SelectionEnd - SelectionStart)
+            .Insert(insertionPoint, inserted.ToString());
+        CaretPosition = insertionPoint + inserted.Length;
+        _selectionAnchor = CaretPosition;
         SetValue(updated, updateCaret: false);
     }
 
-    internal void HandleKey(Key key, IReadOnlyList<int>? visualCaretStops = null)
+    internal void SelectAll()
     {
+        _selectionAnchor = 0;
+        CaretPosition = _value.Length;
+    }
+
+    internal void HandleKey(Key key, IReadOnlyList<int>? visualCaretStops = null,
+        bool extendSelection = false, bool control = false)
+    {
+        if (key is Key.BackSpace or Key.Delete && !ReadOnly && HasSelection)
+        {
+            DeleteSelection();
+            return;
+        }
+
+        if (HasSelection && !extendSelection && (key is Key.Left or Key.Right))
+        {
+            CaretPosition = key == Key.Left ? SelectionStart : SelectionEnd;
+            _selectionAnchor = CaretPosition;
+            return;
+        }
+
+        int previousCaret = CaretPosition;
         switch (key)
         {
             case Key.Left:
-                MoveCaret(visualCaretStops, -1, () => PreviousCharacterIndex(_value, CaretPosition));
+                MoveCaret(visualCaretStops, -1, () => control
+                    ? PreviousWordIndex(_value, CaretPosition)
+                    : PreviousCharacterIndex(_value, CaretPosition));
                 break;
             case Key.Right:
-                MoveCaret(visualCaretStops, 1, () => NextCharacterIndex(_value, CaretPosition));
+                MoveCaret(visualCaretStops, 1, () => control
+                    ? NextWordIndex(_value, CaretPosition)
+                    : NextCharacterIndex(_value, CaretPosition));
                 break;
             case Key.Home:
                 CaretPosition = 0;
@@ -91,22 +124,61 @@ public sealed class InputField : Component
                 break;
             case Key.BackSpace when !ReadOnly && CaretPosition > 0:
             {
-                int previous = PreviousCharacterIndex(_value, CaretPosition);
-                string withoutPrevious = _value.Remove(previous, CaretPosition - previous);
+                int previous = control ? PreviousWordIndex(_value, CaretPosition) : PreviousCharacterIndex(_value, CaretPosition);
+                SetValue(_value.Remove(previous, CaretPosition - previous), updateCaret: false);
                 CaretPosition = previous;
-                SetValue(withoutPrevious, updateCaret: false);
                 break;
             }
             case Key.Delete when !ReadOnly && CaretPosition < _value.Length:
             {
-                int next = NextCharacterIndex(_value, CaretPosition);
+                int next = control ? NextWordIndex(_value, CaretPosition) : NextCharacterIndex(_value, CaretPosition);
                 SetValue(_value.Remove(CaretPosition, next - CaretPosition), updateCaret: false);
                 break;
             }
+            default:
+                return;
+        }
+
+        if (extendSelection)
+        {
+            if (_selectionAnchor == previousCaret) _selectionAnchor = previousCaret;
+        }
+        else
+        {
+            _selectionAnchor = CaretPosition;
         }
     }
 
-    internal void MoveCaretToEnd() => CaretPosition = _value.Length;
+    internal void MoveCaretToEnd()
+    {
+        CaretPosition = _value.Length;
+        _selectionAnchor = CaretPosition;
+    }
+
+    private void DeleteSelection()
+    {
+        int start = SelectionStart;
+        SetValue(_value.Remove(start, SelectionEnd - start), updateCaret: false);
+        CaretPosition = start;
+        _selectionAnchor = start;
+    }
+
+    private static int PreviousWordIndex(string value, int position)
+    {
+        int index = PreviousCharacterIndex(value, position);
+        while (index > 0 && Char.IsWhiteSpace(value, index)) index = PreviousCharacterIndex(value, index);
+        while (index > 0 && !Char.IsWhiteSpace(value, PreviousCharacterIndex(value, index)))
+            index = PreviousCharacterIndex(value, index);
+        return index;
+    }
+
+    private static int NextWordIndex(string value, int position)
+    {
+        int index = position;
+        while (index < value.Length && !Char.IsWhiteSpace(value, index)) index = NextCharacterIndex(value, index);
+        while (index < value.Length && Char.IsWhiteSpace(value, index)) index = NextCharacterIndex(value, index);
+        return index;
+    }
 
     private void MoveCaret(IReadOnlyList<int>? visualStops, int direction, Func<int> logicalFallback)
     {
@@ -146,6 +218,7 @@ public sealed class InputField : Component
             if (updateCaret)
             {
                 CaretPosition = Math.Clamp(CaretPosition, 0, _value.Length);
+                _selectionAnchor = Math.Clamp(_selectionAnchor, 0, _value.Length);
             }
             return;
         }
@@ -154,10 +227,12 @@ public sealed class InputField : Component
         if (updateCaret)
         {
             CaretPosition = _value.Length;
+            _selectionAnchor = CaretPosition;
         }
         else
         {
             CaretPosition = Math.Clamp(CaretPosition, 0, _value.Length);
+            _selectionAnchor = Math.Clamp(_selectionAnchor, 0, _value.Length);
         }
         Notify(ValueChanged, _value, "ValueChanged");
     }
