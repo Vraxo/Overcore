@@ -43,6 +43,8 @@ public class OpenTKGameWindow : IGameWindow
             AlphaBits = 8
         };
         _window = new OTKGameWindow(gameWindowSettings, nativeWindowSettings);
+        Input.ReadClipboard = () => _window.ClipboardString;
+        Input.WriteClipboard = text => _window.ClipboardString = text;
 
         _window.Load += OnLoad;
         _window.Resize += OnResize;
@@ -222,6 +224,8 @@ public class OpenTKGameWindow : IGameWindow
     public void Dispose()
     {
         Input.OnLockStateChanged -= OnLockStateChanged;
+        Input.ReadClipboard = null;
+        Input.WriteClipboard = null;
         _gamepads.Dispose();
         global::Overcore.InputSystem.InputSystem.Default.SetTextInputFocus(this, false);
         Input.ClearState();

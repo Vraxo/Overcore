@@ -27,7 +27,7 @@ GameObjects:
       AnchorMin: [0.08, 0.08]
       AnchorMax: [0.08, 0.08]
       AnchoredPosition: [0, 0]
-      SizeDelta: [900, 58]
+      SizeDelta: [900, 80]
       Pivot: [0, 0]
     Text:
       Content: "Overcore UI Showcase"

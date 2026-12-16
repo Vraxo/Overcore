@@ -9,12 +9,13 @@ namespace Overcore.Core;
 /// <summary>Builds glyph geometry and measures shaped text for the Veldrid UI renderer.</summary>
 internal sealed class VeldridUITextRenderer
 {
+    private const float InputTextPadding = 8f;
     private readonly VeldridFontAtlas _fontAtlas;
 
     public VeldridUITextRenderer(VeldridFontAtlas fontAtlas) => _fontAtlas = fontAtlas;
 
     internal RectF? AppendText(List<VeldridUIRenderer.Vertex> vertices, UIElement element, Text text, int width, int height,
-        string? contentOverride, Vector3? colorOverride, int? caretIndex, bool forceSingleLine)
+        string? contentOverride, Vector3? colorOverride, int? caretIndex, bool forceSingleLine, InputField? inputField = null)
     {
         string content = contentOverride ?? text.Content;
         if ((String.IsNullOrEmpty(content) && !caretIndex.HasValue) || !float.IsFinite(text.FontSize)
@@ -44,12 +45,20 @@ internal sealed class VeldridUITextRenderer
         };
         Vector3 color = Vector3.Clamp(colorOverride ?? text.Color, Vector3.Zero, Vector3.One);
         float alpha = Math.Clamp(text.Alpha, 0f, 1f);
+        float inputTextOffset = 0f;
+        if (inputField is not null && visualLines.Length > 0)
+        {
+            float currentCaretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            inputField.EnsureCaretVisible(currentCaretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
+            inputTextOffset = InputTextPadding - inputField.ScrollOffset;
+        }
 
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
                 text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
-            float cursorX = element.Rect.X + horizontalOffset;
+            float cursorX = element.Rect.X + horizontalOffset + inputTextOffset;
             // ImFontGlyph Y0/Y1 are baseline-relative; place the baseline one font ascent below the line top.
             float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance + fontAscent * glyphScale;
             int visibleGlyphs = 0;
@@ -80,8 +89,36 @@ internal sealed class VeldridUITextRenderer
             text.HorizontalAlignment, visualLines[0].IsRightToLeft);
         float visualCaretOffset = visualLines[0].GetCaretOffset(caret,
             cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-        float caretX = element.Rect.X + caretOffset + visualCaretOffset;
+        float caretX = element.Rect.X + caretOffset + inputTextOffset + visualCaretOffset;
         return new RectF(caretX, element.Rect.Y + verticalOffset, MathF.Max(1f, canvasScale), text.FontSize * canvasScale);
+    }
+
+    internal RectF? GetSelectionRect(UIElement element, Text text, InputField inputField, int width, int height)
+    {
+        if (!inputField.HasSelection) return null;
+        float canvasScale = element.Canvas.GetScale(width, height);
+        float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontAtlas.GetFontPixelSize(text.FontName));
+        float characterSpacing = text.CharacterSpacing * canvasScale;
+        VisualTextLine line = ArabicTextLayout.ShapeLine(inputField.Value, text.Direction);
+        float lineWidth = MeasureLine(line, text.FontName, glyphScale, characterSpacing);
+        float caretOffset = line.GetCaretOffset(inputField.CaretPosition,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidth);
+        float first = line.GetCaretOffset(inputField.SelectionStart,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        float second = line.GetCaretOffset(inputField.SelectionEnd,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        float alignment = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidth,
+            text.HorizontalAlignment, line.IsRightToLeft);
+        float blockHeight = text.FontSize * canvasScale;
+        float verticalOffset = text.VerticalAlignment switch
+        {
+            VerticalTextAlignment.Middle => (element.Rect.Height - blockHeight) * 0.5f,
+            VerticalTextAlignment.Bottom => element.Rect.Height - blockHeight,
+            _ => 0f
+        };
+        return new RectF(element.Rect.X + alignment + InputTextPadding - inputField.ScrollOffset + MathF.Min(first, second),
+            element.Rect.Y + verticalOffset, MathF.Abs(second - first), blockHeight);
     }
 
     private float MeasureLine(string line, string? fontName, float glyphScale, float characterSpacing,

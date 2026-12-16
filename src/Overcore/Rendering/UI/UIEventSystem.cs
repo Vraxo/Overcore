@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.InputSystem;
+using System.Diagnostics;
 using System.Numerics;
 
 namespace Overcore.Rendering.UI;
@@ -30,6 +31,13 @@ public sealed class UIEventSystem : IDisposable
     private Component? _pressedControl;
     private Component? _focusedControl;
     private bool _wasPointerDown;
+    private InputField? _pointerSelectingInput;
+    private InputField? _lastClickedInput;
+    private Vector2 _lastInputClickPosition;
+    private long _lastInputClickTimestamp;
+
+    /// <summary>Renderer-supplied hit test that maps a text field's local X coordinate to a caret stop.</summary>
+    public Func<InputField, UIElement, float, int>? InputCaretResolver { get; set; }
 
     public Button? HoveredButton => HoveredControl as Button;
     public Toggle? HoveredToggle => HoveredControl as Toggle;
@@ -87,6 +95,38 @@ public sealed class UIEventSystem : IDisposable
             {
                 _pressedControl = HoveredControl;
             }
+
+            if (HoveredControl is InputField inputField)
+            {
+                UpdateInputCaretFromPointer(elements, inputField, pointerPosition, extendSelection: false);
+                long now = Stopwatch.GetTimestamp();
+                bool doubleClick = ReferenceEquals(_lastClickedInput, inputField)
+                    && Stopwatch.GetElapsedTime(_lastInputClickTimestamp, now).TotalMilliseconds <= 500d
+                    && Vector2.DistanceSquared(pointerPosition, _lastInputClickPosition) <= 25f;
+                if (doubleClick)
+                {
+                    inputField.SelectWordAt(inputField.CaretPosition);
+                    _pointerSelectingInput = null;
+                    _lastClickedInput = null;
+                }
+                else
+                {
+                    _pointerSelectingInput = inputField;
+                    _lastClickedInput = inputField;
+                    _lastInputClickPosition = pointerPosition;
+                    _lastInputClickTimestamp = now;
+                }
+            }
+            else
+            {
+                _pointerSelectingInput = null;
+                _lastClickedInput = null;
+            }
+        }
+
+        if (_pointerSelectingInput is { } selectingInput && pointerDown)
+        {
+            UpdateInputCaretFromPointer(elements, selectingInput, pointerPosition, extendSelection: true);
         }
 
         if (ActionMap.Enabled)
@@ -108,6 +148,7 @@ public sealed class UIEventSystem : IDisposable
 
         if (pointerReleased)
         {
+            _pointerSelectingInput = null;
             if (IsInteractable(_pressedControl) && ReferenceEquals(_pressedControl, HoveredControl))
             {
                 switch (_pressedControl)
@@ -160,6 +201,15 @@ public sealed class UIEventSystem : IDisposable
         return toggle.IsOn ? toggle.OnColor : toggle.OffColor;
     }
 
+    public Vector3 GetTint(InputField inputField)
+    {
+        if (!inputField.Interactable) return new Vector3(0.48f);
+        if (inputField.ReadOnly) return new Vector3(0.86f);
+        if (ReferenceEquals(_focusedControl, inputField)) return new Vector3(0.94f, 0.97f, 1f);
+        if (ReferenceEquals(HoveredControl, inputField)) return new Vector3(1.08f);
+        return Vector3.One;
+    }
+
     private static Component? HitControl(IReadOnlyList<UIElement> elements, Vector2 position)
     {
         for (int index = elements.Count - 1; index >= 0; index--)
@@ -195,6 +245,17 @@ public sealed class UIEventSystem : IDisposable
         }
 
         return null;
+    }
+
+    private void UpdateInputCaretFromPointer(IReadOnlyList<UIElement> elements, InputField inputField,
+        Vector2 pointerPosition, bool extendSelection)
+    {
+        if (InputCaretResolver is null) return;
+        UIElement? element = elements.LastOrDefault(item => ReferenceEquals(item.InputField, inputField));
+        if (element is null) return;
+        float localX = Math.Clamp(pointerPosition.X, element.Rect.X, element.Rect.Right) - element.Rect.X;
+        int caret = InputCaretResolver(inputField, element, localX);
+        inputField.SetCaretFromPointer(caret, extendSelection);
     }
 
     private static bool ContainsPointer(UIElement element, Vector2 position) =>
@@ -323,13 +384,44 @@ public sealed class UIEventSystem : IDisposable
 
         if (_acceptLegacyEdges) inputField.InsertText(Input.TextInput);
         TextDirection direction = inputField.GameObject?.GetComponent<Text>()?.Direction ?? TextDirection.Auto;
+        bool control = Input.IsKeyDown(Key.ControlLeft) || Input.IsKeyDown(Key.ControlRight);
+        bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
+        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.C))
+        {
+            if (inputField.HasSelection) Input.TryWriteClipboardText(inputField.SelectedText);
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.X))
+        {
+            if (inputField.HasSelection)
+            {
+                Input.TryWriteClipboardText(inputField.SelectedText);
+                inputField.DeleteSelectedText();
+            }
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.V))
+        {
+            if (Input.TryReadClipboardText() is { Length: > 0 } pastedText) inputField.InsertText(pastedText);
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Z))
+        {
+            if (shift) inputField.Redo(); else inputField.Undo();
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Y))
+        {
+            inputField.Redo();
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.A))
+        {
+            inputField.SelectAll();
+        }
+
         foreach (Key key in new[] { Key.Left, Key.Right, Key.Home, Key.End, Key.BackSpace, Key.Delete })
         {
             if (!_acceptLegacyEdges || !Input.WasKeyPressed(key)) continue;
-            IReadOnlyList<int>? visualCaretStops = key is Key.Left or Key.Right
+            IReadOnlyList<int>? visualCaretStops = !control && (key is Key.Left or Key.Right)
                 ? ArabicTextLayout.ShapeLine(inputField.Value, direction).GetVisualCaretStops()
                 : null;
-            inputField.HandleKey(key, visualCaretStops);
+            inputField.HandleKey(key, visualCaretStops, extendSelection: shift, control: control);
         }
 
         if ((Performed("Submit") && !(_acceptLegacyEdges && Input.WasKeyPressed(Key.Space)))

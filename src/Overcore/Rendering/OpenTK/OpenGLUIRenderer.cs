@@ -1,6 +1,5 @@
 using Overcore.Components;
 using Overcore.Core;
-using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.UI;
 using OpenTK.Graphics.OpenGL4;
@@ -15,6 +14,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
     private const int FloatsPerVertex = 11;
     private const int MaxRoundedMasks = 32;
     private const int MaxAlphaMasks = 8;
+    private const float InputTextPadding = 8f;
 
     private readonly ShaderProgram _shader;
     private readonly int _roundedMaskCountLocation;
@@ -30,7 +30,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
     private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private static readonly Text DefaultInputFieldText = new() { FontSize = 24f };
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
-    private static readonly HashSet<string> s_textDiagnostics = new(StringComparer.Ordinal);
+    private static readonly Vector3 TextSelectionColor = new(0.20f, 0.40f, 0.78f);
 
     private sealed class UIBatch(int textureHandle, RectF? clipRect, IReadOnlyList<RoundedRectClip>? roundedClips)
     {
@@ -47,6 +47,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
     {
         _fontSource = fontSource;
         _resources = resources;
+        _events.InputCaretResolver = ResolveInputCaret;
         const string vertex = """
             #version 330 core
             layout (location = 0) in vec2 aPosition;
@@ -165,6 +166,8 @@ internal sealed class OpenGLUIRenderer : IDisposable
 
         width = Math.Max(width, 1);
         height = Math.Max(height, 1);
+        _viewportWidthForCaret = width;
+        _viewportHeightForCaret = height;
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, targetFramebuffer);
         GL.Viewport(0, 0, width, height);
         if (clearTarget)
@@ -203,6 +206,10 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 else if (element.Toggle is { } toggle)
                 {
                     imageColor *= _events.GetTint(toggle);
+                }
+                else if (element.InputField is { } inputField)
+                {
+                    imageColor *= _events.GetTint(inputField);
                 }
 
                 if (image.Alpha > 0f)
@@ -259,8 +266,12 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 {
                     string content = String.IsNullOrEmpty(inputField.Value) ? inputField.Placeholder : inputField.Value;
                     Vector3? color = String.IsNullOrEmpty(inputField.Value) ? inputField.PlaceholderColor : null;
-                    int? caret = ReferenceEquals(_events.FocusedInputField, inputField) ? inputField.CaretPosition : null;
-                    AppendText(batch.Vertices, element, textStyle, width, height, content, color, caret, forceSingleLine: true);
+                    bool focused = ReferenceEquals(_events.FocusedInputField, inputField);
+                    int? caret = focused && inputField.IsCaretVisible ? inputField.CaretPosition : null;
+                    int? selectionStart = focused && inputField.HasSelection ? inputField.SelectionStart : null;
+                    int? selectionEnd = focused && inputField.HasSelection ? inputField.SelectionEnd : null;
+                    AppendText(batch.Vertices, element, textStyle, width, height, content, color, caret,
+                        forceSingleLine: true, selectionStart: selectionStart, selectionEnd: selectionEnd, inputField: inputField);
                 }
                 else
                 {
@@ -509,7 +520,8 @@ internal sealed class OpenGLUIRenderer : IDisposable
     }
 
     private void AppendText(List<float> vertices, UIElement element, Text text, int viewportWidth, int viewportHeight,
-        string? contentOverride = null, Vector3? colorOverride = null, int? caretIndex = null, bool forceSingleLine = false)
+        string? contentOverride = null, Vector3? colorOverride = null, int? caretIndex = null, bool forceSingleLine = false,
+        int? selectionStart = null, int? selectionEnd = null, InputField? inputField = null)
     {
         string content = contentOverride ?? text.Content;
         if (_fontSource is null || (String.IsNullOrEmpty(content) && !caretIndex.HasValue) || text.FontSize <= 0f || text.Alpha <= 0f)
@@ -520,9 +532,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
         float canvasScale = element.Canvas.GetScale(viewportWidth, viewportHeight);
         float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontSource.GetFontPixelSize(text.FontName));
         float fontAscent = _fontSource.GetFontAscent(text.FontName);
-        int verticesBeforeText = vertices.Count;
-        int glyphsFound = 0;
-        string? firstGlyphMetrics = null;
         float characterSpacing = text.CharacterSpacing * canvasScale;
         float lineSpacing = text.LineSpacing * canvasScale;
         float lineAdvance = text.FontSize * canvasScale + lineSpacing;
@@ -541,12 +550,34 @@ internal sealed class OpenGLUIRenderer : IDisposable
         };
         Vector3 color = Vector3.Clamp(colorOverride ?? text.Color, Vector3.Zero, Vector3.One);
         float alpha = Math.Clamp(text.Alpha, 0f, 1f);
+        float inputTextOffset = 0f;
+        if (inputField is not null && visualLines.Length > 0)
+        {
+            float caretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
+            inputTextOffset = InputTextPadding - inputField.ScrollOffset;
+        }
+
+        if (selectionStart is { } selectedStart && selectionEnd is { } selectedEnd
+            && selectedEnd > selectedStart && visualLines.Length > 0)
+        {
+            float selectionX0 = visualLines[0].GetCaretOffset(Math.Clamp(selectedStart, 0, content.Length),
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            float selectionX1 = visualLines[0].GetCaretOffset(Math.Clamp(selectedEnd, 0, content.Length),
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            float selectionLeft = element.Rect.X + ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[0],
+                text.HorizontalAlignment, visualLines[0].IsRightToLeft) + inputTextOffset + MathF.Min(selectionX0, selectionX1);
+            AppendSolidRect(vertices, new RectF(selectionLeft, element.Rect.Y + verticalOffset,
+                MathF.Abs(selectionX1 - selectionX0), text.FontSize * canvasScale),
+                viewportWidth, viewportHeight, TextSelectionColor, 0.72f);
+        }
 
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
                 text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
-            float cursorX = element.Rect.X + horizontalOffset;
+            float cursorX = element.Rect.X + horizontalOffset + inputTextOffset;
             // ImFontGlyph Y0/Y1 are baseline-relative; place the baseline one font ascent below the line top.
             float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance + fontAscent * glyphScale;
             int visibleGlyphs = 0;
@@ -554,8 +585,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
             foreach (Rune codepoint in cluster.Text.EnumerateRunes())
             {
                 if (!_fontSource.TryGetGlyph(text.FontName, codepoint, out ImGuiController.UIGlyph glyph)) continue;
-                glyphsFound++;
-                firstGlyphMetrics ??= $"{codepoint}: advance={glyph.AdvanceX}, bounds=({glyph.X0},{glyph.Y0})-({glyph.X1},{glyph.Y1}), uv=({glyph.U0},{glyph.V0})-({glyph.U1},{glyph.V1})";
                 float x0 = cursorX + glyph.X0 * glyphScale;
                 float y0 = lineTop + glyph.Y0 * glyphScale;
                 float x1 = cursorX + glyph.X1 * glyphScale;
@@ -581,21 +610,42 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 text.HorizontalAlignment, visualLines[0].IsRightToLeft);
             float caretOffset = visualLines[0].GetCaretOffset(caret,
                 cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-            float caretX = element.Rect.X + horizontalOffset + caretOffset;
+            float caretX = element.Rect.X + horizontalOffset + inputTextOffset + caretOffset;
             float caretY = element.Rect.Y + verticalOffset;
             AppendSolidRect(vertices, new RectF(caretX, caretY, MathF.Max(1f, canvasScale), text.FontSize * canvasScale),
                 viewportWidth, viewportHeight, color, alpha);
         }
 
-        string diagnosticKey = $"{text.FontName}|{content}";
-        if (s_textDiagnostics.Add(diagnosticKey))
-        {
-            int submittedGlyphQuads = (vertices.Count - verticesBeforeText) / (6 * FloatsPerVertex);
-            Logger.Info($"[UI text diagnostic] '{content}': font='{(String.IsNullOrWhiteSpace(text.FontName) ? "<built-in>" : text.FontName)}', " +
-                $"texture={_fontSource.FontTextureHandle}, glyphs found={glyphsFound}, glyph quads submitted={submittedGlyphQuads}, " +
-                $"first glyph: {firstGlyphMetrics ?? "<none>"}.");
-        }
     }
+
+    private int ResolveInputCaret(InputField inputField, UIElement element, float localX)
+    {
+        if (_fontSource is null) return inputField.Value.Length;
+        Text style = element.GameObject.GetComponent<Text>() ?? DefaultInputFieldText;
+        float scale = style.FontSize * element.Canvas.GetScale(_viewportWidthForCaret, _viewportHeightForCaret)
+            / MathF.Max(1f, _fontSource.GetFontPixelSize(style.FontName));
+        float spacing = style.CharacterSpacing * element.Canvas.GetScale(_viewportWidthForCaret, _viewportHeightForCaret);
+        VisualTextLine line = ArabicTextLayout.ShapeLine(inputField.Value, style.Direction);
+        IReadOnlyList<int> stops = line.GetVisualCaretStops();
+        float target = localX - InputTextPadding + inputField.ScrollOffset;
+        int best = stops.Count == 0 ? 0 : stops[0];
+        float bestDistance = float.MaxValue;
+        foreach (int stop in stops)
+        {
+            float x = line.GetCaretOffset(stop,
+                cluster => MeasureGlyphSequence(cluster, style.FontName, scale, spacing), spacing);
+            float distance = MathF.Abs(x - target);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = stop;
+            }
+        }
+        return best;
+    }
+
+    private int _viewportWidthForCaret = 1;
+    private int _viewportHeightForCaret = 1;
 
     private float MeasureLine(string line, string? fontName, float glyphScale, float characterSpacing,
         TextDirection direction = TextDirection.Auto) =>

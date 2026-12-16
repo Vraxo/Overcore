@@ -60,6 +60,130 @@ public class InputFieldTests
     }
 
     [Fact]
+    public void Update_SelectAllAndShiftArrowReplaceOnlySelectedText()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        field.Value = "Hello world";
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: true, pointerDown: true);
+
+        HeadlessInput.PressKey(Key.ControlLeft);
+        HeadlessInput.PressKey(Key.A);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        HeadlessInput.ReleaseKey(Key.ControlLeft);
+        HeadlessInput.ReleaseKey(Key.A);
+        window.ProcessEvents();
+        HeadlessInput.TypeText("Hi");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("Hi");
+
+        HeadlessInput.PressKey(Key.ShiftLeft);
+        HeadlessInput.PressKey(Key.Left);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        HeadlessInput.ReleaseKey(Key.ShiftLeft);
+        HeadlessInput.ReleaseKey(Key.Left);
+        window.ProcessEvents();
+        HeadlessInput.TypeText("!");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("H!");
+
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
+    public void Update_DoubleClickSelectsWordForReplacement()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        field.Value = "Hello world";
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new()
+        {
+            InputCaretResolver = (_, _, x) => Math.Clamp((int)MathF.Round(x / 10f), 0, field.Value.Length)
+        };
+
+        events.Update(elements, new Vector2(100f, 30f), pointerPressed: true, pointerDown: true);
+        events.Update(elements, new Vector2(100f, 30f), pointerPressed: false, pointerDown: false, pointerReleased: true);
+        events.Update(elements, new Vector2(100f, 30f), pointerPressed: true, pointerDown: true);
+        events.Update(elements, new Vector2(100f, 30f), pointerPressed: false, pointerDown: false, pointerReleased: true);
+        HeadlessInput.TypeText("!");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(100f, 30f), pointerPressed: false, pointerDown: false);
+
+        field.Value.Should().Be("Hello !");
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
+    public void Update_ControlZAndShiftControlZUndoAndRedoText()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: true, pointerDown: true);
+        HeadlessInput.TypeText("abc");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("abc");
+
+        HeadlessInput.PressKey(Key.ControlLeft);
+        HeadlessInput.PressKey(Key.Z);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().BeEmpty();
+        HeadlessInput.ReleaseKey(Key.Z);
+        HeadlessInput.PressKey(Key.ShiftLeft);
+        HeadlessInput.PressKey(Key.Z);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("abc");
+
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
+    public void Update_PointerDragSelectsTextAndSupportsReplacement()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        field.Value = "Hello world";
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new()
+        {
+            InputCaretResolver = (_, _, x) => Math.Clamp((int)MathF.Round(x / 10f), 0, field.Value.Length)
+        };
+
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: true, pointerDown: true);
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: true);
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: false, pointerReleased: true);
+        HeadlessInput.TypeText("!");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: false);
+
+        field.Value.Should().Be("H!world");
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
     public void Update_VisualRightArrowMovesIntoRtlTextAndInsertsAtLogicalCaret()
     {
         using HeadlessGameWindow window = new(800, 600);
