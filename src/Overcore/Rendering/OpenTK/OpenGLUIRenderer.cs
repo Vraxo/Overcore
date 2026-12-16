@@ -522,6 +522,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
         float fontAscent = _fontSource.GetFontAscent(text.FontName);
         int verticesBeforeText = vertices.Count;
         int glyphsFound = 0;
+        string? firstGlyphMetrics = null;
         float characterSpacing = text.CharacterSpacing * canvasScale;
         float lineSpacing = text.LineSpacing * canvasScale;
         float lineAdvance = text.FontSize * canvasScale + lineSpacing;
@@ -554,6 +555,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
             {
                 if (!_fontSource.TryGetGlyph(text.FontName, codepoint, out ImGuiController.UIGlyph glyph)) continue;
                 glyphsFound++;
+                firstGlyphMetrics ??= $"{codepoint}: advance={glyph.AdvanceX}, bounds=({glyph.X0},{glyph.Y0})-({glyph.X1},{glyph.Y1}), uv=({glyph.U0},{glyph.V0})-({glyph.U1},{glyph.V1})";
                 float x0 = cursorX + glyph.X0 * glyphScale;
                 float y0 = lineTop + glyph.Y0 * glyphScale;
                 float x1 = cursorX + glyph.X1 * glyphScale;
@@ -590,7 +592,8 @@ internal sealed class OpenGLUIRenderer : IDisposable
         {
             int submittedGlyphQuads = (vertices.Count - verticesBeforeText) / (6 * FloatsPerVertex);
             Logger.Info($"[UI text diagnostic] '{content}': font='{(String.IsNullOrWhiteSpace(text.FontName) ? "<built-in>" : text.FontName)}', " +
-                $"texture={_fontSource.FontTextureHandle}, glyphs found={glyphsFound}, glyph quads submitted={submittedGlyphQuads}.");
+                $"texture={_fontSource.FontTextureHandle}, glyphs found={glyphsFound}, glyph quads submitted={submittedGlyphQuads}, " +
+                $"first glyph: {firstGlyphMetrics ?? "<none>"}.");
         }
     }
 
