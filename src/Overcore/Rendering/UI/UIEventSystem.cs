@@ -356,7 +356,23 @@ public sealed class UIEventSystem : IDisposable
         TextDirection direction = inputField.GameObject?.GetComponent<Text>()?.Direction ?? TextDirection.Auto;
         bool control = Input.IsKeyDown(Key.ControlLeft) || Input.IsKeyDown(Key.ControlRight);
         bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
-        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Z))
+        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.C))
+        {
+            if (inputField.HasSelection) Input.TryWriteClipboardText(inputField.SelectedText);
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.X))
+        {
+            if (inputField.HasSelection)
+            {
+                Input.TryWriteClipboardText(inputField.SelectedText);
+                inputField.DeleteSelectedText();
+            }
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.V))
+        {
+            if (Input.TryReadClipboardText() is { Length: > 0 } pastedText) inputField.InsertText(pastedText);
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Z))
         {
             if (shift) inputField.Redo(); else inputField.Undo();
         }

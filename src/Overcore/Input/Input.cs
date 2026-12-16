@@ -15,6 +15,8 @@ public static class Input
 
     private static bool _isMouseLocked;
     private static string _textInput = String.Empty;
+    public static Func<string?>? ReadClipboard { get; set; }
+    public static Action<string>? WriteClipboard { get; set; }
     public static event Action<bool> OnLockStateChanged;
 
     /// <summary>Text characters received during the current input frame.</summary>
@@ -135,6 +137,18 @@ public static class Input
     {
         MouseWheelDelta = delta;
         InputSystem.InputSystem.MouseValue("scroll", delta, timestamp);
+    }
+
+    public static string? TryReadClipboardText()
+    {
+        try { return ReadClipboard?.Invoke(); }
+        catch { return null; }
+    }
+
+    public static void TryWriteClipboardText(string text)
+    {
+        try { WriteClipboard?.Invoke(text); }
+        catch { /* Clipboard availability is platform- and permission-dependent. */ }
     }
 
     public static bool IsKeyDown(Key key) => _pressedKeys.Contains(key);

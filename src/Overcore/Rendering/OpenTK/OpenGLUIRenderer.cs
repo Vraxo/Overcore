@@ -551,7 +551,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
         {
             float caretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
                 cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f);
+            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
             inputTextOffset = InputTextPadding - inputField.ScrollOffset;
         }
 

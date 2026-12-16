@@ -49,6 +49,7 @@ public sealed class InputField : Component
     internal int SelectionStart => Math.Min(CaretPosition, _selectionAnchor);
     internal int SelectionEnd => Math.Max(CaretPosition, _selectionAnchor);
     internal bool HasSelection => SelectionStart != SelectionEnd;
+    internal string SelectedText => HasSelection ? _value[SelectionStart..SelectionEnd] : String.Empty;
 
     /// <summary>Raised when the text value changes.</summary>
     public event Action<string>? ValueChanged;
@@ -107,9 +108,14 @@ public sealed class InputField : Component
         MarkCaretActivity();
     }
 
-    internal void EnsureCaretVisible(float caretX, float viewportWidth)
+    internal void EnsureCaretVisible(float caretX, float viewportWidth, float contentWidth)
     {
         float visibleWidth = MathF.Max(1f, viewportWidth);
+        if (contentWidth <= visibleWidth)
+        {
+            ScrollOffset = 0f;
+            return;
+        }
         if (caretX - ScrollOffset < 0f) ScrollOffset = caretX;
         else if (caretX - ScrollOffset > visibleWidth - 1f) ScrollOffset = caretX - visibleWidth + 1f;
         ScrollOffset = MathF.Max(0f, ScrollOffset);
@@ -187,6 +193,11 @@ public sealed class InputField : Component
     }
 
     private void MarkCaretActivity() => _caretActivityTimestamp = Stopwatch.GetTimestamp();
+
+    internal void DeleteSelectedText()
+    {
+        if (!ReadOnly && HasSelection) DeleteSelection();
+    }
 
     private void DeleteSelection()
     {

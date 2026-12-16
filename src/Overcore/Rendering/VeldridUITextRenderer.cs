@@ -50,7 +50,7 @@ internal sealed class VeldridUITextRenderer
         {
             float caretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
                 cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f);
+            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidths[0]);
             inputTextOffset = InputTextPadding - inputField.ScrollOffset;
         }
 
@@ -103,7 +103,7 @@ internal sealed class VeldridUITextRenderer
         float lineWidth = MeasureLine(line, text.FontName, glyphScale, characterSpacing);
         float caretOffset = line.GetCaretOffset(inputField.CaretPosition,
             cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-        inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f);
+        inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f, lineWidth);
         float first = line.GetCaretOffset(inputField.SelectionStart,
             cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
         float second = line.GetCaretOffset(inputField.SelectionEnd,
