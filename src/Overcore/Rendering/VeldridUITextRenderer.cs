@@ -93,6 +93,34 @@ internal sealed class VeldridUITextRenderer
         return new RectF(caretX, element.Rect.Y + verticalOffset, MathF.Max(1f, canvasScale), text.FontSize * canvasScale);
     }
 
+    internal RectF? GetSelectionRect(UIElement element, Text text, InputField inputField, int width, int height)
+    {
+        if (!inputField.HasSelection) return null;
+        float canvasScale = element.Canvas.GetScale(width, height);
+        float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontAtlas.GetFontPixelSize(text.FontName));
+        float characterSpacing = text.CharacterSpacing * canvasScale;
+        VisualTextLine line = ArabicTextLayout.ShapeLine(inputField.Value, text.Direction);
+        float lineWidth = MeasureLine(line, text.FontName, glyphScale, characterSpacing);
+        float caretOffset = line.GetCaretOffset(inputField.CaretPosition,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f);
+        float first = line.GetCaretOffset(inputField.SelectionStart,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        float second = line.GetCaretOffset(inputField.SelectionEnd,
+            cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+        float alignment = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidth,
+            text.HorizontalAlignment, line.IsRightToLeft);
+        float blockHeight = text.FontSize * canvasScale;
+        float verticalOffset = text.VerticalAlignment switch
+        {
+            VerticalTextAlignment.Middle => (element.Rect.Height - blockHeight) * 0.5f,
+            VerticalTextAlignment.Bottom => element.Rect.Height - blockHeight,
+            _ => 0f
+        };
+        return new RectF(element.Rect.X + alignment + InputTextPadding - inputField.ScrollOffset + MathF.Min(first, second),
+            element.Rect.Y + verticalOffset, MathF.Abs(second - first), blockHeight);
+    }
+
     private float MeasureLine(string line, string? fontName, float glyphScale, float characterSpacing,
         TextDirection direction = TextDirection.Auto) =>
         MeasureLine(ArabicTextLayout.ShapeLine(line, direction), fontName, glyphScale, characterSpacing);

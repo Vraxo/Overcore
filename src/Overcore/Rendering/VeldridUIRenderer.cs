@@ -46,6 +46,7 @@ internal sealed class VeldridUIRenderer : IDisposable
     private bool _disposed;
 
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
+    private static readonly Vector3 TextSelectionColor = new(0.20f, 0.40f, 0.78f);
     private const float InputTextPadding = 8f;
     private static readonly Text DefaultInputText = new() { FontSize = 24f, Wrap = false };
 
@@ -241,6 +242,15 @@ internal sealed class VeldridUIRenderer : IDisposable
                     singleLine = true;
                 }
                 RectF textClip = element.ClipRect is { } inherited ? inherited.Intersect(element.Rect) : element.Rect;
+                if (inputField is { HasSelection: true } && ReferenceEquals(_events.FocusedInputField, inputField))
+                {
+                    RectF? selection = _textRenderer.GetSelectionRect(element, style, inputField, width, height);
+                    if (selection is { } selectionRect)
+                    {
+                        Batch selectionBatch = GetBatch(batches, GetWhiteTexture(), textClip, element.RoundedClips);
+                        AppendSolid(selectionBatch.Vertices, selectionRect, width, height, TextSelectionColor);
+                    }
+                }
                 Batch textBatch = GetBatch(batches, _fontAtlas.Texture, textClip, element.RoundedClips);
                 RectF? caretRect = _textRenderer.AppendText(textBatch.Vertices, element, style, width, height,
                     content, color, caret, singleLine, inputField);
