@@ -46,12 +46,14 @@ internal sealed class VeldridUIRenderer : IDisposable
     private bool _disposed;
 
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
+    private const float InputTextPadding = 8f;
     private static readonly Text DefaultInputText = new() { FontSize = 24f, Wrap = false };
 
     public VeldridUIRenderer(GraphicsDevice device, IResourceManager resources)
     {
         _device = device;
         _resources = resources;
+        _events.InputCaretResolver = ResolveInputCaret;
         _fontAtlas = new VeldridFontAtlas(device);
         _textRenderer = new VeldridUITextRenderer(_fontAtlas);
         ResourceFactory factory = device.ResourceFactory;
@@ -75,6 +77,41 @@ internal sealed class VeldridUIRenderer : IDisposable
         });
         _vertices = factory.CreateBuffer(new BufferDescription(4 * 1024 * 1024, BufferUsage.VertexBuffer | BufferUsage.Dynamic));
         (_vertexShader, _fragmentShader) = CreateShaders(factory);
+    }
+
+    private int ResolveInputCaret(InputField inputField, UIElement element, float localX)
+    {
+        Text style = element.GameObject.GetComponent<Text>() ?? DefaultInputText;
+        float canvasScale = element.Canvas.GetScale(Math.Max(1, _preparedWidth), Math.Max(1, _preparedHeight));
+        float glyphScale = style.FontSize * canvasScale / MathF.Max(1f, _fontAtlas.GetFontPixelSize(style.FontName));
+        float spacing = style.CharacterSpacing * canvasScale;
+        VisualTextLine line = ArabicTextLayout.ShapeLine(inputField.Value, style.Direction);
+        float target = localX - InputTextPadding + inputField.ScrollOffset;
+        int best = 0;
+        float bestDistance = float.MaxValue;
+        foreach (int stop in line.GetVisualCaretStops())
+        {
+            float x = line.GetCaretOffset(stop,
+                cluster => MeasureGlyphSequence(cluster, style.FontName, glyphScale, spacing), spacing);
+            float distance = MathF.Abs(x - target);
+            if (distance < bestDistance) { bestDistance = distance; best = stop; }
+        }
+        return best;
+    }
+
+    private float MeasureGlyphSequence(string text, string? fontName, float glyphScale, float characterSpacing)
+    {
+        float width = 0f;
+        int visibleGlyphs = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            if (_fontAtlas.TryGetGlyph(fontName, rune, out VeldridFontAtlas.Glyph glyph) && glyph.AdvanceX > 0f)
+            {
+                if (visibleGlyphs++ > 0) width += characterSpacing;
+                width += glyph.AdvanceX * glyphScale;
+            }
+        }
+        return width;
     }
 
     public void SetFramebuffer(Framebuffer framebuffer)
@@ -194,8 +231,10 @@ internal sealed class VeldridUIRenderer : IDisposable
                 Vector3? color = null;
                 int? caret = null;
                 bool singleLine = false;
-                if (element.InputField is { } inputField)
+                InputField? inputField = null;
+                if (element.InputField is { } inputFieldComponent)
                 {
+                    inputField = inputFieldComponent;
                     content = String.IsNullOrEmpty(inputField.Value) ? inputField.Placeholder : inputField.Value;
                     color = String.IsNullOrEmpty(inputField.Value) ? inputField.PlaceholderColor : null;
                     caret = ReferenceEquals(_events.FocusedInputField, inputField) ? inputField.CaretPosition : null;
@@ -203,7 +242,8 @@ internal sealed class VeldridUIRenderer : IDisposable
                 }
                 RectF textClip = element.ClipRect is { } inherited ? inherited.Intersect(element.Rect) : element.Rect;
                 Batch textBatch = GetBatch(batches, _fontAtlas.Texture, textClip, element.RoundedClips);
-                RectF? caretRect = _textRenderer.AppendText(textBatch.Vertices, element, style, width, height, content, color, caret, singleLine);
+                RectF? caretRect = _textRenderer.AppendText(textBatch.Vertices, element, style, width, height,
+                    content, color, caret, singleLine, inputField);
                 if (caretRect is { } caretBounds)
                 {
                     Batch caretBatch = GetBatch(batches, GetWhiteTexture(), textClip, element.RoundedClips);

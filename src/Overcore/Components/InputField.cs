@@ -35,6 +35,7 @@ public sealed class InputField : Component
     /// <summary>Current insertion point in UTF-16 code units; runtime-only.</summary>
     internal int CaretPosition { get; private set; }
     private int _selectionAnchor;
+    internal float ScrollOffset { get; private set; }
     internal int SelectionStart => Math.Min(CaretPosition, _selectionAnchor);
     internal int SelectionEnd => Math.Max(CaretPosition, _selectionAnchor);
     internal bool HasSelection => SelectionStart != SelectionEnd;
@@ -85,6 +86,20 @@ public sealed class InputField : Component
     {
         _selectionAnchor = 0;
         CaretPosition = _value.Length;
+    }
+
+    internal void SetCaretFromPointer(int position, bool extendSelection)
+    {
+        CaretPosition = Math.Clamp(position, 0, _value.Length);
+        if (!extendSelection) _selectionAnchor = CaretPosition;
+    }
+
+    internal void EnsureCaretVisible(float caretX, float viewportWidth)
+    {
+        float visibleWidth = MathF.Max(1f, viewportWidth);
+        if (caretX - ScrollOffset < 0f) ScrollOffset = caretX;
+        else if (caretX - ScrollOffset > visibleWidth - 1f) ScrollOffset = caretX - visibleWidth + 1f;
+        ScrollOffset = MathF.Max(0f, ScrollOffset);
     }
 
     internal void HandleKey(Key key, IReadOnlyList<int>? visualCaretStops = null,

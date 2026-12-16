@@ -100,6 +100,32 @@ public class InputFieldTests
     }
 
     [Fact]
+    public void Update_PointerDragSelectsTextAndSupportsReplacement()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        field.Value = "Hello world";
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new()
+        {
+            InputCaretResolver = (_, _, x) => Math.Clamp((int)MathF.Round(x / 10f), 0, field.Value.Length)
+        };
+
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: true, pointerDown: true);
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: true);
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: false, pointerReleased: true);
+        HeadlessInput.TypeText("!");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(80f, 30f), pointerPressed: false, pointerDown: false);
+
+        field.Value.Should().Be("H!world");
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
     public void Update_VisualRightArrowMovesIntoRtlTextAndInsertsAtLogicalCaret()
     {
         using HeadlessGameWindow window = new(800, 600);

@@ -9,12 +9,13 @@ namespace Overcore.Core;
 /// <summary>Builds glyph geometry and measures shaped text for the Veldrid UI renderer.</summary>
 internal sealed class VeldridUITextRenderer
 {
+    private const float InputTextPadding = 8f;
     private readonly VeldridFontAtlas _fontAtlas;
 
     public VeldridUITextRenderer(VeldridFontAtlas fontAtlas) => _fontAtlas = fontAtlas;
 
     internal RectF? AppendText(List<VeldridUIRenderer.Vertex> vertices, UIElement element, Text text, int width, int height,
-        string? contentOverride, Vector3? colorOverride, int? caretIndex, bool forceSingleLine)
+        string? contentOverride, Vector3? colorOverride, int? caretIndex, bool forceSingleLine, InputField? inputField = null)
     {
         string content = contentOverride ?? text.Content;
         if ((String.IsNullOrEmpty(content) && !caretIndex.HasValue) || !float.IsFinite(text.FontSize)
@@ -44,12 +45,20 @@ internal sealed class VeldridUITextRenderer
         };
         Vector3 color = Vector3.Clamp(colorOverride ?? text.Color, Vector3.Zero, Vector3.One);
         float alpha = Math.Clamp(text.Alpha, 0f, 1f);
+        float inputTextOffset = 0f;
+        if (inputField is not null && visualLines.Length > 0)
+        {
+            float caretOffset = visualLines[0].GetCaretOffset(inputField.CaretPosition,
+                cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
+            inputField.EnsureCaretVisible(caretOffset, element.Rect.Width - InputTextPadding * 2f);
+            inputTextOffset = InputTextPadding - inputField.ScrollOffset;
+        }
 
         for (int lineIndex = 0; lineIndex < lines.Count; lineIndex++)
         {
             float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
                 text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
-            float cursorX = element.Rect.X + horizontalOffset;
+            float cursorX = element.Rect.X + horizontalOffset + inputTextOffset;
             // ImFontGlyph Y0/Y1 are baseline-relative; place the baseline one font ascent below the line top.
             float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance + fontAscent * glyphScale;
             int visibleGlyphs = 0;
@@ -80,7 +89,7 @@ internal sealed class VeldridUITextRenderer
             text.HorizontalAlignment, visualLines[0].IsRightToLeft);
         float visualCaretOffset = visualLines[0].GetCaretOffset(caret,
             cluster => MeasureGlyphSequence(cluster, text.FontName, glyphScale, characterSpacing), characterSpacing);
-        float caretX = element.Rect.X + caretOffset + visualCaretOffset;
+        float caretX = element.Rect.X + caretOffset + inputTextOffset + visualCaretOffset;
         return new RectF(caretX, element.Rect.Y + verticalOffset, MathF.Max(1f, canvasScale), text.FontSize * canvasScale);
     }
 

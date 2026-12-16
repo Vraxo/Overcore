@@ -30,6 +30,10 @@ public sealed class UIEventSystem : IDisposable
     private Component? _pressedControl;
     private Component? _focusedControl;
     private bool _wasPointerDown;
+    private InputField? _pointerSelectingInput;
+
+    /// <summary>Renderer-supplied hit test that maps a text field's local X coordinate to a caret stop.</summary>
+    public Func<InputField, UIElement, float, int>? InputCaretResolver { get; set; }
 
     public Button? HoveredButton => HoveredControl as Button;
     public Toggle? HoveredToggle => HoveredControl as Toggle;
@@ -87,6 +91,21 @@ public sealed class UIEventSystem : IDisposable
             {
                 _pressedControl = HoveredControl;
             }
+
+            if (HoveredControl is InputField inputField)
+            {
+                _pointerSelectingInput = inputField;
+                UpdateInputCaretFromPointer(elements, inputField, pointerPosition, extendSelection: false);
+            }
+            else
+            {
+                _pointerSelectingInput = null;
+            }
+        }
+
+        if (_pointerSelectingInput is { } selectingInput && pointerDown)
+        {
+            UpdateInputCaretFromPointer(elements, selectingInput, pointerPosition, extendSelection: true);
         }
 
         if (ActionMap.Enabled)
@@ -108,6 +127,7 @@ public sealed class UIEventSystem : IDisposable
 
         if (pointerReleased)
         {
+            _pointerSelectingInput = null;
             if (IsInteractable(_pressedControl) && ReferenceEquals(_pressedControl, HoveredControl))
             {
                 switch (_pressedControl)
@@ -195,6 +215,17 @@ public sealed class UIEventSystem : IDisposable
         }
 
         return null;
+    }
+
+    private void UpdateInputCaretFromPointer(IReadOnlyList<UIElement> elements, InputField inputField,
+        Vector2 pointerPosition, bool extendSelection)
+    {
+        if (InputCaretResolver is null) return;
+        UIElement? element = elements.LastOrDefault(item => ReferenceEquals(item.InputField, inputField));
+        if (element is null) return;
+        float localX = Math.Clamp(pointerPosition.X, element.Rect.X, element.Rect.Right) - element.Rect.X;
+        int caret = InputCaretResolver(inputField, element, localX);
+        inputField.SetCaretFromPointer(caret, extendSelection);
     }
 
     private static bool ContainsPointer(UIElement element, Vector2 position) =>
