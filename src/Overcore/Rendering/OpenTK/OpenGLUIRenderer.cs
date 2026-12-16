@@ -1,6 +1,5 @@
 using Overcore.Components;
 using Overcore.Core;
-using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.UI;
 using OpenTK.Graphics.OpenGL4;
@@ -30,7 +29,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
     private readonly UIEventSystem _events = new() { UseActionPointerInput = true };
     private static readonly Text DefaultInputFieldText = new() { FontSize = 24f };
     private static readonly Vector3 FocusOutlineColor = new(0.45f, 0.76f, 1f);
-    private static readonly HashSet<string> s_textDiagnostics = new(StringComparer.Ordinal);
 
     private sealed class UIBatch(int textureHandle, RectF? clipRect, IReadOnlyList<RoundedRectClip>? roundedClips)
     {
@@ -520,9 +518,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
         float canvasScale = element.Canvas.GetScale(viewportWidth, viewportHeight);
         float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontSource.GetFontPixelSize(text.FontName));
         float fontAscent = _fontSource.GetFontAscent(text.FontName);
-        int verticesBeforeText = vertices.Count;
-        int glyphsFound = 0;
-        string? firstGlyphMetrics = null;
         float characterSpacing = text.CharacterSpacing * canvasScale;
         float lineSpacing = text.LineSpacing * canvasScale;
         float lineAdvance = text.FontSize * canvasScale + lineSpacing;
@@ -554,8 +549,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
             foreach (Rune codepoint in cluster.Text.EnumerateRunes())
             {
                 if (!_fontSource.TryGetGlyph(text.FontName, codepoint, out ImGuiController.UIGlyph glyph)) continue;
-                glyphsFound++;
-                firstGlyphMetrics ??= $"{codepoint}: advance={glyph.AdvanceX}, bounds=({glyph.X0},{glyph.Y0})-({glyph.X1},{glyph.Y1}), uv=({glyph.U0},{glyph.V0})-({glyph.U1},{glyph.V1})";
                 float x0 = cursorX + glyph.X0 * glyphScale;
                 float y0 = lineTop + glyph.Y0 * glyphScale;
                 float x1 = cursorX + glyph.X1 * glyphScale;
@@ -587,14 +580,6 @@ internal sealed class OpenGLUIRenderer : IDisposable
                 viewportWidth, viewportHeight, color, alpha);
         }
 
-        string diagnosticKey = $"{text.FontName}|{content}";
-        if (s_textDiagnostics.Add(diagnosticKey))
-        {
-            int submittedGlyphQuads = (vertices.Count - verticesBeforeText) / (6 * FloatsPerVertex);
-            Logger.Info($"[UI text diagnostic] '{content}': font='{(String.IsNullOrWhiteSpace(text.FontName) ? "<built-in>" : text.FontName)}', " +
-                $"texture={_fontSource.FontTextureHandle}, glyphs found={glyphsFound}, glyph quads submitted={submittedGlyphQuads}, " +
-                $"first glyph: {firstGlyphMetrics ?? "<none>"}.");
-        }
     }
 
     private float MeasureLine(string line, string? fontName, float glyphScale, float characterSpacing,
