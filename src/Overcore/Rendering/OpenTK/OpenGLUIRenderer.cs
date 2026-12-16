@@ -517,6 +517,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
 
         float canvasScale = element.Canvas.GetScale(viewportWidth, viewportHeight);
         float glyphScale = text.FontSize * canvasScale / MathF.Max(1f, _fontSource.GetFontPixelSize(text.FontName));
+        float fontAscent = _fontSource.GetFontAscent(text.FontName);
         float characterSpacing = text.CharacterSpacing * canvasScale;
         float lineSpacing = text.LineSpacing * canvasScale;
         float lineAdvance = text.FontSize * canvasScale + lineSpacing;
@@ -541,7 +542,8 @@ internal sealed class OpenGLUIRenderer : IDisposable
             float horizontalOffset = ArabicTextLayout.GetAlignmentOffset(element.Rect.Width, lineWidths[lineIndex],
                 text.HorizontalAlignment, visualLines[lineIndex].IsRightToLeft);
             float cursorX = element.Rect.X + horizontalOffset;
-            float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance;
+            // ImFontGlyph Y0/Y1 are baseline-relative; place the baseline one font ascent below the line top.
+            float lineTop = element.Rect.Y + verticalOffset + lineIndex * lineAdvance + fontAscent * glyphScale;
             int visibleGlyphs = 0;
             foreach (VisualTextCluster cluster in visualLines[lineIndex].Clusters)
             foreach (Rune codepoint in cluster.Text.EnumerateRunes())
