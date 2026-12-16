@@ -1,4 +1,5 @@
 using Overcore.Core.Logging;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
@@ -9,11 +10,18 @@ public sealed class InputField : Component
 {
     private string _value = String.Empty;
     private int _maxLength = 256;
+    private readonly Stack<string> _undo = new();
+    private readonly Stack<string> _redo = new();
 
     public string Value
     {
         get => _value;
-        set => SetValue(Sanitize(value));
+        set
+        {
+            _undo.Clear();
+            _redo.Clear();
+            SetValue(Sanitize(value));
+        }
     }
 
     public string Placeholder { get; set; } = String.Empty;
@@ -35,6 +43,8 @@ public sealed class InputField : Component
     /// <summary>Current insertion point in UTF-16 code units; runtime-only.</summary>
     internal int CaretPosition { get; private set; }
     private int _selectionAnchor;
+    private long _caretActivityTimestamp = Stopwatch.GetTimestamp();
+    internal bool IsCaretVisible => Stopwatch.GetElapsedTime(_caretActivityTimestamp).TotalMilliseconds % 1000d < 560d;
     internal float ScrollOffset { get; private set; }
     internal int SelectionStart => Math.Min(CaretPosition, _selectionAnchor);
     internal int SelectionEnd => Math.Max(CaretPosition, _selectionAnchor);
@@ -79,19 +89,22 @@ public sealed class InputField : Component
             .Insert(insertionPoint, inserted.ToString());
         CaretPosition = insertionPoint + inserted.Length;
         _selectionAnchor = CaretPosition;
-        SetValue(updated, updateCaret: false);
+        MarkCaretActivity();
+        SetValue(updated, updateCaret: false, recordUndo: true);
     }
 
     internal void SelectAll()
     {
         _selectionAnchor = 0;
         CaretPosition = _value.Length;
+        MarkCaretActivity();
     }
 
     internal void SetCaretFromPointer(int position, bool extendSelection)
     {
         CaretPosition = Math.Clamp(position, 0, _value.Length);
         if (!extendSelection) _selectionAnchor = CaretPosition;
+        MarkCaretActivity();
     }
 
     internal void EnsureCaretVisible(float caretX, float viewportWidth)
@@ -115,6 +128,7 @@ public sealed class InputField : Component
         {
             CaretPosition = key == Key.Left ? SelectionStart : SelectionEnd;
             _selectionAnchor = CaretPosition;
+            MarkCaretActivity();
             return;
         }
 
@@ -140,14 +154,14 @@ public sealed class InputField : Component
             case Key.BackSpace when !ReadOnly && CaretPosition > 0:
             {
                 int previous = control ? PreviousWordIndex(_value, CaretPosition) : PreviousCharacterIndex(_value, CaretPosition);
-                SetValue(_value.Remove(previous, CaretPosition - previous), updateCaret: false);
+                SetValue(_value.Remove(previous, CaretPosition - previous), updateCaret: false, recordUndo: true);
                 CaretPosition = previous;
                 break;
             }
             case Key.Delete when !ReadOnly && CaretPosition < _value.Length:
             {
                 int next = control ? NextWordIndex(_value, CaretPosition) : NextCharacterIndex(_value, CaretPosition);
-                SetValue(_value.Remove(CaretPosition, next - CaretPosition), updateCaret: false);
+                SetValue(_value.Remove(CaretPosition, next - CaretPosition), updateCaret: false, recordUndo: true);
                 break;
             }
             default:
@@ -162,18 +176,22 @@ public sealed class InputField : Component
         {
             _selectionAnchor = CaretPosition;
         }
+        MarkCaretActivity();
     }
 
     internal void MoveCaretToEnd()
     {
         CaretPosition = _value.Length;
         _selectionAnchor = CaretPosition;
+        MarkCaretActivity();
     }
+
+    private void MarkCaretActivity() => _caretActivityTimestamp = Stopwatch.GetTimestamp();
 
     private void DeleteSelection()
     {
         int start = SelectionStart;
-        SetValue(_value.Remove(start, SelectionEnd - start), updateCaret: false);
+        SetValue(_value.Remove(start, SelectionEnd - start), updateCaret: false, recordUndo: true);
         CaretPosition = start;
         _selectionAnchor = start;
     }
@@ -214,7 +232,30 @@ public sealed class InputField : Component
 
     internal void FinishEditing() => Notify(EndEdit, _value, "EndEdit");
 
-    private void SetValue(string value, bool updateCaret = true)
+    internal void Undo()
+    {
+        if (ReadOnly || _undo.Count == 0) return;
+        _redo.Push(_value);
+        ApplyHistoryValue(_undo.Pop());
+    }
+
+    internal void Redo()
+    {
+        if (ReadOnly || _redo.Count == 0) return;
+        _undo.Push(_value);
+        ApplyHistoryValue(_redo.Pop());
+    }
+
+    private void ApplyHistoryValue(string value)
+    {
+        _value = value;
+        CaretPosition = _value.Length;
+        _selectionAnchor = CaretPosition;
+        MarkCaretActivity();
+        Notify(ValueChanged, _value, "ValueChanged");
+    }
+
+    private void SetValue(string value, bool updateCaret = true, bool recordUndo = false)
     {
         if (_maxLength > 0 && value.Length > _maxLength)
         {
@@ -238,6 +279,18 @@ public sealed class InputField : Component
             return;
         }
 
+        if (recordUndo)
+        {
+            _undo.Push(_value);
+            if (_undo.Count > 100)
+            {
+                string[] retained = _undo.Take(100).Reverse().ToArray();
+                _undo.Clear();
+                foreach (string previousValue in retained) _undo.Push(previousValue);
+            }
+            _redo.Clear();
+        }
+
         _value = value;
         if (updateCaret)
         {
@@ -249,6 +302,7 @@ public sealed class InputField : Component
             CaretPosition = Math.Clamp(CaretPosition, 0, _value.Length);
             _selectionAnchor = Math.Clamp(_selectionAnchor, 0, _value.Length);
         }
+        MarkCaretActivity();
         Notify(ValueChanged, _value, "ValueChanged");
     }
 

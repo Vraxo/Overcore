@@ -356,7 +356,15 @@ public sealed class UIEventSystem : IDisposable
         TextDirection direction = inputField.GameObject?.GetComponent<Text>()?.Direction ?? TextDirection.Auto;
         bool control = Input.IsKeyDown(Key.ControlLeft) || Input.IsKeyDown(Key.ControlRight);
         bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
-        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.A))
+        if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Z))
+        {
+            if (shift) inputField.Redo(); else inputField.Undo();
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.Y))
+        {
+            inputField.Redo();
+        }
+        else if (_acceptLegacyEdges && control && Input.WasKeyPressed(Key.A))
         {
             inputField.SelectAll();
         }

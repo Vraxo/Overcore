@@ -100,6 +100,37 @@ public class InputFieldTests
     }
 
     [Fact]
+    public void Update_ControlZAndShiftControlZUndoAndRedoText()
+    {
+        using HeadlessGameWindow window = new(800, 600);
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+        (GameObject canvasObject, GameObject fieldObject, InputField field) = CreateField();
+        IReadOnlyList<UIElement> elements = CanvasLayout.Build([canvasObject, fieldObject], 800f, 600f);
+        UIEventSystem events = new();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: true, pointerDown: true);
+        HeadlessInput.TypeText("abc");
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("abc");
+
+        HeadlessInput.PressKey(Key.ControlLeft);
+        HeadlessInput.PressKey(Key.Z);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().BeEmpty();
+        HeadlessInput.ReleaseKey(Key.Z);
+        HeadlessInput.PressKey(Key.ShiftLeft);
+        HeadlessInput.PressKey(Key.Z);
+        window.ProcessEvents();
+        events.Update(elements, new Vector2(30f, 30f), pointerPressed: false, pointerDown: false);
+        field.Value.Should().Be("abc");
+
+        HeadlessInput.Reset();
+        window.ProcessEvents();
+    }
+
+    [Fact]
     public void Update_PointerDragSelectsTextAndSupportsReplacement()
     {
         using HeadlessGameWindow window = new(800, 600);

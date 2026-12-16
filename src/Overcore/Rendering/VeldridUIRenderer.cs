@@ -238,7 +238,9 @@ internal sealed class VeldridUIRenderer : IDisposable
                     inputField = inputFieldComponent;
                     content = String.IsNullOrEmpty(inputField.Value) ? inputField.Placeholder : inputField.Value;
                     color = String.IsNullOrEmpty(inputField.Value) ? inputField.PlaceholderColor : null;
-                    caret = ReferenceEquals(_events.FocusedInputField, inputField) ? inputField.CaretPosition : null;
+                    caret = ReferenceEquals(_events.FocusedInputField, inputField) && inputField.IsCaretVisible
+                        ? inputField.CaretPosition
+                        : null;
                     singleLine = true;
                 }
                 RectF textClip = element.ClipRect is { } inherited ? inherited.Intersect(element.Rect) : element.Rect;

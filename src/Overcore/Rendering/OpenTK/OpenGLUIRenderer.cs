@@ -263,7 +263,7 @@ internal sealed class OpenGLUIRenderer : IDisposable
                     string content = String.IsNullOrEmpty(inputField.Value) ? inputField.Placeholder : inputField.Value;
                     Vector3? color = String.IsNullOrEmpty(inputField.Value) ? inputField.PlaceholderColor : null;
                     bool focused = ReferenceEquals(_events.FocusedInputField, inputField);
-                    int? caret = focused ? inputField.CaretPosition : null;
+                    int? caret = focused && inputField.IsCaretVisible ? inputField.CaretPosition : null;
                     int? selectionStart = focused && inputField.HasSelection ? inputField.SelectionStart : null;
                     int? selectionEnd = focused && inputField.HasSelection ? inputField.SelectionEnd : null;
                     AppendText(batch.Vertices, element, textStyle, width, height, content, color, caret,
