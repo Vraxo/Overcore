@@ -28,7 +28,7 @@ public class SceneFog : Component
 {
     /// <summary>The colour distant fragments blend toward. Lootopia's match sky, 0xaadcf2.</summary>
     [ColorUsage]
-    public Vector3 Color { get; set; } = new(0.667f, 0.863f, 0.949f);
+    public Vector3 Color { get; set; } = new(0xAA / 255f, 0xDC / 255f, 0xF2 / 255f);
 
     public FogMode Mode { get; set; } = FogMode.ExponentialSquared;
 

@@ -101,7 +101,8 @@ public class LineBeam : Component
     /// <summary>
     /// Builds the camera-facing ribbon mesh: two vertices per point, offset perpendicular
     /// to the path toward/away from <paramref name="cameraLocalPosition"/>. Normals face the
-    /// camera; winding follows the engine convention (geometric normals oppose them).
+    /// camera; each segment's winding is chosen so its geometric normal opposes the
+    /// vertex normals, the engine convention, even where the side sense carried over a bend.
     /// UV.x is distance along the beam in metres.
     /// </summary>
     public static Mesh BuildRibbon(IReadOnlyList<Vector3> points, float width, Vector3 cameraLocalPosition, Vector4 color)
@@ -170,20 +171,34 @@ public class LineBeam : Component
 
             vertices[i * 2] = new Vertex(point - side, normal, vertexColor, new Vector2(along, 0f));
             vertices[i * 2 + 1] = new Vertex(point + side, normal, vertexColor, new Vector2(along, 1f));
+        }
 
-            if (i < points.Count - 1)
+        // Winding follows the geometry, not a fixed pattern: a segment whose side sense
+        // was carried over a bend presents its quad flipped, so each segment picks the
+        // triangle order whose geometric normal opposes its (camera-facing) vertex normals.
+        for (int i = 0; i < points.Count - 1; i++)
+        {
+            uint a = (uint)(i * 2);
+            uint b = a + 1;
+            uint c = a + 2;
+            uint d = a + 3;
+
+            Vector3 edge1 = vertices[b].Position - vertices[a].Position;
+            Vector3 edge2 = vertices[c].Position - vertices[a].Position;
+            Vector3 geometric = Vector3.Cross(edge1, edge2);
+            Vector3 facing = vertices[a].Normal + vertices[c].Normal;
+            bool reversed = Vector3.Dot(geometric, facing) > 0f;
+
+            int at = i * 6;
+            if (reversed)
             {
-                uint a = (uint)(i * 2);
-                uint b = a + 1;
-                uint c = a + 2;
-                uint d = a + 3;
-                int at = i * 6;
-                indices[at] = a;
-                indices[at + 1] = c;
-                indices[at + 2] = b;
-                indices[at + 3] = b;
-                indices[at + 4] = c;
-                indices[at + 5] = d;
+                indices[at] = a; indices[at + 1] = c; indices[at + 2] = b;
+                indices[at + 3] = b; indices[at + 4] = c; indices[at + 5] = d;
+            }
+            else
+            {
+                indices[at] = a; indices[at + 1] = b; indices[at + 2] = c;
+                indices[at + 3] = b; indices[at + 4] = d; indices[at + 5] = c;
             }
         }
 
