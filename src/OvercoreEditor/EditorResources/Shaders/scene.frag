@@ -43,34 +43,6 @@ struct SpotLight {
 
 out vec4 FragColor;
 
-uniform vec4 uFogColorDensity;
-uniform vec4 uFogParameters;
-
-vec3 ApplyFog(vec3 color)
-{
-    if (uFogParameters.w < 0.5)
-    {
-        return color;
-    }
-
-    float depth = distance(FragPos, uViewPos);
-    float factor;
-    if (uFogParameters.z < 0.5)
-    {
-        float d = uFogColorDensity.w * depth;
-        factor = 1.0 - exp(-d * d);
-    }
-    else if (uFogParameters.z < 1.5)
-    {
-        factor = 1.0 - exp(-uFogColorDensity.w * depth);
-    }
-    else
-    {
-        factor = clamp((depth - uFogParameters.x) / max(uFogParameters.y - uFogParameters.x, 0.001), 0.0, 1.0);
-    }
-
-    return mix(color, uFogColorDensity.rgb, clamp(factor, 0.0, 1.0));
-}
 
 // ---------------------------------------------------------------- shadows
 //
@@ -101,6 +73,35 @@ uniform vec4 uLocalShadowMeta;
 
 // --- Uniforms ---
 uniform vec3 uViewPos;
+
+uniform vec4 uFogColorDensity;
+uniform vec4 uFogParameters;
+
+vec3 ApplyFog(vec3 color)
+{
+    if (uFogParameters.w < 0.5)
+    {
+        return color;
+    }
+
+    float depth = distance(FragPos, uViewPos);
+    float factor;
+    if (uFogParameters.z < 0.5)
+    {
+        float d = uFogColorDensity.w * depth;
+        factor = 1.0 - exp(-d * d);
+    }
+    else if (uFogParameters.z < 1.5)
+    {
+        factor = 1.0 - exp(-uFogColorDensity.w * depth);
+    }
+    else
+    {
+        factor = clamp((depth - uFogParameters.x) / max(uFogParameters.y - uFogParameters.x, 0.001), 0.0, 1.0);
+    }
+
+    return mix(color, uFogColorDensity.rgb, clamp(factor, 0.0, 1.0));
+}
 uniform vec3 uEmissive;
 uniform float uEmissiveStrength;
 uniform vec4 uBaseColorFactor;
