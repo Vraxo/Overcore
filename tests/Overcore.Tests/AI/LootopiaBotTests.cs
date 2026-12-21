@@ -108,7 +108,15 @@ public sealed class LootopiaBotTests : IDisposable
             scene.Update(0.016f);
         }
 
-        match.Shield.Should().Be(0f);
+        int shots = controller.Blackboard.GetInt("ShotsFired");
+        bool aiming = controller.Blackboard.GetBool("Aiming");
+        bool known = controller.Blackboard.GetBool("TargetKnown");
+        float nextAttackAt = controller.Blackboard.GetFloat("NextAttackAt");
+        Vector3 botPos = controller.GameObject!.Transform.WorldPosition;
+        match.Shield.Should().Be(0f,
+            $"diagnostics: shots={shots}, aiming={aiming}, targetKnown={known}, " +
+            $"nextAttackAt={nextAttackAt:F2}, botPos=({botPos.X:F2},{botPos.Y:F2},{botPos.Z:F2}), " +
+            $"aimYaw={controller.Blackboard.GetFloat("AimYaw"):F2}");
         match.Health.Should().BeLessThan(100f);
     }
 
