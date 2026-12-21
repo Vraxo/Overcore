@@ -240,4 +240,227 @@ public class Mesh
 
         return new(vertices, indices);
     }
+
+    /// <summary>
+    /// A flat quad in the XY plane facing +Z, centred on the origin — the geometry sprites and
+    /// billboards are made of. <paramref name="size"/> is the full width and height.
+    /// </summary>
+    public static Mesh CreateQuad(float size = 1f)
+    {
+        if (!float.IsFinite(size) || size <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(size), size, "Quad size must be positive and finite.");
+        }
+
+        float half = size * 0.5f;
+        var normal = new Vector3(0, 0, 1);
+        Vertex[] vertices =
+        {
+            new(new(-half, -half, 0), normal, RgbaFloat.White, new(0, 0)),
+            new(new(+half, -half, 0), normal, RgbaFloat.White, new(1, 0)),
+            new(new(+half, +half, 0), normal, RgbaFloat.White, new(1, 1)),
+            new(new(-half, +half, 0), normal, RgbaFloat.White, new(0, 1)),
+        };
+
+        // Same reversed winding as the plane: geometric normals end up opposite the vertex
+        // normals, matching the cube and what the pipeline's culling expects.
+        uint[] indices = { 0, 2, 1, 0, 3, 2 };
+
+        return new(vertices, indices);
+    }
+
+    /// <summary>
+    /// A UV sphere of the given radius (Unity's primitive sphere is radius 0.5), smooth-shaded
+    /// with the seam duplicated so texture wraps cleanly. Pole rows collapse to points, so the
+    /// triangles touching them are degenerate — they rasterise to nothing and only the ring
+    /// bands carry surface.
+    /// </summary>
+    public static Mesh CreateSphere(float radius = 0.5f, int radialSegments = 24, int heightSegments = 16)
+    {
+        ValidatePrimitive(radius, radialSegments);
+        if (heightSegments < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(heightSegments), heightSegments, "A sphere needs at least one height segment.");
+        }
+
+        List<LatheRing> profile = new(heightSegments + 1);
+        for (int row = 0; row <= heightSegments; row++)
+        {
+            // Bottom pole to top pole so the profile ascends, as the lathe expects.
+            float phi = MathF.PI - (MathF.PI * row / heightSegments);
+            profile.Add(new LatheRing(radius * MathF.Sin(phi), radius * MathF.Cos(phi), MathF.Sin(phi), MathF.Cos(phi)));
+        }
+
+        return RevolveY(profile, radialSegments);
+    }
+
+    /// <summary>
+    /// A cylinder along Y (Unity's primitive is radius 0.5, height 2). The side is smooth-shaded;
+    /// the caps are flat fans, joined to the side by zero-height profile rows that carry the rim
+    /// normals — the shading break sits exactly on the rim, where it belongs.
+    /// </summary>
+    public static Mesh CreateCylinder(float radius = 0.5f, float height = 2f, int radialSegments = 24)
+    {
+        ValidatePrimitive(radius, radialSegments);
+        if (!float.IsFinite(height) || height <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height), height, "Cylinder height must be positive and finite.");
+        }
+
+        float half = height * 0.5f;
+        LatheRing[] profile =
+        [
+            new(0f, -half, 0f, -1f),
+            new(radius, -half, 0f, -1f),
+            new(radius, -half, 1f, 0f),
+            new(radius, half, 1f, 0f),
+            new(radius, half, 0f, 1f),
+            new(0f, half, 0f, 1f),
+        ];
+
+        return RevolveY(profile, radialSegments);
+    }
+
+    /// <summary>A cone along Y: base at −height/2, apex at +height/2, capped at the base.</summary>
+    public static Mesh CreateCone(float radius = 0.5f, float height = 1f, int radialSegments = 24)
+    {
+        ValidatePrimitive(radius, radialSegments);
+        if (!float.IsFinite(height) || height <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(height), height, "Cone height must be positive and finite.");
+        }
+
+        float half = height * 0.5f;
+        float slope = MathF.Sqrt((radius * radius) + (height * height));
+        float normalRadial = height / slope;
+        float normalUp = radius / slope;
+        LatheRing[] profile =
+        [
+            new(0f, -half, 0f, -1f),
+            new(radius, -half, 0f, -1f),
+            new(radius, -half, normalRadial, normalUp),
+            new(0f, half, normalRadial, normalUp),
+        ];
+
+        return RevolveY(profile, radialSegments);
+    }
+
+    /// <summary>
+    /// A capsule along Y: a cylinder of <paramref name="cylinderHeight"/> between two hemispherical
+    /// caps (Unity's primitive is radius 0.5 with a 1-unit cylinder section). Smooth-shaded
+    /// throughout — the cap profile normals are the sphere normals, so the surface bends without
+    /// a seam where cap meets side.
+    /// </summary>
+    public static Mesh CreateCapsule(
+        float radius = 0.5f,
+        float cylinderHeight = 1f,
+        int radialSegments = 24,
+        int capSegments = 8)
+    {
+        ValidatePrimitive(radius, radialSegments);
+        if (!float.IsFinite(cylinderHeight) || cylinderHeight < 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(cylinderHeight), cylinderHeight, "Capsule cylinder height must be zero or positive and finite.");
+        }
+
+        if (capSegments < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(capSegments), capSegments, "A capsule needs at least one cap segment.");
+        }
+
+        float half = cylinderHeight * 0.5f;
+        List<LatheRing> profile = new(capSegments * 2 + 2);
+
+        // Bottom cap: pole (−π/2) up to its equator (0), centred at y = −half.
+        for (int step = 0; step <= capSegments; step++)
+        {
+            float angle = -MathF.PI / 2f + (MathF.PI / 2f) * (step / (float)capSegments);
+            profile.Add(new LatheRing(
+                radius * MathF.Cos(angle),
+                -half + (radius * MathF.Sin(angle)),
+                MathF.Cos(angle),
+                MathF.Sin(angle)));
+        }
+
+        // The top of the straight wall, with a purely radial normal so the wall shades flat
+        // along its length instead of tilting into the top cap.
+        profile.Add(new LatheRing(radius, half, 1f, 0f));
+
+        // Top cap: equator (0) to the top pole (π/2), centred at y = +half.
+        for (int step = 1; step <= capSegments; step++)
+        {
+            float angle = (MathF.PI / 2f) * (step / (float)capSegments);
+            profile.Add(new LatheRing(
+                radius * MathF.Cos(angle),
+                half + (radius * MathF.Sin(angle)),
+                MathF.Cos(angle),
+                MathF.Sin(angle)));
+        }
+
+        return RevolveY(profile, radialSegments);
+    }
+
+    private static void ValidatePrimitive(float radius, int radialSegments)
+    {
+        if (!float.IsFinite(radius) || radius <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radius), radius, "Primitive radius must be positive and finite.");
+        }
+
+        if (radialSegments < 3)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radialSegments), radialSegments, "A primitive needs at least three radial segments.");
+        }
+    }
+
+    /// <summary>One profile row of a lathe: where the surface sits, and which way it faces there.</summary>
+    private readonly record struct LatheRing(float Radius, float Y, float NormalRadial, float NormalY);
+
+    /// <summary>
+    /// Revolves an ascending profile (bottom to top) around Y. The seam column is duplicated for
+    /// clean UVs. Winding matches <see cref="CreateCube"/>: geometric normals oppose the vertex
+    /// normals, which is what the pipeline's front-face convention expects (see CreatePlane).
+    /// </summary>
+    private static Mesh RevolveY(IReadOnlyList<LatheRing> profile, int radialSegments)
+    {
+        int columns = radialSegments + 1;
+        int rows = profile.Count;
+        Vertex[] vertices = new Vertex[columns * rows];
+        for (int row = 0; row < rows; row++)
+        {
+            LatheRing ring = profile[row];
+            float v = rows == 1 ? 0f : row / (float)(rows - 1);
+            for (int column = 0; column < columns; column++)
+            {
+                float theta = (MathF.Tau * column) / radialSegments;
+                float sin = MathF.Sin(theta);
+                float cos = MathF.Cos(theta);
+                vertices[(row * columns) + column] = new Vertex(
+                    new Vector3(ring.Radius * sin, ring.Y, ring.Radius * cos),
+                    new Vector3(ring.NormalRadial * sin, ring.NormalY, ring.NormalRadial * cos),
+                    RgbaFloat.White,
+                    new Vector2(column / (float)radialSegments, v));
+            }
+        }
+
+        List<uint> indices = new((rows - 1) * radialSegments * 6);
+        for (int row = 0; row < rows - 1; row++)
+        {
+            for (int column = 0; column < radialSegments; column++)
+            {
+                int a = (row * columns) + column;
+                int b = a + columns;
+                int c = a + 1;
+                int d = b + 1;
+                indices.Add((uint)a);
+                indices.Add((uint)b);
+                indices.Add((uint)c);
+                indices.Add((uint)b);
+                indices.Add((uint)d);
+                indices.Add((uint)c);
+            }
+        }
+
+        return new Mesh(vertices, indices.ToArray());
+    }
 }
