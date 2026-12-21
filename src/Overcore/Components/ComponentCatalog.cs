@@ -35,6 +35,8 @@ public static class ComponentCatalog
         new Entry("Network Manager", typeof(NetworkManager)),
         new Entry("Network Object", typeof(NetworkObject)),
         new Entry("Network Transform", typeof(NetworkTransform)),
+        new Entry("Lootopia Session", typeof(LootopiaSession)),
+        new Entry("Lootopia Remote Avatar", typeof(LootopiaRemoteAvatar)),
         new Entry("Input System UI Input Module", typeof(InputSystemUIInputModule)),
         new Entry("Camera", typeof(Camera)),
         new Entry("Camera Brain", typeof(CameraBrain)),
