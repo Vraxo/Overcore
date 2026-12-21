@@ -1,8 +1,8 @@
 # Authored-world building blocks
 
 The small pieces hand-authored and procedural worlds reach for constantly: analytic primitive
-meshes for blockout and props, and scene fog for atmosphere. (Sprites/billboards, line
-rendering and minimaps are covered as they land.)
+meshes for blockout and props, scene fog for atmosphere, camera-facing sprites and beams for
+labels, effects and tracers. (Canvas minimaps remain on the list.)
 
 ## Built-in primitives
 
@@ -59,3 +59,28 @@ fog colour, so an unfogged scene pays one branch.
 `SceneFog.FactorAt(depth)` and `Blend(color, depth)` are the CPU mirror of the shader curve —
 handy for gameplay that should agree with the visuals (storm-edge warnings, view-distance
 culling), and the numbers above are what the tests pin.
+
+## Billboard sprites
+
+Add a **Sprite Renderer** component and it turns its quad to face the main camera every
+frame — the tree, banner, icon and pickup problem. Two ways to feed it:
+
+- **SpriteName** — a `.sprite.json` sidecar (the engine's existing sprite metadata). The quad
+  is sized by the sprite's pixels-per-unit and anchored on its pivot, so a 64×32 sprite at
+  100 px/unit is a 0.64×0.32 m quad whose pivot sits on the object.
+- **TextureName** — a plain texture on a 1×1 quad; scale the object to size it.
+
+**Mode** is `Cylindrical` by default (yaw only — the sprite's top stays at world height, so
+trees and characters stand upright) or `Spherical` (faces the camera fully, for icons and
+particles). **Color**/**Alpha** tint it, **FlipX/FlipY** mirror it. The component owns the
+`MeshRenderer` on its object — it supplies the quad, a blended double-sided material and
+`CastShadows = Off`, and drives the object's rotation (position and scale remain yours).
+One sprite or beam per object.
+
+## Line beams
+
+A **Line Beam** component draws a camera-facing ribbon through its `Points` (local space) —
+Lootopia's laser shots and tracers. `Width` is in metres, `Color` tints per-vertex, and an
+optional `TextureName` streaks along it (UV.x is metres along the path). The ribbon rebuilds
+whenever the camera or the points move, so it always shows its face; keep beams few and
+short — each rebuild re-uploads a small buffer.

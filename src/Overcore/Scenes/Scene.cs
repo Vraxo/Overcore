@@ -307,6 +307,7 @@ public class Scene : IDisposable
         SceneNavigationStep.Advance(this, deltaTime);
         SceneAnimationStep.Advance(this, deltaTime);
         SceneParticleStep.Advance(this, deltaTime);
+        SceneBillboardStep.Advance(this);
         _ticker.AdvanceLateUpdate();
         _ticker.AdvanceCoroutines(CoroutinePhase.EndOfFrame, 0.0f);
 
