@@ -400,6 +400,47 @@ public class Mesh
         return RevolveY(profile, radialSegments);
     }
 
+    /// <summary>
+    /// A torus around Y: <paramref name="majorRadius"/> to the tube centre,
+    /// <paramref name="minorRadius"/> the tube radius — Lootopia's storm ring and pickup
+    /// ring shape. <paramref name="tubularSegments"/> steps around the main circle,
+    /// <paramref name="radialSegments"/> around the tube.
+    /// </summary>
+    public static Mesh CreateTorus(
+        float majorRadius = 1f,
+        float minorRadius = 0.25f,
+        int tubularSegments = 64,
+        int radialSegments = 16)
+    {
+        ValidatePrimitive(majorRadius, tubularSegments);
+        if (!float.IsFinite(minorRadius) || minorRadius <= 0f)
+        {
+            throw new ArgumentOutOfRangeException(nameof(minorRadius), minorRadius, "Torus tube radius must be positive and finite.");
+        }
+
+        if (radialSegments < 3)
+        {
+            throw new ArgumentOutOfRangeException(nameof(radialSegments), radialSegments, "A torus needs at least three radial segments.");
+        }
+
+        // The profile is the tube's circle, starting at its bottom and closing on itself;
+        // revolved, the seam row coincides with the first and the surface is watertight.
+        var profile = new List<LatheRing>(radialSegments + 1);
+        for (int k = 0; k <= radialSegments; k++)
+        {
+            float theta = -MathF.PI / 2f + (MathF.Tau * k) / radialSegments;
+            float cos = MathF.Cos(theta);
+            float sin = MathF.Sin(theta);
+            profile.Add(new LatheRing(
+                majorRadius + (minorRadius * cos),
+                minorRadius * sin,
+                cos,
+                sin));
+        }
+
+        return RevolveY(profile, tubularSegments);
+    }
+
     private static void ValidatePrimitive(float radius, int radialSegments)
     {
         if (!float.IsFinite(radius) || radius <= 0f)

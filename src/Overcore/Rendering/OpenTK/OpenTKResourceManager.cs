@@ -19,6 +19,7 @@ public class OpenTKResourceManager : ResourceManagerBase
         _meshes.Add("Cube", Mesh.CreateCube());
         _meshes.Add("Plane", Mesh.CreatePlane(20f));
         _meshes.Add("Sphere", Mesh.CreateSphere());
+        _meshes.Add("Torus", Mesh.CreateTorus());
         _meshes.Add("Cylinder", Mesh.CreateCylinder());
         _meshes.Add("Capsule", Mesh.CreateCapsule());
         _meshes.Add("Cone", Mesh.CreateCone());

@@ -171,6 +171,37 @@ public class PrimitiveMeshTests
         capsule.Should().Throw<ArgumentOutOfRangeException>();
     }
 
+
+    [Fact]
+    public void Torus_BoundsSpanMajorPlusMinor()
+    {
+        Mesh torus = Mesh.CreateTorus(majorRadius: 2f, minorRadius: 0.5f, tubularSegments: 32, radialSegments: 12);
+
+        torus.AABB.Max.X.Should().BeApproximately(2.5f, 1e-4f);
+        torus.AABB.Min.X.Should().BeApproximately(-2.5f, 1e-4f);
+        torus.AABB.Max.Z.Should().BeApproximately(2.5f, 1e-4f);
+        torus.AABB.Min.Z.Should().BeApproximately(-2.5f, 1e-4f);
+        torus.AABB.Max.Y.Should().BeApproximately(0.5f, 1e-4f);
+        torus.AABB.Min.Y.Should().BeApproximately(-0.5f, 1e-4f);
+
+        // Watertight tube: signed volume magnitude matches the analytic 2*pi^2*R*r^2.
+        float analytic = 2f * MathF.PI * MathF.PI * 2f * 0.25f;
+        SignedVolume(torus).Should().BeApproximately(-analytic, analytic * 0.05f);
+    }
+
+    [Fact]
+    public void Torus_RejectsBadParameters()
+    {
+        Action badMinor = () => Mesh.CreateTorus(minorRadius: 0f);
+        badMinor.Should().Throw<ArgumentOutOfRangeException>();
+        Action badMajor = () => Mesh.CreateTorus(majorRadius: -1f);
+        badMajor.Should().Throw<ArgumentOutOfRangeException>();
+        Action badTubular = () => Mesh.CreateTorus(tubularSegments: 2);
+        badTubular.Should().Throw<ArgumentOutOfRangeException>();
+        Action badRadial = () => Mesh.CreateTorus(radialSegments: 2);
+        badRadial.Should().Throw<ArgumentOutOfRangeException>();
+    }
+
     /// <summary>Signed volume by the divergence theorem over the indexed triangles.</summary>
     private static float SignedVolume(Mesh mesh)
     {
