@@ -32,6 +32,10 @@ public sealed class LootopiaBotTests : IDisposable
         Quaternion botRotation,
         bool withCoverWall)
     {
+        // DamageLocalPlayer is gated on the match being Active (and alive): a bare match
+        // instance never damages anyone, so start the match the way the game does.
+        match.StartMatch();
+
         GameObject ground = new("Ground");
         ground.Transform.WorldPosition = new Vector3(0f, -0.5f, 0f);
         ground.AddComponent(new BoxCollider { Size = new Vector3(60f, 1f, 60f) });
