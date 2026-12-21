@@ -19,7 +19,7 @@ public class SceneFogTests
 
         fog.Mode.Should().Be(FogMode.ExponentialSquared);
         fog.Density.Should().BeApproximately(0.0038f, 1e-9f);
-        fog.Color.X.Should().BeApproximately(0xaaf / 255f, 1e-6f);
+        fog.Color.X.Should().BeApproximately(0xAA / 255f, 1e-6f);
         fog.Color.Y.Should().BeApproximately(0xdc / 255f, 1e-6f);
         fog.Color.Z.Should().BeApproximately(0xf2 / 255f, 1e-6f);
     }

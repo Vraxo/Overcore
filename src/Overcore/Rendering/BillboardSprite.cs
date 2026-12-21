@@ -79,6 +79,19 @@ public static class BillboardSprite
         }
 
         Vector3 forward = Vector3.Normalize(toCamera);
+        if (mode == BillboardMode.Cylindrical)
+        {
+            // Yaw-only: project the gaze onto the ground plane first (a camera directly
+            // overhead has no yaw to take, so keep the sprite unturned).
+            forward.Y = 0f;
+            if (forward.LengthSquared() < 1e-10f)
+            {
+                return Quaternion.Identity;
+            }
+
+            forward = Vector3.Normalize(forward);
+        }
+
         Vector3 up = mode == BillboardMode.Cylindrical ? Vector3.UnitY : cameraUp;
 
         Vector3 right = Vector3.Cross(up, forward);

@@ -118,6 +118,7 @@ public class LineBeam : Component
         uint[] indices = new uint[(points.Count - 1) * 6];
 
         float along = 0f;
+        Vector3 previousSide = Vector3.Zero;
         for (int i = 0; i < points.Count; i++)
         {
             Vector3 point = points[i];
@@ -146,6 +147,15 @@ public class LineBeam : Component
                 side = Vector3.Cross(direction, Vector3.UnitX);
             }
             side = Vector3.Normalize(side) * half;
+
+            // A bending path can swing the camera-side through zero and out the other
+            // side; keep the ribbon untwisted by carrying the previous side's sense.
+            if (i > 0 && Vector3.Dot(side, previousSide) < 0f)
+            {
+                side = -side;
+            }
+
+            previousSide = side;
 
             Vector3 normal = Vector3.Cross(side, direction);
             if (normal.LengthSquared() < 1e-12f)
