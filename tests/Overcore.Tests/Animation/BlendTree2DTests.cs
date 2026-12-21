@@ -146,9 +146,9 @@ public class BlendTree2DTests : IDisposable
     {
         BlendTree2D tree = new(0, 0);
         tree.Add(Clip("Short"), 1f, 0f);
-        AnimationClip long = Clip("Long");
-        long.Length = 2.5f;
-        tree.Add(long, 0f, 1f);
+        AnimationClip longClip = Clip("Long");
+        longClip.Length = 2.5f;
+        tree.Add(longClip, 0f, 1f);
 
         tree.Length.Should().BeApproximately(2.5f, 1e-5f);
         tree.IsEmpty.Should().BeFalse();
