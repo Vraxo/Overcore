@@ -30,7 +30,9 @@ public class LootopiaRigPrototypeTests : IDisposable
     [Fact]
     public void ImportedMannequin_CarriesTheWalkRingAndTheAimBones()
     {
-        ImportedModel model = ModelImporter.Import(TemplateModelPath()).Should().NotBeNull().Subject;
+        ImportedModel? imported = ModelImporter.Import(TemplateModelPath());
+        imported.Should().NotBeNull();
+        ImportedModel model = imported!;
 
         model.Clips.Keys.Should().Contain(
         [
@@ -109,7 +111,9 @@ public class LootopiaRigPrototypeTests : IDisposable
     /// </summary>
     private RiggedCharacter BuildCharacter(bool withRig)
     {
-        ImportedModel model = ModelImporter.Import(TemplateModelPath()).Should().NotBeNull().Subject;
+        ImportedModel? imported = ModelImporter.Import(TemplateModelPath());
+        imported.Should().NotBeNull();
+        ImportedModel model = imported!;
 
         GameObject player = new("Player");
         foreach (GameObject root in model.Roots)
