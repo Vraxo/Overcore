@@ -134,7 +134,7 @@ public class LootopiaMatchTests
             match.Update(0.1f);
         }
 
-        feed.Count(e => e.Kind == LootopiaEventKind.Storm).Should().Be(1);
+        feed.Count(e => e.Item1 == LootopiaEventKind.Storm).Should().Be(1);
         feed.Should().Contain((LootopiaEventKind.Storm, "STORM EYE SHRINKING"));
 
         for (int i = 0; i < 490; i++)
@@ -142,7 +142,7 @@ public class LootopiaMatchTests
             match.Update(0.1f);
         }
 
-        feed.Count(e => e.Kind == LootopiaEventKind.Storm).Should().Be(2);
+        feed.Count(e => e.Item1 == LootopiaEventKind.Storm).Should().Be(2);
     }
 
     [Fact]
