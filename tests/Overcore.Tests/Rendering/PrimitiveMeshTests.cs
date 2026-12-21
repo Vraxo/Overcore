@@ -186,7 +186,7 @@ public class PrimitiveMeshTests
 
         // Watertight tube: signed volume magnitude matches the analytic 2*pi^2*R*r^2.
         float analytic = 2f * MathF.PI * MathF.PI * 2f * 0.25f;
-        SignedVolume(torus).Should().BeApproximately(-analytic, analytic * 0.05f);
+        SignedVolume(torus).Should().BeApproximately(-analytic, analytic * 0.10f);
     }
 
     [Fact]

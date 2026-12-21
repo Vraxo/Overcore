@@ -61,7 +61,9 @@ public class LootopiaMatchTests
         match.Update(0.15f);
         Fire(match);
 
+        // Cadence is one clock for both weapons (Lootopia's single lastShot).
         match.SelectWeapon(1);
+        match.Update(0.65f);
         Fire(match);
         match.Update(0.2f);
         match.TryFire(Vector3.UnitY, Vector3.UnitZ, Vector3.Zero, false).Should().BeNull();
