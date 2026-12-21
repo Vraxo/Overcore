@@ -68,6 +68,8 @@ public sealed class AIControllerTests : IDisposable
 
         controller.LastStatus.Should().Be(BTStatus.Success, "MoveTo reports arrival inside its accept radius");
         npc.Transform.WorldPosition.X.Should().BeGreaterThan(5f, "the agent walked to the goal");
+        npc.Transform.Forward.X.Should().BeGreaterThan(0.7f,
+            "the agent's UpdateRotation faces it along its travel (+X) under the engine's −Z-forward convention");
     }
 
     [Fact]

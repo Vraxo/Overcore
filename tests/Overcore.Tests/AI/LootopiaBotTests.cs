@@ -113,9 +113,12 @@ public sealed class LootopiaBotTests : IDisposable
         bool known = controller.Blackboard.GetBool("TargetKnown");
         float nextAttackAt = controller.Blackboard.GetFloat("NextAttackAt");
         Vector3 botPos = controller.GameObject!.Transform.WorldPosition;
+        Vector3 fwd = controller.GameObject!.Transform.Forward;
+        float distToPlayer = Vector3.Distance(botPos, new Vector3(0f, 0f, -10f));
         match.Shield.Should().Be(0f,
             $"diagnostics: shots={shots}, aiming={aiming}, targetKnown={known}, " +
             $"nextAttackAt={nextAttackAt:F2}, botPos=({botPos.X:F2},{botPos.Y:F2},{botPos.Z:F2}), " +
+            $"fwd=({fwd.X:F2},{fwd.Y:F2},{fwd.Z:F2}), dist={distToPlayer:F2}, " +
             $"aimYaw={controller.Blackboard.GetFloat("AimYaw"):F2}");
         match.Health.Should().BeLessThan(100f);
     }
