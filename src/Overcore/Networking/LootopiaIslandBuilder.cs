@@ -1,0 +1,393 @@
+using Overcore.Components;
+using Overcore.Core;
+using System.Numerics;
+
+namespace Overcore.Networking;
+
+/// <summary>
+/// Builds the playable Lootopia island around the player object it sits on: flat island disc
+/// and ocean, cone mountains (the snowy Frosty Peaks included), deterministic tree/rock
+/// scatter, the three Lootopia pickups, the storm wall, match fog, a sun, and the full HUD
+/// (bars, ammo, feed, hitmarker, prompt, storm warning, minimap) — then wires the player:
+/// capsule body, <see cref="LootopiaSession"/> + <see cref="LootopiaMatch"/> +
+/// <see cref="LootopiaEffects"/>, a <see cref="NetworkManager"/> pointed at the Lootopia
+/// server, an inactive remote-avatar template, and three practice-target dummies for
+/// offline fire. Everything is built in <see cref="Start"/> from code, so the template scene
+/// is just the player object carrying this builder and the
+/// <see cref="LootopiaPlayerController"/>. Distances and colours follow Lootopia's island
+/// (88 m radius, pickups at (0, 6) / (29, 18) / (−30, −20), snowy region at (36, −32)).
+/// </summary>
+public class LootopiaIslandBuilder : Script
+{
+    public string ServerUrl { get; set; } = "ws://127.0.0.1:4173/play";
+
+    public string PlayerName { get; set; } = "PLAYER";
+
+    public string Playlist { get; set; } = "solo";
+
+    /// <summary>Seed for the deterministic tree/rock scatter (same island every run).</summary>
+    public int Seed { get; set; } = 4173;
+
+    private bool _built;
+
+    public override void Start()
+    {
+        base.Start();
+        if (_built || GameObject is null)
+        {
+            return;
+        }
+
+        _built = true;
+        Build();
+    }
+
+    private void Build()
+    {
+        Scene? scene = GameObject!.scene;
+        var random = new Random(Seed);
+
+        // --- player kit ------------------------------------------------------
+        GameObject body = Child("Body", GameObject);
+        body.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        body.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.25f, 0.45f, 0.9f)),
+        });
+
+        GameObject gun = Child("Gun", GameObject);
+        gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
+        gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
+        gun.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
+        });
+
+        LootopiaSession session = GameObject.AddComponent(new LootopiaSession());
+        LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
+        LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
+        match.Session = session;
+        effects.Session = session;
+        effects.Match = match;
+
+        GameObject networkObject = Root(scene, "Network");
+        networkObject.AddComponent(new NetworkManager
+        {
+            Url = ServerUrl,
+            PlayerName = PlayerName,
+            Playlist = Playlist,
+            AutoJoin = true,
+        });
+
+        GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
+        GameObject avatarBody = Child("Body", avatarTemplate);
+        avatarBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        avatarBody.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
+        });
+        avatarTemplate.SetActive(false);
+        session.RemoteAvatarTemplate = avatarTemplate;
+
+        // --- island dressing ---------------------------------------------------
+        GameObject island = Root(scene, "Island");
+        MeshActor(island, "Ground", Mesh.CreateCylinder(88f, 4f, radialSegments: 48),
+            Solid(new Vector3(0.36f, 0.55f, 0.25f)), new Vector3(0f, -2f, 0f));
+        MeshActor(island, "Ocean", Mesh.CreatePlane(500f),
+            new Material(null, string.Empty)
+            {
+                BaseColorFactor = new Vector4(0.23f, 0.47f, 0.75f, 0.85f),
+                AlphaMode = MaterialAlphaMode.Blend,
+            },
+            new Vector3(0f, -0.6f, 0f));
+
+        Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f,
+            Solid(new Vector3(0.93f, 0.96f, 0.99f)));
+        Mountain(island, "WestPeak", new Vector3(-40f, 0f, -18f), radius: 15f, height: 17f,
+            Solid(new Vector3(0.42f, 0.4f, 0.36f)));
+        Mountain(island, "SouthPeak", new Vector3(-14f, 0f, 42f), radius: 11f, height: 12f,
+            Solid(new Vector3(0.45f, 0.42f, 0.37f)));
+
+        Material trunk = Solid(new Vector3(0.35f, 0.22f, 0.12f));
+        Material leaf = Solid(new Vector3(0.2f, 0.45f, 0.18f));
+        Material leafDark = Solid(new Vector3(0.16f, 0.36f, 0.15f));
+        Material rock = Solid(new Vector3(0.48f, 0.45f, 0.4f));
+
+        for (int i = 0; i < 44; i++)
+        {
+            Vector3 spot = ScatterSpot(random);
+            if (spot.Length() < 7f || NearMountain(spot))
+            {
+                continue;
+            }
+
+            GameObject tree = Child("Tree", island);
+            tree.Transform.Position = spot;
+            tree.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+            MeshActor(tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
+            if (random.NextDouble() < 0.35)
+            {
+                MeshActor(tree, "Canopy", Mesh.CreateCone(1.2f, 2.6f, radialSegments: 10), leafDark, new Vector3(0f, 2.6f, 0f));
+            }
+            else
+            {
+                MeshActor(tree, "Canopy", Mesh.CreateSphere(1.15f, radialSegments: 10, heightSegments: 7),
+                    random.NextDouble() < 0.5 ? leaf : leafDark, new Vector3(0f, 2.3f, 0f));
+            }
+        }
+
+        for (int i = 0; i < 16; i++)
+        {
+            Vector3 spot = ScatterSpot(random);
+            if (spot.Length() < 5f || NearMountain(spot))
+            {
+                continue;
+            }
+
+            float scale = 0.8f + random.NextSingle() * 1.2f;
+            GameObject rockObject = MeshActor(island, "Rock", Mesh.CreateSphere(1f, radialSegments: 9, heightSegments: 6),
+                rock, spot + new Vector3(0f, scale * 0.3f, 0f));
+            rockObject.Transform.Scale = new Vector3(scale, scale * 0.62f, scale * (0.8f + random.NextSingle() * 0.4f));
+            rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+        }
+
+        // --- gameplay objects ----------------------------------------------------
+        foreach ((PickupKind kind, Vector3 spot) in new[]
+        {
+            (PickupKind.Ammo, new Vector3(0f, 1f, 6f)),
+            (PickupKind.Shield, new Vector3(29f, 1f, 18f)),
+            (PickupKind.Ammo, new Vector3(-30f, 1f, -20f)),
+        })
+        {
+            GameObject pickupObject = Root(scene, "Pickup");
+            pickupObject.Transform.Position = spot;
+            Pickup pickup = pickupObject.AddComponent(new Pickup { Kind = kind });
+            match.Pickups.Add(pickup);
+        }
+
+        GameObject stormWallObject = Root(scene, "StormWall");
+        stormWallObject.AddComponent(new LootopiaStormWall());
+
+        GameObject fogObject = Root(scene, "Fog");
+        fogObject.AddComponent(new SceneFog());
+
+        GameObject sunObject = Root(scene, "Sun");
+        sunObject.Transform.Rotation =
+            Quaternion.CreateFromAxisAngle(Vector3.UnitY, -30f * MathF.PI / 180f)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -48f * MathF.PI / 180f);
+        sunObject.AddComponent(new Light
+        {
+            Type = LightType.Directional,
+            Color = new Vector3(1f, 0.95f, 0.85f),
+            Intensity = 2.2f,
+            AmbientStrength = 0.45f,
+        });
+
+        GameObject cameraObject = Root(scene, "Camera");
+        cameraObject.Transform.Position = new Vector3(0f, 2f, -5f);
+        cameraObject.AddComponent(new Camera { FieldOfView = 55f });
+
+        foreach ((string id, string name, Vector3 spot, float health) in new[]
+        {
+            ("dummy-1", "TARGET A", new Vector3(0f, 0f, 12f), 100f),
+            ("dummy-2", "TARGET B", new Vector3(2.5f, 0f, 20f), 100f),
+            ("dummy-3", "TARGET C", new Vector3(-3.5f, 0f, 28f), 26f),
+        })
+        {
+            GameObject dummy = Root(scene, "Dummy");
+            dummy.Transform.Position = spot;
+            GameObject dummyBody = Child("Body", dummy);
+            dummyBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
+            dummyBody.AddComponent(new MeshRenderer
+            {
+                Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+                MeshName = string.Empty,
+                Material = Solid(new Vector3(0.85f, 0.25f, 0.2f)),
+            });
+            dummy.AddComponent(new LootopiaTargetDummy
+            {
+                TargetId = id,
+                TargetName = name,
+                Health = health,
+            });
+        }
+
+        BuildHud(scene, match);
+        match.StartMatch();
+    }
+
+    private void BuildHud(Scene? scene, LootopiaMatch match)
+    {
+        GameObject hud = Root(scene, "HUD");
+        hud.AddComponent(new Canvas());
+        LootopiaHud hudLogic = hud.AddComponent(new LootopiaHud());
+        hudLogic.Match = match;
+
+        // Damage vignette (full-stretch, alpha driven by the HUD).
+        GameObject flash = Ui(hud, "DamageFlash", new Vector2(0f, 0f), new Vector2(1f, 1f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, Vector2.Zero);
+        flash.AddComponent(new Image
+        {
+            Color = new Vector3(0.8f, 0.1f, 0.1f),
+            Alpha = 0f,
+            RaycastTarget = false,
+        });
+
+        // Feed (top centre).
+        GameObject feedLabel = Ui(hud, "FeedLabel", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(0.5f, 0f), new Vector2(0f, -14f), new Vector2(320f, 20f));
+        feedLabel.AddComponent(new Text { Content = string.Empty, FontSize = 15f, Color = new Vector3(0.55f, 0.75f, 0.9f), RaycastTarget = false });
+        GameObject feedText = Ui(hud, "FeedText", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(0.5f, 0f), new Vector2(0f, -40f), new Vector2(420f, 26f));
+        feedText.AddComponent(new Text { Content = string.Empty, FontSize = 22f, RaycastTarget = false });
+
+        GameObject stormWarning = Ui(hud, "StormWarning", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(0.5f, 0f), new Vector2(0f, -74f), new Vector2(360f, 24f));
+        stormWarning.AddComponent(new Text
+        {
+            Content = "STORM — MOVE INTO THE CIRCLE",
+            FontSize = 20f,
+            Color = new Vector3(0x78 / 255f, 0xD6 / 255f, 0xE8 / 255f),
+            Alpha = 0f,
+            RaycastTarget = false,
+        });
+
+        GameObject hitmarker = Ui(hud, "Hitmarker", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(10f, 10f));
+        hitmarker.AddComponent(new Image { Color = Vector3.One, Alpha = 0f, RaycastTarget = false });
+
+        // Health + shield bars (bottom-left).
+        Bar(hud, "HealthBar", new Vector2(24f, -24f), new Vector3(0.3f, 0.85f, 0.35f), "HealthBarFill");
+        Bar(hud, "ShieldBar", new Vector2(24f, -52f), new Vector3(0.25f, 0.65f, 0.95f), "ShieldBarFill");
+
+        // Ammo (bottom-right).
+        GameObject ammo = Ui(hud, "AmmoText", new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(1f, 1f), new Vector2(-24f, -24f), new Vector2(90f, 44f));
+        ammo.AddComponent(new Text { Content = "30", FontSize = 42f, RaycastTarget = false });
+        GameObject reserve = Ui(hud, "ReserveText", new Vector2(1f, 1f), new Vector2(1f, 1f),
+            new Vector2(1f, 1f), new Vector2(-122f, -30f), new Vector2(70f, 24f));
+        reserve.AddComponent(new Text { Content = "90", FontSize = 20f, Color = new Vector3(0.7f, 0.7f, 0.72f), RaycastTarget = false });
+
+        GameObject prompt = Ui(hud, "PromptText", new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+            new Vector2(0.5f, 1f), new Vector2(0f, -96f), new Vector2(340f, 24f));
+        prompt.AddComponent(new Text { Content = string.Empty, FontSize = 20f, RaycastTarget = false });
+
+        // Minimap (top-right; the storm ring is an authored square border — no ring texture
+        // ships with the template, and the minimap scales whatever graphic it finds).
+        GameObject minimapObject = Ui(hud, "Minimap", new Vector2(1f, 0f), new Vector2(1f, 0f),
+            new Vector2(1f, 0f), new Vector2(-16f, -16f), new Vector2(192f, 192f));
+        minimapObject.AddComponent(new Image { Color = new Vector3(0.1f, 0.2f, 0.16f), Alpha = 0.9f, RaycastTarget = false });
+        minimapObject.AddComponent(new Minimap());
+
+        GameObject ring = Ui(minimapObject, "Storm Ring", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(10f, 10f));
+        StormEdge(ring, "N", new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(0.5f, 0f), Vector2.Zero, new Vector2(0f, 4f));
+        StormEdge(ring, "S", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.Zero, new Vector2(0f, 4f));
+        StormEdge(ring, "W", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.Zero, new Vector2(4f, 0f));
+        StormEdge(ring, "E", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), Vector2.Zero, new Vector2(4f, 0f));
+    }
+
+    private static void Bar(GameObject parent, string name, Vector2 offset, Vector3 fillColor, string fillName)
+    {
+        GameObject background = Ui(parent, name, new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(0f, 1f), offset, new Vector2(220f, 18f));
+        background.AddComponent(new Image { Color = new Vector3(0.08f, 0.08f, 0.1f), Alpha = 0.7f, RaycastTarget = false });
+
+        GameObject fill = Ui(background, fillName, new Vector2(0f, 0.5f), new Vector2(0f, 0.5f),
+            new Vector2(0f, 0.5f), Vector2.Zero, new Vector2(220f, 18f));
+        fill.AddComponent(new Image { Color = fillColor, RaycastTarget = false });
+    }
+
+    private static void StormEdge(GameObject parent, string name, Vector2 anchorMin, Vector2 anchorMax,
+        Vector2 pivot, Vector2 offset, Vector2 size)
+    {
+        GameObject edge = Ui(parent, name, anchorMin, anchorMax, pivot, offset, size);
+        edge.AddComponent(new Image
+        {
+            Color = new Vector3(0x78 / 255f, 0xD6 / 255f, 0xE8 / 255f),
+            Alpha = 0.8f,
+            RaycastTarget = false,
+        });
+    }
+
+    private static GameObject Ui(GameObject parent, string name, Vector2 anchorMin, Vector2 anchorMax,
+        Vector2 pivot, Vector2 offset, Vector2 size)
+    {
+        GameObject go = Child(name, parent);
+        go.AddComponent(new RectTransform
+        {
+            AnchorMin = anchorMin,
+            AnchorMax = anchorMax,
+            Pivot = pivot,
+            AnchoredPosition = offset,
+            SizeDelta = size,
+        });
+        return go;
+    }
+
+    private static GameObject Mountain(GameObject parent, string name, Vector3 position, float radius, float height, Material material)
+    {
+        GameObject mountain = MeshActor(parent, name, Mesh.CreateCone(radius, height, radialSegments: 24),
+            material, position + new Vector3(0f, height / 2f - 1f, 0f));
+        return mountain;
+    }
+
+    private static bool NearMountain(Vector3 spot) =>
+        Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(36f, 0f, -32f)) < 15f
+        || Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(-40f, 0f, -18f)) < 17f
+        || Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(-14f, 0f, 42f)) < 13f;
+
+    private static Vector3 ScatterSpot(Random random)
+    {
+        float angle = random.NextSingle() * MathF.Tau;
+        float radius = 10f + random.NextSingle() * 68f;
+        return new Vector3(MathF.Sin(angle) * radius, 0f, MathF.Cos(angle) * radius);
+    }
+
+    private static Material Solid(Vector3 color) => new(null, string.Empty)
+    {
+        BaseColorFactor = new Vector4(color, 1f),
+        RoughnessFactor = 0.95f,
+    };
+
+    private static GameObject MeshActor(GameObject parent, string name, Mesh mesh, Material material, Vector3 position)
+    {
+        GameObject go = Child(name, parent);
+        go.Transform.Position = position;
+        go.AddComponent(new MeshRenderer
+        {
+            Mesh = mesh,
+            MeshName = string.Empty,
+            Material = material,
+        });
+        return go;
+    }
+
+    private static GameObject Child(string name, GameObject parent)
+    {
+        GameObject go = new(name);
+        go.Transform.Parent = parent.Transform;
+        return go;
+    }
+
+    private GameObject Root(Scene? scene, string name)
+    {
+        GameObject go = new(name);
+        if (scene is not null)
+        {
+            scene.AddGameObject(go);
+        }
+        else
+        {
+            go.Transform.Parent = GameObject!.Transform;
+        }
+
+        return go;
+    }
+}

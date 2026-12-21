@@ -1,0 +1,162 @@
+using AwesomeAssertions;
+using Overcore.Components;
+using Overcore.Core;
+using Overcore.Networking;
+using System.Numerics;
+using Xunit;
+
+namespace Overcore.Tests.Networking;
+
+/// <summary>
+/// The assembled island: the builder wires the whole playable stack onto the player, and
+/// the controller's movement maths mirrors Lootopia's tiers, acceleration and jump.
+/// </summary>
+public class LootopiaIslandTests
+{
+    [Fact]
+    public void Builder_WiresThePlayableStackOntoThePlayer()
+    {
+        GameObject player = new("Player");
+        LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
+        Scene scene = new("Test.scene", [player]);
+
+        builder.Start();
+
+        LootopiaSession? session = player.GetComponent<LootopiaSession>();
+        LootopiaMatch? match = player.GetComponent<LootopiaMatch>();
+        LootopiaEffects? effects = player.GetComponent<LootopiaEffects>();
+        session.Should().NotBeNull();
+        match.Should().NotBeNull();
+        effects.Should().NotBeNull();
+        match!.Session.Should().BeSameAs(session);
+        effects!.Session.Should().BeSameAs(session);
+        effects.Match.Should().BeSameAs(match);
+        session!.RemoteAvatarTemplate.Should().NotBeNull();
+        session.RemoteAvatarTemplate!.ActiveSelf.Should().BeFalse();
+
+        // Match is live with Lootopia's three pickups registered.
+        match.Active.Should().BeTrue();
+        match.Pickups.Should().HaveCount(3);
+        match.Pickups.Select(p => p.Kind).Should().ContainInOrder(
+            PickupKind.Ammo, PickupKind.Shield, PickupKind.Ammo);
+
+        // Scene-level pieces exist and are registered with the scene (fog discovery).
+        FindRoot(scene, "StormWall")!.GetComponent<LootopiaStormWall>().Should().NotBeNull();
+        FindRoot(scene, "Fog")!.GetComponent<SceneFog>().Should().NotBeNull();
+        FindRoot(scene, "Sun")!.GetComponent<Light>().Should().NotBeNull();
+        FindRoot(scene, "Camera")!.GetComponent<Camera>().Should().NotBeNull();
+
+        NetworkManager network = FindRoot(scene, "Network")!.GetComponent<NetworkManager>()!;
+        network.Url.Should().Be("ws://127.0.0.1:4173/play");
+        network.AutoJoin.Should().BeTrue();
+
+        // Three practice dummies for offline fire.
+        scene.GameObjects.Where(go => go.Name == "Dummy")
+            .Should().HaveCount(3);
+        scene.GameObjects.Where(go => go.Name == "Dummy")
+            .Should().OnlyContain(go => go.GetComponent<LootopiaTargetDummy>() is not null);
+
+        // HUD hierarchy carries the named graphics LootopiaHud/Minimap bind to.
+        GameObject hud = FindRoot(scene, "HUD")!;
+        hud.GetComponent<Canvas>().Should().NotBeNull();
+        hud.GetComponent<LootopiaHud>().Should().NotBeNull();
+        foreach (string name in new[]
+        {
+            "DamageFlash", "FeedLabel", "FeedText", "StormWarning", "Hitmarker",
+            "HealthBarFill", "ShieldBarFill", "AmmoText", "ReserveText", "PromptText",
+            "Minimap", "Storm Ring",
+        })
+        {
+            FindDescendant(hud, name).Should().NotBeNull($"the HUD carries a '{name}' graphic");
+        }
+
+        FindDescendant(hud, "Minimap")!.GetComponent<Minimap>().Should().NotBeNull();
+    }
+
+    [Fact]
+    public void ControllerMovement_TiersFollowLootopiasPriority()
+    {
+        LootopiaPlayerController.MoveSpeed(false, false, false, false).Should().Be(8f);
+        LootopiaPlayerController.MoveSpeed(false, false, true, false).Should().Be(12.5f);
+        LootopiaPlayerController.MoveSpeed(false, false, false, true).Should().Be(4.2f);
+        LootopiaPlayerController.MoveSpeed(false, true, true, true).Should().Be(3.8f);
+        LootopiaPlayerController.MoveSpeed(true, true, true, true).Should().Be(14.5f);
+    }
+
+    [Fact]
+    public void ControllerMovement_AcceleratesExponentially()
+    {
+        Vector2 accelerated = LootopiaPlayerController.Accelerate(Vector2.Zero, new Vector2(8f, 0f), 0.1f, sliding: false);
+        accelerated.X.Should().BeApproximately(8f * (1f - MathF.Exp(-0.9f)), 1e-4f);
+
+        Vector2 sliding = LootopiaPlayerController.Accelerate(Vector2.Zero, new Vector2(8f, 0f), 0.1f, sliding: true);
+        sliding.X.Should().BeApproximately(8f * (1f - MathF.Exp(-1.4f)), 1e-4f);
+        sliding.X.Should().BeGreaterThan(accelerated.X);
+    }
+
+    [Fact]
+    public void ControllerMovement_JumpArcAndLanding()
+    {
+        (float y, float velY, bool grounded) = LootopiaPlayerController.IntegrateVertical(0f, 8.8f, 0.05f, grounded: false);
+        velY.Should().BeApproximately(8.8f - 22f * 0.05f, 1e-4f);
+        y.Should().BeApproximately(7.7f * 0.05f, 1e-4f);
+        grounded.Should().BeFalse();
+
+        (y, velY, grounded) = LootopiaPlayerController.IntegrateVertical(0.1f, -5f, 0.05f, grounded: false);
+        y.Should().Be(0f);
+        velY.Should().Be(0f);
+        grounded.Should().BeTrue();
+
+        // Standing still stays grounded without sinking.
+        (y, velY, grounded) = LootopiaPlayerController.IntegrateVertical(0f, 0f, 0.016f, grounded: true);
+        y.Should().Be(0f);
+        grounded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void ControllerSmokeUpdate_RunsAgainstTheBuiltIsland()
+    {
+        GameObject player = new("Player");
+        LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
+        LootopiaPlayerController controller = player.AddComponent(new LootopiaPlayerController());
+        Scene scene = new("Test.scene", [player]);
+        builder.Start();
+
+        // No input devices in the test host: the frame must simply run clean and keep
+        // the camera rig placed by the controller.
+        Action update = () => controller.Update(1f / 60f);
+        update.Should().NotThrow();
+
+        GameObject camera = FindRoot(scene, "Camera")!;
+        camera.Transform.WorldPosition.Should().NotBe(new Vector3(0f, 2f, -5f));
+    }
+
+    [Fact]
+    public void Catalog_OffersTheIslandComponents()
+    {
+        ComponentCatalog.Find("Lootopia Island Builder")!.ComponentType.Should().Be(typeof(LootopiaIslandBuilder));
+        ComponentCatalog.Find("Lootopia Player Controller")!.ComponentType.Should().Be(typeof(LootopiaPlayerController));
+        ComponentCatalog.Find("Lootopia Target Dummy")!.ComponentType.Should().Be(typeof(LootopiaTargetDummy));
+    }
+
+    private static GameObject? FindRoot(Scene scene, string name) =>
+        scene.GameObjects.FirstOrDefault(go => go.Name == name);
+
+    private static GameObject? FindDescendant(GameObject root, string name)
+    {
+        if (root.Name == name)
+        {
+            return root;
+        }
+
+        foreach (Transform child in root.Transform.Children)
+        {
+            if (FindDescendant(child.GameObject, name) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+}
