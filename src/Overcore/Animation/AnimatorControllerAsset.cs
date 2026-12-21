@@ -334,7 +334,12 @@ internal sealed class MotionDocument
             return new ClipMotion(Clip.Build());
         }
 
-        return BlendTree?.Build() ?? BlendTree2D?.Build();
+        if (BlendTree2D is not null)
+        {
+            return BlendTree2D.Build();
+        }
+
+        return BlendTree?.Build();
     }
 }
 
