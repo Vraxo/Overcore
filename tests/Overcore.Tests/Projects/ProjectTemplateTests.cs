@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Overcore.Projects;
+using Overcore.Scripting;
 using Overcore.Serialization;
 using Xunit;
 
@@ -16,7 +17,8 @@ public sealed class ProjectTemplateTests : IDisposable
     {
         ProjectTemplateCatalog.Templates.Select(template => template.Id)
             .Should().ContainInOrder(ProjectTemplateCatalog.BlankId,
-                ProjectTemplateCatalog.ThreeDStarterId, ProjectTemplateCatalog.UiShowcaseId);
+                ProjectTemplateCatalog.ThreeDStarterId, ProjectTemplateCatalog.UiShowcaseId,
+                ProjectTemplateCatalog.LootopiaRigId);
     }
 
     [Fact]
@@ -53,6 +55,34 @@ public sealed class ProjectTemplateTests : IDisposable
             .Should().Contain(button => button != null);
         objects.Select(gameObject => gameObject.GetComponent<Overcore.Components.InputField>())
             .Should().Contain(field => field != null);
+        ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
+    }
+
+[Fact]
+    public void CreateFromTemplate_CreatesALoadableLootopiaRigPrototype()
+    {
+        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Rig Prototype",
+            ProjectTemplateCatalog.LootopiaRigId);
+
+        ProjectConfig project = ProjectConfig.Load(projectPath);
+        File.Exists(project.StartScenePath).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "UAL-NOTICE.md")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Scripts", "LootopiaRigPrototype.cs")).Should().BeTrue();
+
+        // The shipped script must compile as a project's game scripts do in the editor.
+        string assemblyPath = Path.Combine(projectPath, "game-scripts.dll");
+        ProjectScriptCompiler.CompileToFile(projectPath, assemblyPath, out IReadOnlyList<string> errors)
+            .Should().BeTrue("the prototype script compiles: {0}", string.Join("; ", errors));
+
+        // The scene wires the script onto the Player beside the AimTarget marker the rig aims at.
+        // (The headless loader has no game assembly to resolve the script with, so — like the 3D
+        // starter test — the scene's shape is asserted on the file; the script's compile above
+        // and the rig's behaviour are covered by LootopiaRigPrototypeTests.)
+        string yaml = File.ReadAllText(project.StartScenePath);
+        yaml.Should().Contain("Name: Player").And.Contain("LootopiaRigPrototype:")
+            .And.Contain("Name: AimTarget").And.Contain("Mesh: Cube");
+
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }
 
