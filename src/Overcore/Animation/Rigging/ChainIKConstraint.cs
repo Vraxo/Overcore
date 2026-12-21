@@ -115,7 +115,8 @@ public sealed class ChainIKConstraint : RigConstraint
         }
     }
 
-    private float MathHelperLerp(float t) => _startWeight + ( _endWeight - _startWeight) * t;
+    /// <summary>The chain share at a normalized position along it: the start share lerped to the end share.</summary>
+    private float ShareAt(float t) => _startWeight + (_endWeight - _startWeight) * t;
 
     /// <summary>
     /// The hierarchy path from root to tip, root first — or null when the tip is not under the root,
