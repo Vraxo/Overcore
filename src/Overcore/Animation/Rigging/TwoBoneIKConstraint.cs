@@ -94,13 +94,15 @@ public sealed class TwoBoneIKConstraint : RigConstraint
             hintPos,
             _stretch);
 
-        // Stretch is set absolutely from the snapshot scale each pass, so iterations re-derive the
-        // same growth instead of compounding it — the same discipline the Animator's IK pass keeps.
+        // Stretch grows the chain from the root: the root's scale magnifies the mid bone's offset
+        // (and, through it, the whole chain), so both segments lengthen by the same factor from one
+        // scale. Setting it on the mid bone too would square the factor on the second segment.
+        // The scale is set absolutely from the snapshot each pass, so iterations re-derive the same
+        // growth instead of compounding it.
         float scale = MathF.Max(1f + (solution.Scale - 1f) * effectiveWeight, 1f);
         if (scale > 1f)
         {
             root.Scale = SnapshotScale(builder, root) * scale;
-            mid.Scale = SnapshotScale(builder, mid) * scale;
         }
 
         RigMath.RotateBoneTowardPoint(root, mid.WorldPosition, solution.MidPosition, effectiveWeight);

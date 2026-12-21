@@ -108,10 +108,10 @@ rolls with the carrying body), or `None` (aim only, twist is the shortest swing'
 
 `RootBone`, `TipBone`, `Target`, `TargetOffset`, `StartWeight`, `EndWeight`.
 
-The chain is the hierarchy path from root to tip, collected per evaluation. Each bone from the root
-down turns by its share of the angle between the tip and the target as seen from that bone
-(cyclic-coordinate descent), shares lerping from `StartWeight` to `EndWeight` along the chain; the
-tip's position is re-read after every bone turns. The tip bone's own rotation is never written — a
+The chain is the hierarchy path from root to tip, collected per evaluation. Each bone turns by its
+share of the angle between the tip and the target as seen from that bone (cyclic-coordinate descent,
+run from the tip-ward joint back to the root — CCD's convergence order), shares lerping from
+`StartWeight` to `EndWeight` along the chain; the tip's position is re-read after every bone turns. The tip bone's own rotation is never written — a
 tip that also needs orienting takes a `MultiAimConstraint`. A tip outside the root's subtree is not
 a chain, and the constraint holds the pose.
 

@@ -7,11 +7,13 @@ namespace Overcore.Components;
 
 /// <summary>
 /// Rotates a whole chain so its tip swings toward a target — Unity Animation Rigging's
-/// <c>ChainIKConstraint</c>, solved as iterated cyclic-coordinate descent: from the root down, each
-/// bone turns by its share of the angle between where the tip is and where the target is, measured
-/// at that bone. Distributed by <see cref="StartWeight"/> to <see cref="EndWeight"/> along the
-/// chain, a spine takes the aim mostly through its base and finishes it through its top, which is
-/// how a torso bends onto a crosshair without folding at one vertebra.
+/// <c>ChainIKConstraint</c>, solved as iterated cyclic-coordinate descent: from the bone next to
+/// the tip back toward the root, each bone turns by its share of the angle between where the tip
+/// is and where the target is, measured at that bone. (Tip-ward first is CCD's convergence order;
+/// root-first full-weight turns stall on the root-to-target ray.) Distributed by
+/// <see cref="StartWeight"/> to <see cref="EndWeight"/> along the chain, a spine takes the aim
+/// mostly through its base and finishes it through its top, which is how a torso bends onto a
+/// crosshair without folding at one vertebra.
 /// </summary>
 /// <remarks>
 /// The chain is the path from <see cref="RootBone"/> down to <see cref="TipBone"/> in the hierarchy,
@@ -88,7 +90,10 @@ public sealed class ChainIKConstraint : RigConstraint
         Vector3 targetPos = Target.Transform.WorldPosition + TargetOffset;
         int rotating = chain.Count - 1;
 
-        for (int index = 0; index < rotating; index++)
+        // Tip-ward joint first, back to the root: CCD's convergence order. A root-first pass at
+        // full weight leaves every joint on the root-to-target ray, where no later bone has an
+        // angle left to correct and the tip stops short of the target.
+        for (int index = rotating - 1; index >= 0; index--)
         {
             Transform bone = chain[index];
             float share = rotating == 1

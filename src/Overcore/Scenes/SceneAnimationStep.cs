@@ -27,6 +27,9 @@ internal static class SceneAnimationStep
     /// <param name="deltaTime">Seconds since the previous frame, in scaled time.</param>
     internal static void Advance(Scene scene, float deltaTime)
     {
+        List<RigBuilder> rigs = Builders(scene);
+        RestoreRigs(rigs);
+
         int count = scene.GameObjects.Count;
 
         for (int index = 0; index < count && index < scene.GameObjects.Count; index++)
@@ -81,6 +84,8 @@ internal static class SceneAnimationStep
                 }
             }
         }
+
+        EvaluateRigs(rigs);
     }
 
     /// <summary>
