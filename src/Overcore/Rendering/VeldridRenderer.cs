@@ -84,7 +84,7 @@ public partial class VeldridRenderer : IRenderer
         mr.BackendData = newData;
         return newData;
     }
-    public void RenderFrame(Camera mainCamera, Skybox skybox, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
+    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
     {
         List<GameObject> sceneObjects = [.. gameObjects];
         List<Light> frameLights = [.. lights];
@@ -131,7 +131,7 @@ public partial class VeldridRenderer : IRenderer
         }
 
         _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
-            mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox,
+            mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
             shadowFrame, shadowMap, localShadowMap, culler);
         if (selectedObject?.GetComponent<MeshRenderer>() is not null)
         {

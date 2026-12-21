@@ -28,6 +28,7 @@ internal sealed class SceneRendererRenderPass
         IResourceManager resources,
         Sampler sampler,
         Skybox? skybox,
+        SceneFog? fog,
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
         TextureView? localShadowMap,
@@ -36,7 +37,7 @@ internal sealed class SceneRendererRenderPass
         ViewCuller visible = culler ?? ViewCuller.Everything;
         commandList.SetPipeline(_renderer._pipeline);
         _renderer.Environment.EnsureShadowSet(shadowMap, localShadowMap);
-        UploadLighting(commandList, lights, cameraPosition);
+        UploadLighting(commandList, lights, cameraPosition, fog);
         _renderer.Shadows.UploadShadowProperties(commandList, shadowFrame, cameraForward);
         _renderer.Shadows.UploadLocalShadowProperties(commandList, shadowFrame);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
@@ -127,9 +128,9 @@ internal sealed class SceneRendererRenderPass
         commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
     }
 
-    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition)
+    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog)
     {
-        Vector4[] data = new Vector4[28];
+        Vector4[] data = new Vector4[30];
         data[0] = new Vector4(cameraPosition, 1f);
         Light[] activeLights = lights.Where(light => light.Enabled && light.GameObject is { ActiveInHierarchy: true }).ToArray();
         Light? directional = activeLights.FirstOrDefault(light => light.Type == LightType.Directional);
@@ -156,6 +157,14 @@ internal sealed class SceneRendererRenderPass
             data[16 + i] = new Vector4(light.Transform.Forward, MathF.Cos(light.OuterConeAngle * MathF.PI / 180f));
             data[20 + i] = new Vector4(light.Color, light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
             data[24 + i] = new Vector4(MathF.Cos(light.InnerConeAngle * MathF.PI / 180f), 0f, 0f, 0f);
+        }
+
+        // Fog rides the lighting buffer's last two vec4s: colour+density, then linear
+        // start/end, mode (0 exp², 1 exp, 2 linear) and the enabled flag the shader tests.
+        if (fog is not null)
+        {
+            data[28] = new Vector4(fog.Color, fog.Density);
+            data[29] = new Vector4(fog.StartDistance, fog.EndDistance, (float)fog.Mode, 1f);
         }
 
         commandList.UpdateBuffer(_renderer._lightingBuffer, 0, data);

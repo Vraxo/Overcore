@@ -73,7 +73,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
     public void SetViewportPosition(System.Numerics.Vector2 screenOrigin) => _viewportScreenOrigin = screenOrigin;
 
     [Obsolete]
-    public void RenderFrame(Camera mainCamera, Skybox skybox, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
+    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
     {
         bool isRuntimeMode = !_viewportConfiguredThisFrame;
         if (isRuntimeMode)
@@ -194,7 +194,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
         }
         _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
-            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler);
+            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler, fog);
         _particleRenderer.Render(sceneObjects, view, projection, _resourceManager, culler);
         if (!isRuntimeMode)
         {

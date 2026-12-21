@@ -226,6 +226,7 @@ public abstract class Engine
         Renderer.RenderFrame(
             SceneManager.MainCamera,
             SceneManager.Skybox,
+            SceneManager.Fog,
             renderObjects,
             SceneManager.Lights,
             SelectedGameObject,

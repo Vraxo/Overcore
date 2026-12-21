@@ -53,6 +53,7 @@ public static class ComponentCatalog
         new Entry("Slider", typeof(Slider)),
         new Entry("Input Field", typeof(InputField)),
         new Entry("Light", typeof(Light)),
+        new Entry("Scene Fog", typeof(SceneFog)),
 
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.
