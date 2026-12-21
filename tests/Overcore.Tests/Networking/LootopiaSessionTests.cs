@@ -142,7 +142,8 @@ public class LootopiaSessionTests
         state.Speed.Should().BeGreaterThan(0.35f);
         state.Dir.Should().Be(2);
         state.Yaw.Should().BeApproximately(MathF.PI, 1e-3f);
-        state.Face.Should().BeApproximately(MathF.PI, 1e-3f);
+        // Face wraps to [-π, π], so π and −π are the same facing: compare through the wrap.
+        LootopiaAngles.WrapAngle(state.Face - MathF.PI).Should().BeApproximately(0f, 1e-3f);
         state.Alive.Should().BeTrue();
         state.Health.Should().Be(100f);
     }
