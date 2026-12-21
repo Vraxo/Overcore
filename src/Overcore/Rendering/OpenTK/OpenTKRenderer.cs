@@ -88,7 +88,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         bool sceneRendered = false;
         if (mainCamera is not null)
         {
-            RenderScenePass(mainCamera, skybox, gameObjects, lights, selectedObject, exposure, isRuntimeMode);
+            RenderScenePass(mainCamera, skybox, fog, gameObjects, lights, selectedObject, exposure, isRuntimeMode);
             sceneRendered = true;
         }
         // Composite UI into the post-processed scene texture before it is shown or captured. This keeps the same
@@ -115,7 +115,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
     }
 
     [Obsolete]
-    private void RenderScenePass(Camera mainCamera, Skybox skybox, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float exposure, bool isRuntimeMode)
+    private void RenderScenePass(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float exposure, bool isRuntimeMode)
     {
         // The depth pass runs first and owns its own framebuffer, so it has to finish before BeginFrame binds the
         // MSAA target the colour pass draws into. Sharing that target instead would leave it with a depth attachment
