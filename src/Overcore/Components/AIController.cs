@@ -1,6 +1,6 @@
 using Overcore.AI;
 using Overcore.Core;
-using Overcore.Logging;
+using Overcore.Core.Logging;
 using Overcore.Utils;
 
 namespace Overcore.Components;
