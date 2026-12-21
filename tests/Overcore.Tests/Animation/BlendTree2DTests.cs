@@ -37,8 +37,8 @@ public class BlendTree2DTests : IDisposable
         // The diagonal direction projects to the chord's midpoint: half east (0), half north (10).
         Sample(tree, 0.7071f, 0.7071f).Should().BeApproximately(5f, 1e-3f);
 
-        // Halfway in from the east entry along X: a quarter of the way along the chord toward north.
-        Sample(tree, 0.5f, 0f).Should().BeApproximately(2.5f, 1e-3f);
+        // In toward the chord from the east entry: three-eighths along it toward north.
+        Sample(tree, 0.5f, 0.25f).Should().BeApproximately(3.75f, 1e-3f);
     }
 
     [Fact]
@@ -96,7 +96,8 @@ public class BlendTree2DTests : IDisposable
     {
         // The right edge's corners sit at zero; the far corners at 99. On the edge, only the edge
         // pair may contribute — any leak from the opposite side shows up as a nonzero height.
-        BlendTree2D tree = new(0, 0, BlendTree2DType.FreeformCartesian2D);
+        BlendTree2D tree = new(AnimatorController.StringToHash("MoveX"),
+            AnimatorController.StringToHash("MoveY"), BlendTree2DType.FreeformCartesian2D);
         tree.Add(Clip("RightTop", height: 0f), 1f, 1f);
         tree.Add(Clip("RightBottom", height: 0f), 1f, -1f);
         tree.Add(Clip("LeftTop", height: 99f), -1f, 1f);
@@ -110,7 +111,8 @@ public class BlendTree2DTests : IDisposable
     {
         // Right corners at 0 and 10: a point past the edge clamps onto the edge itself, landing
         // strictly between the corners rather than on the nearest one.
-        BlendTree2D tree = new(0, 0, BlendTree2DType.FreeformCartesian2D);
+        BlendTree2D tree = new(AnimatorController.StringToHash("MoveX"),
+            AnimatorController.StringToHash("MoveY"), BlendTree2DType.FreeformCartesian2D);
         tree.Add(Clip("RightTop", height: 10f), 1f, 1f);
         tree.Add(Clip("RightBottom", height: 0f), 1f, -1f);
         tree.Add(Clip("LeftTop", height: 0f), -1f, 1f);
