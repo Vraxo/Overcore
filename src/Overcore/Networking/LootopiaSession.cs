@@ -397,7 +397,7 @@ public sealed class LootopiaSession : Script
         if (RemoteAvatarTemplate is not null)
         {
             proxy = GameObject.Instantiate(RemoteAvatarTemplate);
-            proxy.name = $"LootopiaPeer[{peer.Name}]";
+            proxy.Name = $"LootopiaPeer[{peer.Name}]";
             if (proxy.GetComponent<LootopiaRemoteAvatar>() is null)
             {
                 proxy.AddComponent(new LootopiaRemoteAvatar());
