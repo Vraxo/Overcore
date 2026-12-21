@@ -54,7 +54,7 @@ public class LootopiaIslandTests
         scene.GameObjects.Where(go => go.Name == "Dummy")
             .Should().HaveCount(3);
         scene.GameObjects.Where(go => go.Name == "Dummy")
-            .Should().OnlyContain(go => go.GetComponent<LootopiaTargetDummy>() is not null);
+            .Should().OnlyContain(go => go.GetComponent<LootopiaTargetDummy>() != null);
 
         // HUD hierarchy carries the named graphics LootopiaHud/Minimap bind to.
         GameObject hud = FindRoot(scene, "HUD")!;
