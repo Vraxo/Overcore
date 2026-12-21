@@ -1,0 +1,143 @@
+using AwesomeAssertions;
+using Overcore.AI;
+using Overcore.Components;
+using Overcore.Core;
+using Overcore.Core.Physics;
+using Overcore.Navigation;
+using Overcore.Networking;
+using System.Numerics;
+using Xunit;
+
+namespace Overcore.Tests.AI;
+
+/// <summary>
+/// The Lootopia offline bot on the AI layer (docs/ai.md §7): a seeded bot with clear aim and line
+/// of sight rolls hits on the original cadence and damages the local player through the match
+/// rules (shield first); with its perception cone turned away, or with cover in between, it never
+/// fires. Seed 18's roll sequence is deterministic: first attack at ~0.7 s, hits of 8/9/13/13/13
+/// — the 50-point shield breaks on the fifth hit.
+/// </summary>
+public sealed class LootopiaBotTests : IDisposable
+{
+    public LootopiaBotTests() => NavMesh.RemoveAllNavMeshData();
+
+    public void Dispose() => NavMesh.RemoveAllNavMeshData();
+
+    private static (Scene Scene, LootopiaBotController Bot, AIController Controller) CreateBotScenario(
+        PhysicsSystem physics,
+        AudioSystem audio,
+        Vector3 botPosition,
+        Quaternion botRotation,
+        bool withCoverWall)
+    {
+        GameObject ground = new("Ground");
+        ground.Transform.WorldPosition = new Vector3(0f, -0.5f, 0f);
+        ground.AddComponent(new BoxCollider { Size = new Vector3(60f, 1f, 60f) });
+        NavMeshSurface surface = ground.AddComponent<NavMeshSurface>();
+        surface.AgentRadius = 0.5f;
+        surface.CellSize = 0.5f;
+        surface.BuildNavMesh([ground]);
+
+        GameObject player = new("Player");
+        player.Transform.WorldPosition = new Vector3(0f, 0f, 10f);
+
+        GameObject botObject = new("Bot");
+        botObject.Transform.WorldPosition = botPosition;
+        botObject.Transform.WorldRotation = botRotation;
+        NavMeshAgent agent = botObject.AddComponent<NavMeshAgent>();
+        agent.Speed = 3.1f;
+        agent.StoppingDistance = 0.5f;
+
+        LootopiaBotController bot = botObject.AddComponent<LootopiaBotController>();
+        bot.Seed = 18;
+        bot.ScanInterval = 0f;
+
+        AIController controller = botObject.GetComponent<AIController>()!;
+
+        List<GameObject> objects = [ground, player, botObject];
+        if (withCoverWall)
+        {
+            GameObject wall = new("CoverWall");
+            wall.Transform.WorldPosition = new Vector3(0f, 1.5f, 5f);
+            wall.AddComponent(new BoxCollider { Size = new Vector3(10f, 3f, 0.5f) });
+            objects.Add(wall);
+        }
+
+        Scene scene = new(string.Empty, objects);
+        scene.Start(physics, audio);
+        return (scene, bot, controller);
+    }
+
+    [Fact]
+    public void Bot_WithAimAndCoverClear_FiresOnCadenceAndBreaksTheShield()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        LootopiaMatch match = new();
+
+        // Bot at origin facing the player down +Z (identity rotation faces +Z in Overcore).
+        (Scene scene, LootopiaBotController bot, AIController controller) =
+            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: false);
+
+        // Before the first cadence slot (~0.7 s for seed 18) the player is untouched.
+        for (int i = 0; i < 20; i++)
+        {
+            scene.Update(0.016f);
+        }
+
+        match.Shield.Should().Be(50f);
+        controller.Blackboard.GetFloat("AimYaw").Should().BeApproximately(0f, 0.02f, "the player is dead ahead");
+        controller.Blackboard.GetBool("TargetKnown").Should().BeTrue();
+        bot.Blackboard.GetBool("TargetKnown").Should().BeTrue("the bot publishes onto the controller's blackboard");
+
+        // ~10.5 s in: hits of 8+9+13+13+13 = 56 have landed — shield (50) broken, health tapped.
+        for (int i = 0; i < 620; i++)
+        {
+            scene.Update(0.016f);
+        }
+
+        match.Shield.Should().Be(0f);
+        match.Health.Should().BeLessThan(100f);
+    }
+
+    [Fact]
+    public void Bot_FacingAway_NeverFires()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        LootopiaMatch match = new();
+
+        // Facing -Z (180° yaw): the player at +Z is behind the perception cone (70° half-angle).
+        Quaternion away = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI);
+        (Scene scene, _, AIController controller) =
+            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), away, withCoverWall: false);
+
+        for (int i = 0; i < 200; i++)
+        {
+            scene.Update(0.016f);
+        }
+
+        match.Shield.Should().Be(50f);
+        match.Health.Should().Be(100f);
+        controller.Blackboard.GetBool("TargetKnown").Should().BeFalse();
+    }
+
+    [Fact]
+    public void Bot_BehindCover_NeverFires()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        LootopiaMatch match = new();
+
+        (Scene scene, _, _) =
+            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: true);
+
+        for (int i = 0; i < 200; i++)
+        {
+            scene.Update(0.016f);
+        }
+
+        match.Shield.Should().Be(50f);
+        match.Health.Should().Be(100f);
+    }
+}

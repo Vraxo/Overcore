@@ -94,6 +94,8 @@ public static class ComponentCatalog
         new Entry("Nav Mesh Surface", typeof(NavMeshSurface)),
         new Entry("Nav Mesh Agent", typeof(NavMeshAgent)),
         new Entry("Nav Mesh Obstacle", typeof(NavMeshObstacle)),
+        new Entry("AI Controller", typeof(AIController)),
+        new Entry("AI Perception", typeof(AIPerception)),
         new Entry("Terrain", typeof(global::Overcore.Terrain.Terrain))
     ];
 
