@@ -89,9 +89,8 @@ public class LineBeam : Component
 
         if (TextureName != previousTexture || _renderer.Material is null || _renderer.Material.TextureName != TextureName)
         {
-            _renderer.Material = new Material
+            _renderer.Material = new Material(null, TextureName)
             {
-                TextureName = TextureName,
                 AlphaMode = string.IsNullOrEmpty(TextureName) ? MaterialAlphaMode.Opaque : MaterialAlphaMode.Blend,
                 DoubleSided = true,
                 RoughnessFactor = 1f,
@@ -189,7 +188,7 @@ public class LineBeam : Component
         }
 
         _renderer = GameObject.GetComponent<MeshRenderer>()
-            ?? GameObject.AddComponent(new MeshRenderer { Mesh = Mesh.CreateQuad() });
+            ?? GameObject.AddComponent(new MeshRenderer { Mesh = Mesh.CreateQuad(), MeshName = string.Empty });
         _renderer.CastShadows = ShadowCastingMode.Off;
     }
 }

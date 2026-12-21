@@ -73,7 +73,7 @@ public class SpriteRenderer : Component
         }
 
         _renderer = GameObject.GetComponent<MeshRenderer>()
-            ?? GameObject.AddComponent(new MeshRenderer { Mesh = Mesh.CreateQuad() });
+            ?? GameObject.AddComponent(new MeshRenderer { Mesh = Mesh.CreateQuad(), MeshName = string.Empty });
         _renderer.CastShadows = ShadowCastingMode.Off;
     }
 
@@ -96,9 +96,8 @@ public class SpriteRenderer : Component
         {
             _builtTexture = texture;
             _builtTint = tint;
-            _renderer!.Material = new Material
+            _renderer!.Material = new Material(null, texture)
             {
-                TextureName = texture,
                 BaseColorFactor = tint,
                 AlphaMode = string.IsNullOrEmpty(texture) ? MaterialAlphaMode.Opaque : MaterialAlphaMode.Blend,
                 DoubleSided = true,
