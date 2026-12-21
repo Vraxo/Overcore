@@ -242,6 +242,8 @@ public class BlendTree2DTests : IDisposable
         curve.AddKey(0f, height);
         curve.AddKey(1f, height);
 
-        return new AnimationClip(name) { Length = 1f, WrapMode = AnimationWrapMode.Loop };
+        AnimationClip clip = new(name) { Length = 1f, WrapMode = AnimationWrapMode.Loop };
+        clip.AddCurve(curve);
+        return clip;
     }
 }
