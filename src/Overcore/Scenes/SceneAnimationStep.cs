@@ -8,6 +8,12 @@ using System.Numerics;
 namespace Overcore.Core;
 
 /// <summary>Advances the scene's animators and players on their update or physics clocks.</summary>
+/// <remarks>
+/// Rig builders bracket both clocks: they restore last frame's driven bones before any pose is
+/// sampled (so the animation's baseline never inherits the rig's bend) and evaluate after the pose
+/// is written, which is the Animation Rigging placement relative to <c>Update</c> and
+/// <c>LateUpdate</c> in Unity. See <c>docs/rigging.md</c>.
+/// </remarks>
 internal static class SceneAnimationStep
 {
     /// <summary>
@@ -87,6 +93,9 @@ internal static class SceneAnimationStep
     /// <param name="step">The step's length in seconds.</param>
     internal static void AdvanceFixed(Scene scene, float step)
     {
+        List<RigBuilder> rigs = Builders(scene);
+        RestoreRigs(rigs);
+
         int count = scene.GameObjects.Count;
 
         for (int index = 0; index < count && index < scene.GameObjects.Count; index++)
@@ -115,6 +124,74 @@ internal static class SceneAnimationStep
                     Logger.Error(
                         $"[Scene] Exception in Animator.Advance() on '{gameObject.Name}': {ex.Message}");
                 }
+            }
+        }
+
+        EvaluateRigs(rigs);
+    }
+
+    /// <summary>The active rig builders in the scene, in scene order.</summary>
+    private static List<RigBuilder> Builders(Scene scene)
+    {
+        List<RigBuilder> builders = [];
+        foreach (GameObject gameObject in scene.GameObjects)
+        {
+            if (!gameObject.ActiveInHierarchy)
+            {
+                continue;
+            }
+
+            foreach (RigBuilder builder in gameObject.GetComponents<RigBuilder>().ToList())
+            {
+                if (!builder.IsDestroyed)
+                {
+                    builders.Add(builder);
+                }
+            }
+        }
+
+        return builders;
+    }
+
+    /// <summary>
+    /// Hands every driven bone back to the animation before this step samples anything, so a frame's
+    /// baseline is the clip's pose and never the rig's last bend — the restore half of the rig's
+    /// frame hygiene (docs/rigging.md).
+    /// </summary>
+    private static void RestoreRigs(List<RigBuilder> builders)
+    {
+        foreach (RigBuilder builder in builders)
+        {
+            try
+            {
+                builder.RestoreFrame();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(
+                    $"[Scene] Exception in RigBuilder.RestoreFrame() on '{builder.GameObject?.Name}': {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Evaluates every rig on the pose this step just wrote.</summary>
+    private static void EvaluateRigs(List<RigBuilder> builders)
+    {
+        foreach (RigBuilder builder in builders)
+        {
+            if (builder.IsDestroyed)
+            {
+                continue;
+            }
+
+            try
+            {
+                builder.Evaluate();
+            }
+            catch (Exception ex)
+            {
+                Logger.Error(
+                    $"[Scene] Exception in RigBuilder.Evaluate() on '{builder.GameObject?.Name}': {ex.Message}");
             }
         }
     }
