@@ -85,7 +85,7 @@ public class SceneRenderer : IDisposable
         ResourceFactory factory = gd.ResourceFactory;
 
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _lightingBuffer = factory.CreateBuffer(new BufferDescription(28 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _lightingBuffer = factory.CreateBuffer(new BufferDescription(30 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription((24 * 4 + 4 + 4 + 1) * 16,
             BufferUsage.UniformBuffer | BufferUsage.Dynamic));
@@ -184,12 +184,13 @@ public class SceneRenderer : IDisposable
         IResourceManager resources,
         Sampler sampler,
         Skybox? skybox,
+        SceneFog? fog,
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
         TextureView? localShadowMap,
         ViewCuller? culler = null) =>
         RenderPass.Render(commandList, view, projection, scene, backendDataProvider, lights, cameraPosition, cameraForward,
-            resources, sampler, skybox, shadowFrame, shadowMap, localShadowMap, culler);
+            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler);
 
     public void RenderOutline(CommandList commandList, Matrix4x4 view, Matrix4x4 projection, GameObject gameObject, dynamic backendData) =>
         RenderPass.RenderOutline(commandList, view, projection, gameObject, backendData);

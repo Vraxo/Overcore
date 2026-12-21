@@ -37,6 +37,11 @@ internal sealed class LayerMachine
         return MathF.Max(tree.Length, 0f);
     }
 
+    if (motion is BlendTree2D tree2D)
+    {
+        return MathF.Max(tree2D.Length, 0f);
+    }
+
     return 0f;
     }
 

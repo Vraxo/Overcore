@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text;
 
 namespace Overcore.Animation;
@@ -333,6 +334,505 @@ public sealed class BlendTreeEntry
     public AnimationClip Clip { get; }
 
     public float Threshold { get; }
+}
+
+/// <summary>How a <see cref="BlendTree2D"/> turns its two parameters into clip weights — Unity's four <c>BlendTreeType</c> values.</summary>
+public enum BlendTree2DType
+{
+    /// <summary>Only direction matters: the two motions whose positions bracket the input's angle share the blend by angle.</summary>
+    SimpleDirectional2D,
+
+    /// <summary>Direction and magnitude both matter: the bracketing pair shares the blend by where the input point falls on the chord between their positions.</summary>
+    FreeformDirectional2D,
+
+    /// <summary>Motions anywhere in the plane: the input's barycentric weights inside the Delaunay triangle that holds it, clamped to the hull outside.</summary>
+    FreeformCartesian2D,
+
+    /// <summary>No positions: every motion is blended by its own parameter, which the tree reads directly.</summary>
+    Direct2D,
+}
+
+/// <summary>
+/// One motion of a <see cref="BlendTree2D"/>, at the <c>(X, Y)</c> position the tree's parameters are
+/// measured against. In a <see cref="BlendTree2DType.Direct2D"/> tree the position is unused and
+/// <see cref="DirectParameterHash"/> — set by <see cref="BlendTree2D.AddDirect"/> — carries the weight.
+/// </summary>
+public sealed class BlendTree2DEntry
+{
+    public BlendTree2DEntry(AnimationClip clip, float x, float y)
+    {
+        Clip = clip ?? throw new ArgumentNullException(nameof(clip));
+        X = x;
+        Y = y;
+    }
+
+    /// <summary>The motion.</summary>
+    public AnimationClip Clip { get; }
+
+    /// <summary>The entry's position on the tree's X axis.</summary>
+    public float X { get; }
+
+    /// <summary>The entry's position on the tree's Y axis.</summary>
+    public float Y { get; }
+
+    /// <summary>
+    /// The parameter that drives this entry's weight in a Direct tree, or zero when the entry has none.
+    /// </summary>
+    public int DirectParameterHash { get; internal set; }
+}
+
+/// <summary>
+/// A 2D blend tree: clips placed at <c>(X, Y)</c> positions, blended by where a two-parameter point
+/// falls among them. This is the directional-locomotion shape — eight walk cycles around the circle
+/// and a fabricated input of (strafe, forward) velocity, so the gait follows where the character
+/// actually moves instead of snapping between sector states. Unity's four blend modes are
+/// <see cref="BlendTree2DType"/>; the semantics are stated there and in <c>docs/animation.md</c>.
+/// </summary>
+/// <remarks>
+/// Like the 1D tree, entries may be listed in any order — directional modes sort by angle, the
+/// cartesian mode triangulates. Every entry is sampled at the same normalized time through its own
+/// cycle, and the tree's length (the state's clock) is its longest clip. In the directional modes an
+/// entry sitting on the origin belongs to no sector: put an idle there in a cartesian tree, or give
+/// it its own state, as Unity requires.
+/// </remarks>
+public sealed class BlendTree2D : AnimatorMotion
+{
+    public BlendTree2D(int parameterXHash, int parameterYHash, BlendTree2DType type = BlendTree2DType.FreeformDirectional2D)
+    {
+        ParameterXHash = parameterXHash;
+        ParameterYHash = parameterYHash;
+        Type = type;
+    }
+
+    /// <summary>The parameter that drives the blend's X coordinate.</summary>
+    public int ParameterXHash { get; }
+
+    /// <summary>The parameter that drives the blend's Y coordinate.</summary>
+    public int ParameterYHash { get; }
+
+    /// <summary>How the input point becomes weights.</summary>
+    public BlendTree2DType Type { get; set; }
+
+    /// <summary>The motions and the positions each one sits at.</summary>
+    public List<BlendTree2DEntry> Entries { get; } = [];
+
+    public override bool IsEmpty => Entries.Count == 0;
+
+    /// <summary>The longest clip in the tree, in seconds — the tree's cycle, as on the 1D tree.</summary>
+    public float Length => Entries.Count == 0 ? 0f : Entries.Max(entry => entry.Clip.Length);
+
+    /// <summary>Adds a motion at a position, returning this tree so it can be built as one expression.</summary>
+    public BlendTree2D Add(AnimationClip clip, float x, float y)
+    {
+        Entries.Add(new BlendTree2DEntry(clip, x, y));
+
+        return this;
+    }
+
+    /// <summary>
+    /// Adds a motion driven by its own parameter (Direct trees), returning this tree. The entry's
+    /// position is unused in that mode.
+    /// </summary>
+    public BlendTree2D AddDirect(AnimationClip clip, int directParameterHash)
+    {
+        BlendTree2DEntry entry = new(clip, 0f, 0f) { DirectParameterHash = directParameterHash };
+        Entries.Add(entry);
+
+        return this;
+    }
+
+    public override void Sample(float normalizedTime, AnimationPose pose, float weight, Func<int, AnimatorParameter?> parameter)
+    {
+        if (Entries.Count == 0 || weight == 0f)
+        {
+            return;
+        }
+
+        foreach ((BlendTree2DEntry entry, float entryWeight) in Weights(parameter))
+        {
+            if (entryWeight > 0f)
+            {
+                entry.Clip.Sample(normalizedTime * entry.Clip.Length, pose, weight * entryWeight);
+            }
+        }
+    }
+
+    /// <summary>The (entry, weight) pairs the input parameters select under this tree's blend mode.</summary>
+    private List<(BlendTree2DEntry Entry, float Weight)> Weights(Func<int, AnimatorParameter?> parameter)
+    {
+        if (Type == BlendTree2DType.Direct2D)
+        {
+            return DirectWeights(parameter);
+        }
+
+        Vector2 point = new(
+            FiniteOrZero(parameter(ParameterXHash)?.FloatValue ?? 0f),
+            FiniteOrZero(parameter(ParameterYHash)?.FloatValue ?? 0f));
+
+        return Type == BlendTree2DType.FreeformCartesian2D
+            ? CartesianWeights(point)
+            : DirectionalWeights(point, freeform: Type == BlendTree2DType.FreeformDirectional2D);
+    }
+
+    private static float FiniteOrZero(float value) => float.IsFinite(value) ? value : 0f;
+
+    // ------------------------------------------------------------------ direct
+
+    private List<(BlendTree2DEntry Entry, float Weight)> DirectWeights(Func<int, AnimatorParameter?> parameter)
+    {
+        List<(BlendTree2DEntry, float)> weights = [];
+        foreach (BlendTree2DEntry entry in Entries)
+        {
+            if (entry.DirectParameterHash == 0)
+            {
+                continue;
+            }
+
+            float value = FiniteOrZero(parameter(entry.DirectParameterHash)?.FloatValue ?? 0f);
+            if (value > 0f)
+            {
+                weights.Add((entry, Math.Clamp(value, 0f, 1f)));
+            }
+        }
+
+        return weights;
+    }
+
+    // ------------------------------------------------------------------ directional
+
+    private List<(BlendTree2DEntry Entry, float Weight)> DirectionalWeights(Vector2 point, bool freeform)
+    {
+        List<BlendTree2DEntry> ring = [];
+        foreach (BlendTree2DEntry entry in Entries)
+        {
+            if (entry.X * entry.X + entry.Y * entry.Y > 1e-12f)
+            {
+                ring.Add(entry);
+            }
+        }
+
+        if (ring.Count == 0)
+        {
+            return [NearestToOrigin()];
+        }
+
+        if (ring.Count == 1)
+        {
+            return [(ring[0], 1f)];
+        }
+
+        // At (nearly) the origin there is no direction to blend by: the entry nearest the origin —
+        // the idle, when the tree carries one — plays alone.
+        if (point.LengthSquared() < 1e-12f)
+        {
+            return [NearestToOrigin()];
+        }
+
+        ring.Sort((left, right) => MathF.Atan2(left.Y, left.X).CompareTo(MathF.Atan2(right.Y, right.X)));
+
+        float theta = MathF.Atan2(point.Y, point.X);
+        for (int index = 0; index < ring.Count; index++)
+        {
+            BlendTree2DEntry lower = ring[index];
+            BlendTree2DEntry upper = ring[(index + 1) % ring.Count];
+            float start = MathF.Atan2(lower.Y, lower.X);
+            float span = MathF.Atan2(upper.Y, upper.X) - start;
+            if (span <= 0f)
+            {
+                span += MathF.Tau;
+            }
+
+            float unwrapped = theta;
+            while (unwrapped < start)
+            {
+                unwrapped += MathF.Tau;
+            }
+
+            if (unwrapped > start + span)
+            {
+                continue;
+            }
+
+            float t;
+            if (freeform)
+            {
+                // Where the input falls on the chord between the pair: at an entry's own position
+                // that entry plays alone, past it the blend clamps to it, and the magnitude between
+                // the origin and the ring read as depth inside the sector.
+                Vector2 from = new(lower.X, lower.Y);
+                Vector2 edge = new(upper.X - lower.X, upper.Y - lower.Y);
+                float lengthSquared = edge.LengthSquared();
+                t = lengthSquared > 1e-12f
+                    ? Math.Clamp(Vector2.Dot(point - from, edge) / lengthSquared, 0f, 1f)
+                    : 0f;
+            }
+            else
+            {
+                t = span > 1e-9f ? Math.Clamp((unwrapped - start) / span, 0f, 1f) : 0f;
+            }
+
+            return [(lower, 1f - t), (upper, t)];
+        }
+
+        // Unreachable for a ring sorted by angle (every direction falls in some sector), but a
+        // duplicate-angle ring can skip its only sector; the first entry is as good a lie as any.
+        return [(ring[0], 1f)];
+    }
+
+    private (BlendTree2DEntry Entry, float Weight) NearestToOrigin()
+    {
+        BlendTree2DEntry nearest = Entries[0];
+        float nearestDistance = nearest.X * nearest.X + nearest.Y * nearest.Y;
+        foreach (BlendTree2DEntry entry in Entries)
+        {
+            float distance = entry.X * entry.X + entry.Y * entry.Y;
+            if (distance < nearestDistance)
+            {
+                nearest = entry;
+                nearestDistance = distance;
+            }
+        }
+
+        return (nearest, 1f);
+    }
+
+    // ------------------------------------------------------------------ cartesian
+
+    private List<Vector2>? _triangulationPoints;
+    private List<int>? _triangulationOwners;
+    private List<(int A, int B, int C)> _triangles = [];
+
+    private List<(BlendTree2DEntry Entry, float Weight)> CartesianWeights(Vector2 point)
+    {
+        if (Entries.Count == 1)
+        {
+            return [(Entries[0], 1f)];
+        }
+
+        EnsureTriangulation();
+        List<Vector2> points = _triangulationPoints!;
+        List<int> owners = _triangulationOwners!;
+
+        if (_triangles.Count == 0)
+        {
+            // One or two distinct positions (or all collinear): the closest point on the segment
+            // through them, or the nearest entry when even a segment is degenerate.
+            if (points.Count == 2)
+            {
+                Vector2 edge = points[1] - points[0];
+                float lengthSquared = edge.LengthSquared();
+                float t = lengthSquared > 1e-12f
+                    ? Math.Clamp(Vector2.Dot(point - points[0], edge) / lengthSquared, 0f, 1f)
+                    : 0f;
+                return [(Entries[owners[0]], 1f - t), (Entries[owners[1]], t)];
+            }
+
+            return [NearestEntry(point)];
+        }
+
+        (float W0, float W1, float W2)? bestClamped = null;
+        float bestDistanceSquared = float.MaxValue;
+        int[] bestTriangle = [];
+
+        foreach ((int a, int b, int c) in _triangles)
+        {
+            if (Barycentric(point, points[a], points[b], points[c]) is not { } barycentric)
+            {
+                continue;
+            }
+
+            float w0 = barycentric.W0, w1 = barycentric.W1, w2 = barycentric.W2;
+            if (w0 >= -1e-6f && w1 >= -1e-6f && w2 >= -1e-6f)
+            {
+                return WeightedTriangle([(a, Math.Clamp(w0, 0f, 1f)), (b, Math.Clamp(w1, 0f, 1f)), (c, Math.Clamp(w2, 0f, 1f))]);
+            }
+
+            // Outside the hull: this triangle's clamped weights are a candidate, judged by how far
+            // the point they reconstruct sits from the input.
+            float c0 = Math.Max(w0, 0f), c1 = Math.Max(w1, 0f), c2 = Math.Max(w2, 0f);
+            float sum = c0 + c1 + c2;
+            if (sum <= 1e-12f)
+            {
+                continue;
+            }
+
+            c0 /= sum;
+            c1 /= sum;
+            c2 /= sum;
+            Vector2 reconstructed = (points[a] * c0) + (points[b] * c1) + (points[c] * c2);
+            float distanceSquared = (point - reconstructed).LengthSquared();
+            if (distanceSquared < bestDistanceSquared)
+            {
+                bestDistanceSquared = distanceSquared;
+                bestClamped = (c0, c1, c2);
+                bestTriangle = [a, b, c];
+            }
+        }
+
+        if (bestClamped is { } clamped)
+        {
+            return WeightedTriangle([
+                (bestTriangle[0], clamped.W0),
+                (bestTriangle[1], clamped.W1),
+                (bestTriangle[2], clamped.W2),
+            ]);
+        }
+
+        return [NearestEntry(point)];
+    }
+
+    private List<(BlendTree2DEntry Entry, float Weight)> WeightedTriangle(List<(int Point, float Weight)> parts)
+    {
+        List<(BlendTree2DEntry, float)> weights = [];
+        foreach ((int pointIndex, float weight) in parts)
+        {
+            if (weight > 0f)
+            {
+                weights.Add((Entries[_triangulationOwners![pointIndex]], weight));
+            }
+        }
+
+        return weights;
+    }
+
+    private (BlendTree2DEntry Entry, float Weight) NearestEntry(Vector2 point)
+    {
+        BlendTree2DEntry nearest = Entries[0];
+        float nearestDistance = (point - new Vector2(nearest.X, nearest.Y)).LengthSquared();
+        foreach (BlendTree2DEntry entry in Entries)
+        {
+            float distance = (point - new Vector2(entry.X, entry.Y)).LengthSquared();
+            if (distance < nearestDistance)
+            {
+                nearest = entry;
+                nearestDistance = distance;
+            }
+        }
+
+        return (nearest, 1f);
+    }
+
+    /// <summary>
+    /// Barycentric weights of <paramref name="point"/> in a triangle, or null for a degenerate one.
+    /// </summary>
+    private static (float W0, float W1, float W2)? Barycentric(Vector2 point, Vector2 a, Vector2 b, Vector2 c)
+    {
+        Vector2 edge0 = b - a;
+        Vector2 edge1 = c - a;
+        Vector2 delta = point - a;
+        float denominator = (edge0.X * edge1.Y) - (edge1.X * edge0.Y);
+        if (MathF.Abs(denominator) < 1e-12f)
+        {
+            return null;
+        }
+
+        float w1 = ((delta.X * edge1.Y) - (edge1.X * delta.Y)) / denominator;
+        float w2 = ((edge0.X * delta.Y) - (delta.X * edge0.Y)) / denominator;
+        return (1f - w1 - w2, w1, w2);
+    }
+
+    /// <summary>
+    /// (Re)builds the Delaunay triangulation of the entry positions when they changed. Duplicate
+    /// positions are triangulated once, under their first entry; a tree that lists the same position
+    /// twice reads the first one's clip there.
+    /// </summary>
+    private void EnsureTriangulation()
+    {
+        List<Vector2> points = [];
+        List<int> owners = [];
+        foreach (BlendTree2DEntry entry in Entries)
+        {
+            Vector2 position = new(entry.X, entry.Y);
+            if (!points.Contains(position))
+            {
+                points.Add(position);
+                owners.Add(Entries.IndexOf(entry));
+            }
+        }
+
+        if (_triangulationPoints is not null && _triangulationPoints.SequenceEqual(points))
+        {
+            return;
+        }
+
+        _triangulationPoints = points;
+        _triangulationOwners = owners;
+        _triangles = points.Count < 3 ? [] : Delaunay(points);
+    }
+
+    /// <summary>Bowyer–Watson Delaunay triangulation over a supertriangle, super-vertex triangles stripped.</summary>
+    private static List<(int A, int B, int C)> Delaunay(List<Vector2> points)
+    {
+        float minX = points.Min(p => p.X), maxX = points.Max(p => p.X);
+        float minY = points.Min(p => p.Y), maxY = points.Max(p => p.Y);
+        float span = MathF.Max(MathF.Max(maxX - minX, maxY - minY), 1f);
+        Vector2 center = new((minX + maxX) / 2f, (minY + maxY) / 2f);
+        float reach = span * 64f + 16f;
+
+        List<Vector2> all = [.. points, new(center.X - reach, center.Y - reach * 0.5f), new(center.X + reach, center.Y - reach * 0.5f), new(center.X, center.Y + reach)];
+        int super0 = points.Count, super1 = points.Count + 1, super2 = points.Count + 2;
+        List<(int A, int B, int C)> triangles = [(super0, super1, super2)];
+
+        for (int index = 0; index < points.Count; index++)
+        {
+            List<(int A, int B, int C)> bad = [];
+            foreach ((int a, int b, int c) in triangles)
+            {
+                if (CircumcircleContains(all[a], all[b], all[c], points[index]))
+                {
+                    bad.Add((a, b, c));
+                }
+            }
+
+            if (bad.Count == 0)
+            {
+                continue;
+            }
+
+            // Boundary edges are those the bad triangles do not share with each other.
+            Dictionary<(int, int), int> edgeUses = [];
+            foreach ((int a, int b, int c) in bad)
+            {
+                foreach ((int u, int v) in new[] { (a, b), (b, c), (c, a) })
+                {
+                    (int, int) key = u < v ? (u, v) : (v, u);
+                    edgeUses[key] = edgeUses.TryGetValue(key, out int uses) ? uses + 1 : 1;
+                }
+            }
+
+            triangles.RemoveAll(triangle => bad.Contains(triangle));
+            foreach (((int u, int v), int uses) in edgeUses)
+            {
+                if (uses == 1)
+                {
+                    triangles.Add((u, v, index));
+                }
+            }
+        }
+
+        return triangles
+            .Where(triangle => triangle.A < points.Count && triangle.B < points.Count && triangle.C < points.Count)
+            .ToList();
+    }
+
+    /// <summary>Whether a point lies strictly inside a triangle's circumcircle (degenerate triangles contain nothing).</summary>
+    private static bool CircumcircleContains(Vector2 a, Vector2 b, Vector2 c, Vector2 point)
+    {
+        float d = 2f * ((a.X * (b.Y - c.Y)) + (b.X * (c.Y - a.Y)) + (c.X * (a.Y - b.Y)));
+        if (MathF.Abs(d) < 1e-12f)
+        {
+            return false;
+        }
+
+        float aSquared = (a.X * a.X) + (a.Y * a.Y);
+        float bSquared = (b.X * b.X) + (b.Y * b.Y);
+        float cSquared = (c.X * c.X) + (c.Y * c.Y);
+        Vector2 circumcenter = new(
+            ((aSquared * (b.Y - c.Y)) + (bSquared * (c.Y - a.Y)) + (cSquared * (a.Y - b.Y))) / d,
+            ((aSquared * (c.X - b.X)) + (bSquared * (a.X - c.X)) + (cSquared * (b.X - a.X))) / d);
+        float radiusSquared = (circumcenter - a).LengthSquared();
+        return (circumcenter - point).LengthSquared() < radiusSquared - 1e-9f;
+    }
 }
 
 /// <summary>A state: a motion, how fast it plays, and the transitions leaving it.</summary>

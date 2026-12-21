@@ -59,6 +59,8 @@ internal static class SceneRendererShaders
                     vec4 SpotDirectionOuter[4];
                     vec4 SpotColorIntensity[4];
                     vec4 SpotInner[4];
+                    vec4 FogColorDensity;
+                    vec4 FogParameters;
                 };
                 layout(set = 0, binding = 2) uniform ShadowProperties
                 {
@@ -320,6 +322,31 @@ internal static class SceneRendererShaders
                     mapNormal.xy *= PbrFactors.z;
                     return normalize(mat3(tangent, bitangent, normal) * mapNormal);
                 }
+                vec3 ApplyFog(vec3 color)
+                {
+                    if (FogParameters.w < 0.5)
+                    {
+                        return color;
+                    }
+
+                    float depth = distance(fsin_WorldPosition, CameraPosition.xyz);
+                    float factor;
+                    if (FogParameters.z < 0.5)
+                    {
+                        float d = FogColorDensity.w * depth;
+                        factor = 1.0 - exp(-d * d);
+                    }
+                    else if (FogParameters.z < 1.5)
+                    {
+                        factor = 1.0 - exp(-FogColorDensity.w * depth);
+                    }
+                    else
+                    {
+                        factor = clamp((depth - FogParameters.x) / max(FogParameters.y - FogParameters.x, 0.001), 0.0, 1.0);
+                    }
+
+                    return mix(color, FogColorDensity.rgb, clamp(factor, 0.0, 1.0));
+                }
                 void main()
                 {
                     bool doubleSided = MrUvSettings.w > 0.5;
@@ -344,7 +371,7 @@ internal static class SceneRendererShaders
                             vec3 emissive = EmissiveColorStrength.rgb;
                             if (EmissiveUvSettings.z > 0.5)
                                 emissive *= texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv).rgb;
-                            fsout_Color = vec4(base.rgb * baked + emissive * EmissiveColorStrength.w, base.a);
+                            fsout_Color = vec4(ApplyFog(base.rgb * baked + emissive * EmissiveColorStrength.w), base.a);
                             return;
                         }
                         bakedContribution = base.rgb * baked;
@@ -472,7 +499,7 @@ internal static class SceneRendererShaders
                         emissive *= texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv).rgb;
                     result += emissive * EmissiveColorStrength.w;
                     result += bakedContribution;
-                    fsout_Color = vec4(result, base.a);
+                    fsout_Color = vec4(ApplyFog(result), base.a);
                 }";
 
         ShaderDescription vertexShaderDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(vertexCode), "main");

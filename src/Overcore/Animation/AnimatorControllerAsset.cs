@@ -317,10 +317,13 @@ internal sealed class MotionDocument
 
     public BlendTreeDocument? BlendTree { get; set; }
 
+    public BlendTree2DDocument? BlendTree2D { get; set; }
+
     public static MotionDocument? From(AnimatorController controller, AnimatorMotion? motion) => motion switch
     {
         ClipMotion clip => new MotionDocument { Clip = ClipDocument.From(clip.Clip) },
         BlendTree1D tree => new MotionDocument { BlendTree = BlendTreeDocument.From(controller, tree) },
+        BlendTree2D tree => new MotionDocument { BlendTree2D = BlendTree2DDocument.From(controller, tree) },
         _ => null,
     };
 
@@ -329,6 +332,11 @@ internal sealed class MotionDocument
         if (Clip is not null)
         {
             return new ClipMotion(Clip.Build());
+        }
+
+        if (BlendTree2D is not null)
+        {
+            return BlendTree2D.Build();
         }
 
         return BlendTree?.Build();
@@ -381,6 +389,106 @@ internal sealed class BlendTreeDocument
 internal sealed class BlendEntryDocument
 {
     public float Threshold { get; set; }
+
+    public ClipDocument? Clip { get; set; }
+}
+
+/// <summary>
+/// A 2D blend tree's file shape: both parameter names (next to their hashes, as the 1D tree stores
+/// its one), the blend mode by name, and the entries at their positions — a Direct entry instead
+/// quotes the parameter that drives it and leaves the position at zero.
+/// </summary>
+internal sealed class BlendTree2DDocument
+{
+    public string? ParameterX { get; set; }
+
+    public int? ParameterXHash { get; set; }
+
+    public string? ParameterY { get; set; }
+
+    public int? ParameterYHash { get; set; }
+
+    /// <summary>The blend mode's name, e.g. <c>FreeformDirectional2D</c>; unknown names build as freeform directional.</summary>
+    public string? Type { get; set; }
+
+    public List<BlendTree2DEntryDocument> Entries { get; set; } = [];
+
+    public static BlendTree2DDocument From(AnimatorController controller, BlendTree2D tree)
+    {
+        AnimatorParameter? parameterX = controller.FindParameter(tree.ParameterXHash);
+        AnimatorParameter? parameterY = controller.FindParameter(tree.ParameterYHash);
+
+        BlendTree2DDocument document = new()
+        {
+            ParameterX = parameterX?.Name,
+            ParameterXHash = parameterX is null ? tree.ParameterXHash : null,
+            ParameterY = parameterY?.Name,
+            ParameterYHash = parameterY is null ? tree.ParameterYHash : null,
+            Type = tree.Type.ToString(),
+        };
+
+        foreach (BlendTree2DEntry entry in tree.Entries)
+        {
+            BlendTree2DEntryDocument entryDocument = new()
+            {
+                X = entry.X,
+                Y = entry.Y,
+                Clip = ClipDocument.From(entry.Clip),
+            };
+
+            if (entry.DirectParameterHash != 0)
+            {
+                AnimatorParameter? direct = controller.FindParameter(entry.DirectParameterHash);
+                entryDocument.DirectParameter = direct?.Name;
+                entryDocument.DirectParameterHash = direct is null ? entry.DirectParameterHash : null;
+            }
+
+            document.Entries.Add(entryDocument);
+        }
+
+        return document;
+    }
+
+    public BlendTree2D Build()
+    {
+        BlendTree2DType type = Enum.TryParse<BlendTree2DType>(Type, ignoreCase: false, out BlendTree2DType parsed)
+            ? parsed
+            : BlendTree2DType.FreeformDirectional2D;
+        BlendTree2D tree = new(
+            ParameterXHash ?? AnimatorController.StringToHash(ParameterX ?? string.Empty),
+            ParameterYHash ?? AnimatorController.StringToHash(ParameterY ?? string.Empty),
+            type);
+
+        foreach (BlendTree2DEntryDocument entry in Entries)
+        {
+            AnimationClip clip = entry.Clip?.Build() ?? new AnimationClip(string.Empty);
+            int? directHash = entry.DirectParameterHash
+                ?? (entry.DirectParameter is not null
+                    ? AnimatorController.StringToHash(entry.DirectParameter)
+                    : null);
+            if (directHash is { } hash && hash != 0)
+            {
+                tree.AddDirect(clip, hash);
+            }
+            else
+            {
+                tree.Add(clip, entry.X, entry.Y);
+            }
+        }
+
+        return tree;
+    }
+}
+
+internal sealed class BlendTree2DEntryDocument
+{
+    public float X { get; set; }
+
+    public float Y { get; set; }
+
+    public string? DirectParameter { get; set; }
+
+    public int? DirectParameterHash { get; set; }
 
     public ClipDocument? Clip { get; set; }
 }

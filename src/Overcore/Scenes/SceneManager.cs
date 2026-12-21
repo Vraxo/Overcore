@@ -45,6 +45,7 @@ public class SceneManager : IDisposable
 
     public Camera? MainCamera => ActiveScene?.MainCamera;
     public Skybox? Skybox => ActiveScene?.Skybox;
+    public SceneFog? Fog => ActiveScene?.Fog;
     public IEnumerable<GameObject> GameObjects => ActiveScene?.GameObjects ?? Enumerable.Empty<GameObject>();
     public IEnumerable<Light> Lights => ActiveScene?.Lights ?? Enumerable.Empty<Light>();
 

@@ -132,8 +132,9 @@ internal class OpenGLSceneRenderer : IDisposable
         int shadowTexture = 0,
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
-        ViewCuller? culler = null) =>
-        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler);
+        ViewCuller? culler = null,
+        SceneFog? fog = null) =>
+        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog);
 
     internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton) =>
         MeshData.GetOrCreateSkinnedData(renderer, skeleton);

@@ -35,6 +35,8 @@ public static class ComponentCatalog
         new Entry("Network Manager", typeof(NetworkManager)),
         new Entry("Network Object", typeof(NetworkObject)),
         new Entry("Network Transform", typeof(NetworkTransform)),
+        new Entry("Lootopia Session", typeof(LootopiaSession)),
+        new Entry("Lootopia Remote Avatar", typeof(LootopiaRemoteAvatar)),
         new Entry("Input System UI Input Module", typeof(InputSystemUIInputModule)),
         new Entry("Camera", typeof(Camera)),
         new Entry("Camera Brain", typeof(CameraBrain)),
@@ -51,6 +53,18 @@ public static class ComponentCatalog
         new Entry("Slider", typeof(Slider)),
         new Entry("Input Field", typeof(InputField)),
         new Entry("Light", typeof(Light)),
+        new Entry("Scene Fog", typeof(SceneFog)),
+        new Entry("Sprite Renderer", typeof(SpriteRenderer)),
+        new Entry("Line Beam", typeof(LineBeam)),
+        new Entry("Minimap", typeof(Minimap)),
+        new Entry("Lootopia Match", typeof(LootopiaMatch)),
+        new Entry("Lootopia Effects", typeof(LootopiaEffects)),
+        new Entry("Lootopia HUD", typeof(LootopiaHud)),
+        new Entry("Pickup", typeof(Pickup)),
+        new Entry("Lootopia Storm Wall", typeof(LootopiaStormWall)),
+        new Entry("Lootopia Target Dummy", typeof(LootopiaTargetDummy)),
+        new Entry("Lootopia Island Builder", typeof(LootopiaIslandBuilder)),
+        new Entry("Lootopia Player Controller", typeof(LootopiaPlayerController)),
 
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.

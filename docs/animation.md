@@ -319,7 +319,35 @@ cross-fades alike ([`avatar.md`](avatar.md) §6). A mask with no avatar drives n
 drives every bone it addresses.
 
 A 1D blend tree interpolates two clips whose thresholds bracket the parameter, which covers the overwhelming majority
-of Speed-driven locomotion. 2D blend spaces are out of scope.
+of Speed-driven locomotion.
+
+A **2D blend tree** (`BlendTree2D`) blends clips by a *pair* of float parameters — the classic
+directional-locomotion shape: `MoveX`/`MoveY` hold the desired heading in character space, and eight walk clips
+sit on the ring around it (forward, forward-left, left, …), so strafing and backpedalling blend instead of
+cutting. Entries are added at `(x, y)` positions; the mode decides how a point becomes weights:
+
+| Mode | Weights |
+| :--- | :--- |
+| `FreeformDirectional2D` (the default) | The two entries whose *chord* the input projects onto, weighted by that projection — at an entry's own position it plays alone, and past the ring the nearest entry clamps. This is the mode locomotion wants. |
+| `SimpleDirectional2D` | The two entries bracketing the input's angle, weighted by angle fraction — magnitude ignored. |
+| `FreeformCartesian2D` | Barycentric weights over a Delaunay triangulation of the entry positions; outside the hull the weights clamp back onto it. Use for a position space (aim offsets, lean) rather than a heading. |
+| `Direct2D` | Each entry plays at its own named parameter, clamped to `0..1` — weights need not sum to one. |
+
+```yaml
+# in a state Motion:
+BlendTree2D:
+  ParameterX: MoveX
+  ParameterY: MoveY
+  Type: FreeformDirectional2D
+  Entries:
+  - { X: 0, Y: 1, Clip: { Name: Walk_Fwd, Length: 0.8, WrapMode: Loop } }
+  - { X: 1, Y: 0, Clip: { Name: Walk_R, Length: 0.8, WrapMode: Loop } }
+  - { X: 0, Y: -1, Clip: { Name: Walk_Bwd, Length: 0.8, WrapMode: Loop } }
+```
+
+A zero (or non-finite) input plays the entry nearest the origin — conventionally an idle clip parked at
+`(0, 0)` — and that entry is excluded from the directional ring. Like the 1D tree, entries may be listed in any
+order and the tree's length is its longest clip.
 
 ### 4.4 Where the clock comes from
 
@@ -540,7 +568,7 @@ transforms animated while its mesh still drew at its bind pose. Increment 4 clos
 
 - `AnimatorController` is the controller as **data**, separate from the component that plays it, so a state machine can
   be built and reasoned about without a scene, a clock or a pose: parameters by name and by hash, states by name,
-  layers in order, Any State transitions, and a 1D blend tree.
+  layers in order, Any State transitions, and 1D and 2D blend trees.
 - Four parameter types — `float`, `int`, `bool` and `trigger` — settable by name or by hash, with `SetFloat`, `SetInt`,
   `SetBool`, `SetTrigger` and `ResetTrigger`, and `GetFloat`/`GetInt`/`GetBool` reading them back. A name the
   controller does not have is ignored rather than thrown, so a script outliving a renamed parameter goes quiet instead
@@ -569,6 +597,10 @@ transforms animated while its mesh still drew at its bind pose. Increment 4 clos
 - A 1D blend tree samples the two clips bracketing the parameter and fades the far one in over the near one. Outside
   its range the nearest clip plays alone rather than fading toward a weight the tree does not hold. Entries are sorted
   by threshold on every sample, so a file may list them in any order.
+- A 2D blend tree (`BlendTree2D`) takes two float parameters and blends by position: freeform directional weighs the
+  chord between the bracketing entries, simple directional weighs by angle, freeform cartesian takes barycentric
+  weights over a Delaunay triangulation, and direct plays each entry at its own parameter. A zero input plays the
+  entry nearest the origin; entries may be listed in any order.
 - `Scene.Update` advances the `Normal` and `UnscaledTime` animators between the `Update` coroutines and `LateUpdate`;
   `AnimatePhysics` animators are stepped at the end of `OnFixedStep` instead, and skipped by the frame step, so nothing
   advances twice in one frame.
@@ -694,6 +726,7 @@ today (`✔`) and what the remaining increments add (`…`):
 | ✔ A layer at zero weight contributes nothing; an additive layer adds only its delta | §4.3 |
 | ✔ A 1D blend tree mixes the clips bracketing its parameter and clamps outside its range | §4.3 |
 | ✔ A blend tree sorts its entries, so a file may list them in any order | §4.3 |
+| ✔ A 2D blend tree blends directional locomotion by heading (freeform/simple directional, cartesian, direct) | §4.3 |
 | ✔ `Normal` animators step before `LateUpdate`; `AnimatePhysics` ones step in the fixed step instead | the frame placement (§4.4) |
 | ✔ A damped `SetFloat` closes on its target without overshooting it | §4.1 |
 | ✔ A bone packs three texels of four floats, never a zero-width texture | the palette layout (§3.4) |

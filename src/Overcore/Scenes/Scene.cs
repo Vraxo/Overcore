@@ -60,6 +60,9 @@ public class Scene : IDisposable
     public List<Light> Lights { get; } = [];
     public Camera? MainCamera { get; set; }
     public Skybox? Skybox { get; private set; }
+
+    /// <summary>The scene's fog (the first enabled <see cref="SceneFog"/> found), or null for clear air.</summary>
+    public SceneFog? Fog { get; private set; }
     public bool IsDirty { get; set; }
 
     /// <summary>True once the scene has been started: its components woken and its scripts started.</summary>
@@ -304,6 +307,7 @@ public class Scene : IDisposable
         SceneNavigationStep.Advance(this, deltaTime);
         SceneAnimationStep.Advance(this, deltaTime);
         SceneParticleStep.Advance(this, deltaTime);
+        SceneBillboardStep.Advance(this);
         _ticker.AdvanceLateUpdate();
         _ticker.AdvanceCoroutines(CoroutinePhase.EndOfFrame, 0.0f);
 
@@ -314,6 +318,7 @@ public class Scene : IDisposable
     {
         MainCamera = null;
         Skybox = null;
+        Fog = null;
         Lights.Clear();
 
         foreach (GameObject gameObject in GameObjects)
@@ -328,6 +333,7 @@ public class Scene : IDisposable
 
             MainCamera ??= gameObject.GetComponents<Camera>().FirstOrDefault(camera => camera.Enabled);
             Skybox ??= gameObject.GetComponents<Skybox>().FirstOrDefault(skybox => skybox.Enabled);
+            Fog ??= gameObject.GetComponents<SceneFog>().FirstOrDefault(fog => fog.Enabled);
             Lights.AddRange(gameObject.GetComponents<Light>().Where(light => light.Enabled));
         }
     }
@@ -363,6 +369,7 @@ public class Scene : IDisposable
         Lights.Clear();
         MainCamera = null;
         Skybox = null;
+        Fog = null;
         _physicsSystem = null;
         _audioSystem = null;
 

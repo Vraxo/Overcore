@@ -150,6 +150,13 @@ internal sealed class OpenGLSceneProgram : IDisposable
         public int CameraForward;
     }
 
+    private struct FogUniforms
+    {
+        public int ColorDensity;
+        public int Parameters;
+    }
+
+    private readonly FogUniforms _fog;
     private readonly ShadowUniforms _shadow;
     private readonly int _localShadowMap;
     private readonly int _localShadowMatrices;
@@ -165,6 +172,12 @@ internal sealed class OpenGLSceneProgram : IDisposable
         _shader = ShaderProgram.FromFiles(vertexPath, fragmentPath)
                  ?? throw new InvalidOperationException(
                      ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders."));
+
+        _fog = new()
+        {
+            ColorDensity = Location("uFogColorDensity"),
+            Parameters = Location("uFogParameters"),
+        };
 
         _matrices = new()
         {
@@ -311,7 +324,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
     public void Use() => _shader.Use();
 
-    public void UploadGlobals(Matrix4 view, Matrix4 projection, bool hasEnvironment, float environmentMaxLod)
+    public void UploadGlobals(Matrix4 view, Matrix4 projection, bool hasEnvironment, float environmentMaxLod, SceneFog? fog = null)
     {
         GL.Uniform1(_material.Texture, 0);
         GL.Uniform1(_material.MetallicRoughnessTexture, 3);
@@ -332,6 +345,19 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
         var viewPos = view.Inverted().Row3.Xyz;
         GL.Uniform3(_matrices.ViewPosition, viewPos.X, viewPos.Y, viewPos.Z);
+
+        // Fog packs as colour+density and (linear start, linear end, mode, enabled) — the same
+        // layout the Veldrid backend uploads into its lighting buffer.
+        if (fog is not null)
+        {
+            GL.Uniform4(_fog.ColorDensity, fog.Color.X, fog.Color.Y, fog.Color.Z, fog.Density);
+            GL.Uniform4(_fog.Parameters, fog.StartDistance, fog.EndDistance, (float)fog.Mode, 1f);
+        }
+        else
+        {
+            GL.Uniform4(_fog.ColorDensity, 0f, 0f, 0f, 0f);
+            GL.Uniform4(_fog.Parameters, 0f, 0f, 0f, 0f);
+        }
     }
 
     public void UploadLocalShadowData(ShadowFrame frame)

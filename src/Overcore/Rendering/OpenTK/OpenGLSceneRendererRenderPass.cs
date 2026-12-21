@@ -25,7 +25,8 @@ internal sealed class OpenGLSceneRendererRenderPass
         int shadowTexture = 0,
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
-        ViewCuller? culler = null)
+        ViewCuller? culler = null,
+        SceneFog? fog = null)
     {
         // Materialised once: each pass walks the list, and the scene's objects are a live collection a script may
         // have added to _renderer frame.
@@ -68,14 +69,14 @@ internal sealed class OpenGLSceneRendererRenderPass
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
         // itself; the alternative is uploading the view matrix into whatever the other program keeps at that index.
         _renderer._static.Use();
-        _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f);
+        _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
         _renderer._static.UploadLocalShadowData(shadows);
 
         DrawObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
-        _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f);
+        _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
         _renderer._skinned.UploadLights(lit);
         _renderer._skinned.UploadLocalShadowData(shadows);
 
