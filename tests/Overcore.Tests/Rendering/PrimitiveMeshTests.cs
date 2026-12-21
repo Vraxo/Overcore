@@ -116,8 +116,8 @@ public class PrimitiveMeshTests
         {
             mesh.Vertices.Should().OnlyContain(vertex =>
                 MathF.Abs(vertex.Normal.Length() - 1f) < 1e-5f
-                && vertex.TexCoord.X is >= 0f and <= 1f
-                && vertex.TexCoord.Y is >= 0f and <= 1f
+                && vertex.TexCoord.X >= 0f && vertex.TexCoord.X <= 1f
+                && vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f
                 && float.IsFinite(vertex.Position.X)
                 && float.IsFinite(vertex.Position.Y)
                 && float.IsFinite(vertex.Position.Z));
