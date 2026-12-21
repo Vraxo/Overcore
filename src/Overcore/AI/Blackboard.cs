@@ -93,6 +93,7 @@ public sealed class BlackboardEntryDefinition
 public sealed class Blackboard
 {
     private readonly Dictionary<string, object?> _values = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BlackboardEntryDefinition> _definitions = new(StringComparer.Ordinal);
 
     public Blackboard()
     {
@@ -108,14 +109,13 @@ public sealed class Blackboard
         foreach (BlackboardEntryDefinition entry in schema)
         {
             ArgumentNullException.ThrowIfNull(entry);
-            Definitions[entry.Key] = entry;
+            _definitions[entry.Key] = entry;
             _values[entry.Key] = entry.DefaultValue;
         }
     }
 
     /// <summary>The declared schema, by key. Undeclared keys written later do not join it.</summary>
-    public IReadOnlyDictionary<string, BlackboardEntryDefinition> Definitions { get; } =
-        new Dictionary<string, BlackboardEntryDefinition>(StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, BlackboardEntryDefinition> Definitions => _definitions;
 
     /// <summary>Raised with the key whenever a write actually changes a value. Schema seeding never raises it.</summary>
     public event Action<string>? ValueChanged;
