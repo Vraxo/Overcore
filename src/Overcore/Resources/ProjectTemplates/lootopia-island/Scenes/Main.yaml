@@ -1,0 +1,10 @@
+GameObjects:
+- Id: c28e5a46-9f0a-4d2e-7f4b-5a6b7c8d9e0f
+  Name: Player
+  Components:
+    Transform:
+      Position: [0, 0, 0]
+      Rotation: [0, 0, 0]
+      Scale: [1, 1, 1]
+    LootopiaIslandBuilder:
+    LootopiaPlayerController:

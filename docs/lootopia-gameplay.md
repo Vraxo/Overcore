@@ -62,6 +62,20 @@ Events: `Messaged(kind, text)` mirrors Lootopia's HUD feed (`hit`, `elim`, `dama
 `HIT BY A PLAYER · 26`), plus `Fired`, `HitConfirmed` (offline), `Damaged`, `MatchFinished`,
 `Reloaded` (weapon-dip hook) and `Notice`.
 
+## The playable island template
+
+The **Lootopia island** project template assembles all of the above into a running scene:
+one `Player` object with `LootopiaIslandBuilder` (builds terrain/props/pickups/storm/fog/
+HUD/minimap in code, adds session+match+effects and a `NetworkManager` aimed at
+`ws://127.0.0.1:4173/play`) and `LootopiaPlayerController` (third-person camera, Lootopia
+movement tiers — walk 8 / sprint 12.5 / ADS 4.2 / crouch 3.8 / slide 14.5 m/s, jump 8.8
+under gravity 22, island bound 78 m — firing through the match along the camera, and
+feeding the minimap markers and storm wall from session/match state). Controls: WASD +
+mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload, 1/2/3
+weapons, E pickup, M map. Offline it still works against the builder's three practice
+dummies. The island top is flat and figures are capsule primitives; see the template
+README for scope notes.
+
 ## Deliberate scope
 
 - **Bots/AI are not included.** Lootopia's offline bots need pathing/aim AI this layer does

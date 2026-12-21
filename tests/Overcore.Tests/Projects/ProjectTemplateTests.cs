@@ -18,7 +18,7 @@ public sealed class ProjectTemplateTests : IDisposable
         ProjectTemplateCatalog.Templates.Select(template => template.Id)
             .Should().ContainInOrder(ProjectTemplateCatalog.BlankId,
                 ProjectTemplateCatalog.ThreeDStarterId, ProjectTemplateCatalog.UiShowcaseId,
-                ProjectTemplateCatalog.LootopiaRigId);
+                ProjectTemplateCatalog.LootopiaRigId, ProjectTemplateCatalog.LootopiaIslandId);
     }
 
     [Fact]
@@ -82,6 +82,26 @@ public sealed class ProjectTemplateTests : IDisposable
         string yaml = File.ReadAllText(project.StartScenePath);
         yaml.Should().Contain("Name: Player").And.Contain("LootopiaRigPrototype:")
             .And.Contain("Name: AimTarget").And.Contain("Mesh: Cube");
+
+        ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
+    }
+
+    [Fact]
+    public void CreateFromTemplate_CreatesALoadableLootopiaIsland()
+    {
+        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Island",
+            ProjectTemplateCatalog.LootopiaIslandId);
+
+        ProjectConfig project = ProjectConfig.Load(projectPath);
+        File.Exists(project.StartScenePath).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "README.md")).Should().BeTrue();
+
+        // The scene is just the player carrying the builder + controller; the builder
+        // constructs the world, HUD and wiring in code at start (builder behaviour is
+        // covered by LootopiaIslandTests).
+        string yaml = File.ReadAllText(project.StartScenePath);
+        yaml.Should().Contain("Name: Player").And.Contain("LootopiaIslandBuilder:")
+            .And.Contain("LootopiaPlayerController:");
 
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }
