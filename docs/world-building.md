@@ -2,7 +2,7 @@
 
 The small pieces hand-authored and procedural worlds reach for constantly: analytic primitive
 meshes for blockout and props, scene fog for atmosphere, camera-facing sprites and beams for
-labels, effects and tracers. (Canvas minimaps remain on the list.)
+labels, effects and tracers, and a marker-based minimap.
 
 ## Built-in primitives
 
@@ -84,3 +84,23 @@ Lootopia's laser shots and tracers. `Width` is in metres, `Color` tints per-vert
 optional `TextureName` streaks along it (UV.x is metres along the path). The ribbon rebuilds
 whenever the camera or the points move, so it always shows its face; keep beams few and
 short — each rebuild re-uploads a small buffer.
+
+## Minimap
+
+The **Minimap** component is the UI-quads version of Lootopia's canvas map: it positions
+coloured marker dots and a storm ring over your background map graphic. Author it on a UI
+object with a `RectTransform` using **point anchors and a fixed `SizeDelta`** (the component
+reads its pixel size from there), plus a background `Image` — an island texture works well.
+
+```csharp
+minimap.SetMarker("peer-7", peerWorldPosition, new Vector3(1f, 0.2f, 0.2f)); // enemy dot
+minimap.LocalPlayerWorld = playerWorldPosition;                              // your dot
+minimap.StormCenter = stormCenter; minimap.StormRadius = stormRadius;        // ring scales/hides
+```
+
+**WorldRadius** is the world radius spanning half the map (Lootopia's island: 88 m). World
++X maps right, +Z down-screen. The storm ring is an authored child graphic named
+`Storm Ring` (a ring texture on an `Image`); set `StormRadius` negative to hide it. Markers
+outside the rect are hidden. Because Overcore has no CPU canvas or render texture, the
+background is an asset you author or bake — the live layer (dots, ring) is what the
+component drives, rebuilt from the same numbers a canvas map would use.

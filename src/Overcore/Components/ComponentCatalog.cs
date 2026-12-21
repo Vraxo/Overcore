@@ -56,6 +56,7 @@ public static class ComponentCatalog
         new Entry("Scene Fog", typeof(SceneFog)),
         new Entry("Sprite Renderer", typeof(SpriteRenderer)),
         new Entry("Line Beam", typeof(LineBeam)),
+        new Entry("Minimap", typeof(Minimap)),
 
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.
