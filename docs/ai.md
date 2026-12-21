@@ -1,8 +1,9 @@
 # AI: BehaviorTree, Blackboard & Perception
 
-> **Status: runtime implemented.** `AIController` and `AIPerception` components, the
-> `BehaviorTree`/`Blackboard` runtime, `.behavior` YAML assets, and the Lootopia bot behavior
-> built on them. There is no editor graph yet — trees are authored as YAML or in C# (§7).
+> **Status: runtime implemented.** `AIController`, `AIPerception` (sight + hearing) and
+> `AIAimTarget` components, the `BehaviorTree`/`Blackboard` runtime, `.behavior` YAML assets,
+> and the Lootopia bot behavior built on them. There is no editor graph yet — trees are
+> authored as YAML or in C# (§7).
 
 Overcore had the legs of game AI and not the brain: `NavMeshSurface` bakes a navmesh and
 `NavMeshAgent` steers along it, but nothing decided *where to go, when to aim, or what it could
@@ -22,7 +23,8 @@ navigation layers do.
 | `UBTDecorator` | `BTDecorator` (`BlackboardBoolDecorator`, `BlackboardCompareDecorator`, `InRangeDecorator`, `CooldownDecorator`; `Invert`/`AbortRunning` on the base) |
 | `UBTService` | `BTService` (`MoveTargetService`, `CustomService`) |
 | `UBlackboardComponent` + asset keys | `Blackboard` + `BlackboardEntryDefinition` schema on the tree |
-| `UAIPerceptionComponent` (sight sense) | `AIPerception` sight sense + `ReportStimulus` for other senses |
+| `UAIPerceptionComponent` (sight sense) | `AIPerception` sight + hearing senses + `ReportStimulus` for scripted stimuli |
+| (rig-side aim marker) | `AIAimTarget` — parks a rig aim target from blackboard `AimYaw`/`AimPitch` |
 | `ABT` pawn driven by controller possession | plain `GameObject`: `AIController` + `NavMeshAgent` (+ optional `CharacterController`) |
 
 Two deliberate differences, in the direction of the engine's existing habits:
@@ -67,8 +69,12 @@ a tree and its driver script disagreeing about a key's type should fail on the f
 misbehave forever. Writes raise `ValueChanged(key)` only when the value actually changes.
 Key hashes are FNV-1a over UTF-8, the same family as Animator parameters — ours, not Unreal's.
 
-Conventions drivers rely on: perception publishes `Target` (Object) and `TargetKnown` (Bool);
-`AIController.SetTarget` writes the same `Target` key manually.
+Conventions drivers rely on: perception publishes `Target` (Object), `TargetKnown` (Bool) and
+`LastKnownTargetPosition` (Vector3 — where the target was last *sensed*, kept after it is
+forgotten so investigation behaviors have somewhere to go), plus the hearing keys `HeardTarget`,
+`TargetHeard` and `LastHeardPosition` (§4). `AIController.SetTarget` writes the same `Target` key
+manually. Driver scripts publish their own keys the same way — the Lootopia bot writes
+`MoveSpeed`/`MoveSector`/`Aiming`/`AimYaw`/`AimPitch` for its avatar and rig (§5).
 
 ## 4. Perception
 
@@ -80,8 +86,18 @@ themselves may block. The nearest sensed target is `CurrentTarget` (memory inclu
 stays sensed for `LoseSightTime` after the last successful sense), transitions raise
 `TargetPerceived`, and `CurrentTarget` is published to the owner's `AIController` blackboard.
 
-Other senses enter through `ReportStimulus(target, sensed)` — the door a hearing sense or a
-scripted reveal uses — and `LineOfSightOverride` replaces the raycast for tests or custom worlds.
+Other senses enter through `ReportStimulus(target, sensed)` — the door a scripted reveal uses —
+and `LineOfSightOverride` replaces the raycast for tests or custom worlds.
+
+**Hearing** rides the same stimulus door: a game (a weapon script, a footstep source, a test)
+calls `AIPerception.ReportSound(source, position, loudness)`. With `HearingRange` set (0 disables
+the sense), a sound inside `HearingRange × loudness` registers its source, senses it at any
+bearing — heard targets are perceived targets, so the tree investigates — raises `SoundHeard`,
+and publishes `HeardTarget`/`TargetHeard`/`LastHeardPosition`. The stimulus stays sensed for
+`HearingMemoryTime`, then the usual sight memory runs out behind it. Hearing has no occlusion
+today: walls attenuate nothing, and range is the whole model (an honest gap, §7). What hearing
+does *not* do is grant shots — the bot's cover raycast still decides whether fire is possible,
+so a bot that hears you through a wall comes to look, not to shoot through geometry.
 
 ## 5. Lootopia bots on this layer
 
@@ -103,14 +119,19 @@ All of the bot's dice are one seeded LCG on the blackboard (`BotSeed`), so encou
 
 Known deltas from the original, deliberately: bots path *around* buildings (navmesh) instead of
 grinding into them until a sidestep fires; separation between actors is the agent's crowd
-avoidance, not `separateActors`' positional push. Aim values are published, not posed — the rig
-recipe in [`rigging.md`](rigging.md) §5 consumes `AimYaw`/`AimPitch` as it now consumes a
-parked aim target.
+avoidance, not `separateActors`' positional push.
+
+Aim is posed, not just published: `AIAimTarget` on the bot reads `AimYaw`/`AimPitch`/`Aiming`
+off the blackboard each tick and parks its marker (auto-created as a child named `AimTarget`, or
+assigned) at chest height + direction × distance, with optional exponential damping — the
+script-parked aim target the rig recipe in [`rigging.md`](rigging.md) §5 aims its
+`MultiAimConstraint`s at. When the bot is not aiming, the marker rests ahead of its facing.
 
 ## 6. `.behavior` files
 
 ```yaml
 Name: PatrolBot
+Description: Walks between two points and idles.
 Blackboard:
 - Key: Target
   Type: Object
@@ -150,8 +171,10 @@ version bump per knob; unknown node/decorator/service types fail loudly on load.
 
 - **No editor graph.** Trees are YAML or C#; a visual editor would sit on the same asset type,
   the way the AnimatorController's runtime preceded its authoring.
-- **No built-in hearing sense, no EQS-style query scoring.** `ReportStimulus` is the entry both
-  would use; sight is the sense that ships.
+- **Hearing is range-only, and senses are fed by hand.** `ReportSound` scales by loudness and
+  memory, but walls occlude nothing and no component emits sounds for you — a weapon script (or a
+  footstep system) calls `ReportSound` when it fires/steps. There is also no EQS-style query
+  scoring; `ReportStimulus` remains the entry such a system would build on.
 - **Decorators poll.** Conditions are re-evaluated every tick their node is ticked (abort mode
   included); there is no blackboard-observer wake-up. At bot scale the poll is the cheap option,
   and `ValueChanged` exists for scripts that want push.

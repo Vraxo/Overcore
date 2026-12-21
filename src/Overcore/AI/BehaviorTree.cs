@@ -802,14 +802,28 @@ public sealed class CooldownDecorator : BTDecorator
 /// </summary>
 public sealed class BehaviorTree
 {
+    private string _name;
+
     public BehaviorTree(string name, BTNode root)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
-        Name = name;
+        _name = name;
         Root = root ?? throw new ArgumentNullException(nameof(root));
     }
 
-    public string Name { get; }
+    /// <summary>The tree's asset name. Settable so an editor (or a rename in code) can retitle the asset in place.</summary>
+    public string Name
+    {
+        get => _name;
+        set
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(value);
+            _name = value;
+        }
+    }
+
+    /// <summary>Free-text notes carried into the <c>.behavior</c> file beside the graph — what the tree is for, in the author's words.</summary>
+    public string Description { get; set; } = string.Empty;
 
     public BTNode Root { get; set; }
 

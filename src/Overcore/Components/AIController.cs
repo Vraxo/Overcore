@@ -71,6 +71,14 @@ public sealed class AIController : Script
                     $"'{BehaviorTreePath}': {exception.Message}");
             }
         }
+
+        // Create the instance now, not on the first tick: perception publishes into the blackboard
+        // from its own Update, and writes that land before the first tick must reach the real,
+        // schema-seeded blackboard rather than the scratch fallback.
+        if (Tree is not null && !_stopped)
+        {
+            EnsureInstance();
+        }
     }
 
     public override void Update(float deltaTime)

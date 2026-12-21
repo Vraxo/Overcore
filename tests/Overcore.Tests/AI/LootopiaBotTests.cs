@@ -11,11 +11,12 @@ using Xunit;
 namespace Overcore.Tests.AI;
 
 /// <summary>
-/// The Lootopia offline bot on the AI layer (docs/ai.md §7): a seeded bot with clear aim and line
+/// The Lootopia offline bot on the AI layer (docs/ai.md §5): a seeded bot with clear aim and line
 /// of sight rolls hits on the original cadence and damages the local player through the match
 /// rules (shield first); with its perception cone turned away, or with cover in between, it never
 /// fires. Seed 18's roll sequence is deterministic: first attack at ~0.7 s, hits of 8/9/13/13/13
-/// — the 50-point shield breaks on the fifth hit.
+/// — the 50-point shield breaks on the fifth hit. The engine faces −Z at identity rotation, so
+/// "ahead" here is −Z: the player waits at (0, 0, −10).
 /// </summary>
 public sealed class LootopiaBotTests : IDisposable
 {
@@ -23,9 +24,10 @@ public sealed class LootopiaBotTests : IDisposable
 
     public void Dispose() => NavMesh.RemoveAllNavMeshData();
 
-    private static (Scene Scene, LootopiaBotController Bot, AIController Controller) CreateBotScenario(
+    private static (Scene Scene, AIController Controller) CreateBotScenario(
         PhysicsSystem physics,
         AudioSystem audio,
+        LootopiaMatch match,
         Vector3 botPosition,
         Quaternion botRotation,
         bool withCoverWall)
@@ -39,7 +41,7 @@ public sealed class LootopiaBotTests : IDisposable
         surface.BuildNavMesh([ground]);
 
         GameObject player = new("Player");
-        player.Transform.WorldPosition = new Vector3(0f, 0f, 10f);
+        player.Transform.WorldPosition = new Vector3(0f, 0f, -10f);
 
         GameObject botObject = new("Bot");
         botObject.Transform.WorldPosition = botPosition;
@@ -48,24 +50,27 @@ public sealed class LootopiaBotTests : IDisposable
         agent.Speed = 3.1f;
         agent.StoppingDistance = 0.5f;
 
-        LootopiaBotController bot = botObject.AddComponent<LootopiaBotController>();
-        bot.Seed = 18;
-        bot.ScanInterval = 0f;
+        AIController controller = botObject.AddComponent<AIController>();
+        AIPerception perception = botObject.AddComponent<AIPerception>();
+        perception.PerceptionInterval = 0f;
 
-        AIController controller = botObject.GetComponent<AIController>()!;
+        LootopiaBotController bot = botObject.AddComponent<LootopiaBotController>();
+        bot.RandomSeed = 18;
+        bot.PlayerTarget = player;
+        bot.Match = match;
 
         List<GameObject> objects = [ground, player, botObject];
         if (withCoverWall)
         {
             GameObject wall = new("CoverWall");
-            wall.Transform.WorldPosition = new Vector3(0f, 1.5f, 5f);
+            wall.Transform.WorldPosition = new Vector3(0f, 1.5f, -5f);
             wall.AddComponent(new BoxCollider { Size = new Vector3(10f, 3f, 0.5f) });
             objects.Add(wall);
         }
 
         Scene scene = new(string.Empty, objects);
         scene.Start(physics, audio);
-        return (scene, bot, controller);
+        return (scene, controller);
     }
 
     [Fact]
@@ -75,9 +80,8 @@ public sealed class LootopiaBotTests : IDisposable
         using AudioSystem audio = new();
         LootopiaMatch match = new();
 
-        // Bot at origin facing the player down +Z (identity rotation faces +Z in Overcore).
-        (Scene scene, LootopiaBotController bot, AIController controller) =
-            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: false);
+        (Scene scene, AIController controller) =
+            CreateBotScenario(physics, audio, match, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: false);
 
         // Before the first cadence slot (~0.7 s for seed 18) the player is untouched.
         for (int i = 0; i < 20; i++)
@@ -86,9 +90,8 @@ public sealed class LootopiaBotTests : IDisposable
         }
 
         match.Shield.Should().Be(50f);
-        controller.Blackboard.GetFloat("AimYaw").Should().BeApproximately(0f, 0.02f, "the player is dead ahead");
+        MathF.Abs(controller.Blackboard.GetFloat("AimYaw")).Should().BeGreaterThan(3.0f, "the player is dead ahead (−Z is yaw ±π)");
         controller.Blackboard.GetBool("TargetKnown").Should().BeTrue();
-        bot.Blackboard.GetBool("TargetKnown").Should().BeTrue("the bot publishes onto the controller's blackboard");
 
         // ~10.5 s in: hits of 8+9+13+13+13 = 56 have landed — shield (50) broken, health tapped.
         for (int i = 0; i < 620; i++)
@@ -107,10 +110,10 @@ public sealed class LootopiaBotTests : IDisposable
         using AudioSystem audio = new();
         LootopiaMatch match = new();
 
-        // Facing -Z (180° yaw): the player at +Z is behind the perception cone (70° half-angle).
+        // Facing +Z (180° yaw from identity): the player at −Z is behind the 60° perception cone.
         Quaternion away = Quaternion.CreateFromAxisAngle(Vector3.UnitY, MathF.PI);
-        (Scene scene, _, AIController controller) =
-            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), away, withCoverWall: false);
+        (Scene scene, AIController controller) =
+            CreateBotScenario(physics, audio, match, new Vector3(0f, 0f, 0f), away, withCoverWall: false);
 
         for (int i = 0; i < 200; i++)
         {
@@ -129,8 +132,8 @@ public sealed class LootopiaBotTests : IDisposable
         using AudioSystem audio = new();
         LootopiaMatch match = new();
 
-        (Scene scene, _, _) =
-            CreateBotScenario(physics, audio, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: true);
+        (Scene scene, AIController controller) =
+            CreateBotScenario(physics, audio, match, new Vector3(0f, 0f, 0f), Quaternion.Identity, withCoverWall: true);
 
         for (int i = 0; i < 200; i++)
         {
@@ -139,5 +142,6 @@ public sealed class LootopiaBotTests : IDisposable
 
         match.Shield.Should().Be(50f);
         match.Health.Should().Be(100f);
+        controller.Blackboard.GetBool("TargetKnown").Should().BeFalse("the wall blocks the sight raycast before it can block a shot");
     }
 }

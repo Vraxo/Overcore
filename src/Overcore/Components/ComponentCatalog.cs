@@ -96,6 +96,7 @@ public static class ComponentCatalog
         new Entry("Nav Mesh Obstacle", typeof(NavMeshObstacle)),
         new Entry("AI Controller", typeof(AIController)),
         new Entry("AI Perception", typeof(AIPerception)),
+        new Entry("AI Aim Target", typeof(AIAimTarget)),
         new Entry("Terrain", typeof(global::Overcore.Terrain.Terrain))
     ];
 

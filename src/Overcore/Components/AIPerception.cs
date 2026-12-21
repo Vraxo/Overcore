@@ -11,7 +11,8 @@ namespace Overcore.Components;
 /// the owner's facing cone, and visible (a physics raycast that nothing but the owner/target
 /// themselves blocks). The nearest sensed target becomes <see cref="CurrentTarget"/>, is raised
 /// through <see cref="TargetPerceived"/> on transitions, and is published to the owner's
-/// <see cref="AIController"/> blackboard as <c>Target</c>/<c>TargetKnown</c>.
+/// <see cref="AIController"/> blackboard as <c>Target</c>/<c>TargetKnown</c> (plus
+/// <c>LastKnownTargetPosition</c>, kept after the target is forgotten).
 /// </summary>
 /// <remarks>
 /// Memory follows Unreal: a target that leaves sight stays sensed until <see cref="LoseSightTime"/>
@@ -20,6 +21,12 @@ namespace Overcore.Components;
 /// flicker). Scans are throttled by <see cref="PerceptionInterval"/>; tests and custom senses can
 /// bypass the raycast through <see cref="LineOfSightOverride"/>, and other senses (sound, script
 /// stimuli) enter through <see cref="ReportStimulus"/> — the same stimulus door Unreal senses use.
+/// Hearing rides that door too: <see cref="ReportSound"/> (a gunshot, a footstep, a scripted noise)
+/// senses its source inside <see cref="HearingRange"/> scaled by loudness, remembers it for
+/// <see cref="HearingMemoryTime"/>, and publishes <c>HeardTarget</c>/<c>TargetHeard</c>/
+/// <c>LastHeardPosition</c> beside the sight keys — heard targets count as perceived (the bot
+/// investigates them), while the cover raycast still decides whether shots are fired. Hearing
+/// has no occlusion: walls attenuate nothing today, range is the whole model.
 /// </remarks>
 public sealed class AIPerception : Script
 {
@@ -44,6 +51,18 @@ public sealed class AIPerception : Script
     /// <summary>Seconds between scans. Smaller is snappier and dearer; 0.1 is the usual budget.</summary>
     public float PerceptionInterval { get; set; } = 0.1f;
 
+    /// <summary>
+    /// Hearing range in metres at full loudness (<see cref="ReportSound"/> scales it by the sound's
+    /// loudness). Zero disables hearing — the sense exists only when a game feeds it sounds.
+    /// </summary>
+    public float HearingRange { get; set; }
+
+    /// <summary>
+    /// Seconds a heard stimulus stays sensed after the last sound from that source. When it lapses
+    /// the usual sight memory (<see cref="LoseSightTime"/>) still applies before the target clears.
+    /// </summary>
+    public float HearingMemoryTime { get; set; } = 4f;
+
     /// <summary>Whether the cone/range test must also pass an unblocked line-of-sight raycast.</summary>
     public bool UseLineOfSight { get; set; } = true;
 
@@ -60,6 +79,9 @@ public sealed class AIPerception : Script
     private readonly List<GameObject> _targets = [];
     private readonly HashSet<GameObject> _sensed = [];
     private readonly Dictionary<GameObject, float> _lastSensedAt = new();
+    private readonly Dictionary<GameObject, Vector3> _lastSensedPositions = new();
+    private readonly Dictionary<GameObject, float> _lastHeardAt = new();
+    private readonly Dictionary<GameObject, Vector3> _heardPositions = new();
     private float _elapsed;
     private float _scanAccumulator;
     private AIController? _controller;
@@ -69,8 +91,15 @@ public sealed class AIPerception : Script
     [HideInInspector]
     public GameObject? CurrentTarget { get; private set; }
 
+    /// <summary>The nearest source heard within <see cref="HearingMemoryTime"/>, or null when nothing is ringing in the ears.</summary>
+    [HideInInspector]
+    public GameObject? CurrentHeardTarget { get; private set; }
+
     /// <summary>Raised on transitions only: (target, sensed). Memory expiry after it keeps the flicker down.</summary>
     public event Action<GameObject, bool>? TargetPerceived;
+
+    /// <summary>Raised for every accepted sound: (source, position, loudness). Hearing-range misses raise nothing.</summary>
+    public event Action<GameObject, Vector3, float>? SoundHeard;
 
     /// <summary>Registers an object for scanning (idempotent). Registration alone senses nothing until the next scan.</summary>
     public void RegisterTarget(GameObject target)
@@ -87,9 +116,12 @@ public sealed class AIPerception : Script
     {
         ArgumentNullException.ThrowIfNull(target);
         _targets.Remove(target);
+        _lastHeardAt.Remove(target);
+        _heardPositions.Remove(target);
         if (_sensed.Remove(target))
         {
             _lastSensedAt.Remove(target);
+            _lastSensedPositions.Remove(target);
             TargetPerceived?.Invoke(target, false);
             RefreshCurrentTarget();
         }
@@ -100,6 +132,13 @@ public sealed class AIPerception : Script
 
     public bool IsSensed(GameObject target) =>
         target is not null && _sensed.Contains(target);
+
+    /// <summary>True while <paramref name="target"/> was heard within <see cref="HearingMemoryTime"/>.</summary>
+    public bool IsHeard(GameObject target) =>
+        target is not null && IsHeardFresh(target);
+
+    private bool IsHeardFresh(GameObject target) =>
+        _lastHeardAt.TryGetValue(target, out float heardAt) && _elapsed - heardAt <= HearingMemoryTime;
 
     /// <summary>
     /// Feeds a stimulus from outside the sight sense — a hearing event, a scripted reveal, a test.
@@ -112,6 +151,7 @@ public sealed class AIPerception : Script
         if (sensed)
         {
             _lastSensedAt[target] = _elapsed;
+            _lastSensedPositions[target] = target.Transform.WorldPosition;
             if (_sensed.Add(target))
             {
                 TargetPerceived?.Invoke(target, true);
@@ -120,10 +160,51 @@ public sealed class AIPerception : Script
         else if (_sensed.Remove(target))
         {
             _lastSensedAt.Remove(target);
+            _lastSensedPositions.Remove(target);
+            _lastHeardAt.Remove(target);
+            _heardPositions.Remove(target);
             TargetPerceived?.Invoke(target, false);
         }
 
         RefreshCurrentTarget();
+    }
+
+    /// <summary>
+    /// Feeds the hearing sense: a sound made by <paramref name="source"/> at <paramref name="position"/>
+    /// with the given loudness (1 = full <see cref="HearingRange"/>, 0.25 = a quarter of it). An accepted
+    /// sound registers the source for scanning, senses it (heard targets are perceived targets — the
+    /// tree investigates, the cover check still gates fire), refreshes its hearing and sense memory,
+    /// and raises <see cref="SoundHeard"/>. Returns whether the sound was inside earshot; with
+    /// <see cref="HearingRange"/> at 0 the sense is off and every sound is refused.
+    /// </summary>
+    public bool ReportSound(GameObject source, Vector3 position, float loudness = 1f)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (HearingRange <= 0f)
+        {
+            return false;
+        }
+
+        float clampedLoudness = Math.Clamp(loudness, 0f, 1f);
+        Vector3 ownerPosition = GameObject?.Transform.WorldPosition ?? Vector3.Zero;
+        if (Vector3.Distance(ownerPosition, position) > HearingRange * clampedLoudness)
+        {
+            return false;
+        }
+
+        RegisterTarget(source);
+        _lastHeardAt[source] = _elapsed;
+        _heardPositions[source] = position;
+        _lastSensedAt[source] = _elapsed;
+        _lastSensedPositions[source] = position;
+        if (_sensed.Add(source))
+        {
+            TargetPerceived?.Invoke(source, true);
+        }
+
+        SoundHeard?.Invoke(source, position, clampedLoudness);
+        RefreshCurrentTarget();
+        return true;
     }
 
     public override void Update(float deltaTime)
@@ -146,7 +227,11 @@ public sealed class AIPerception : Script
         _targets.Clear();
         _sensed.Clear();
         _lastSensedAt.Clear();
+        _lastSensedPositions.Clear();
+        _lastHeardAt.Clear();
+        _heardPositions.Clear();
         CurrentTarget = null;
+        CurrentHeardTarget = null;
         base.OnDestroy();
     }
 
@@ -178,12 +263,28 @@ public sealed class AIPerception : Script
 
             bool inRange = distance <= rangeLimit;
             bool inCone = !inRange || !hasFacing || IsInsideCone(ownerPosition, targetPosition, flatForward);
-            bool sensedNow = inRange && inCone &&
+            bool seenNow = inRange && inCone &&
                 (!UseLineOfSight || HasLineOfSight(eye, targetPosition + new Vector3(0f, TargetHeight, 0f), target));
 
+            // Hearing holds a target sensed while its memory is fresh — at any bearing, through
+            // walls (range is the whole model today; occlusion is a documented gap, not a silent one).
+            bool heardNow = IsHeardFresh(target);
+            if (!heardNow)
+            {
+                _lastHeardAt.Remove(target);
+                _heardPositions.Remove(target);
+            }
+
+            bool sensedNow = seenNow || heardNow;
             if (sensedNow)
             {
                 _lastSensedAt[target] = _elapsed;
+                // Where it was sensed, not where it is now: while memory holds a lost target,
+                // LastKnownTargetPosition keeps pointing at the last actual sighting (or the
+                // last heard position, for a target only ever heard).
+                _lastSensedPositions[target] = seenNow
+                    ? targetPosition
+                    : _heardPositions.GetValueOrDefault(target, targetPosition);
                 if (_sensed.Add(target))
                 {
                     TargetPerceived?.Invoke(target, true);
@@ -194,6 +295,7 @@ public sealed class AIPerception : Script
             {
                 _sensed.Remove(target);
                 _lastSensedAt.Remove(target);
+                _lastSensedPositions.Remove(target);
                 TargetPerceived?.Invoke(target, false);
             }
         }
@@ -220,6 +322,7 @@ public sealed class AIPerception : Script
         if (LineOfSightOverride is not null)
         {
             return LineOfSightOverride(eye, targetChest);
+
         }
 
         Vector3 delta = targetChest - eye;
@@ -263,11 +366,31 @@ public sealed class AIPerception : Script
             }
         }
 
+        GameObject? nearestHeard = null;
+        float nearestHeardDistance = float.PositiveInfinity;
+        foreach (GameObject candidate in _lastHeardAt.Keys.ToArray())
+        {
+            if (!IsHeardFresh(candidate))
+            {
+                _lastHeardAt.Remove(candidate);
+                _heardPositions.Remove(candidate);
+                continue;
+            }
+
+            float distance = Vector3.Distance(ownerPosition, _heardPositions.GetValueOrDefault(candidate, candidate.Transform.WorldPosition));
+            if (distance < nearestHeardDistance)
+            {
+                nearestHeardDistance = distance;
+                nearestHeard = candidate;
+            }
+        }
+
         CurrentTarget = nearest;
-        PublishToController(nearest);
+        CurrentHeardTarget = nearestHeard;
+        PublishToController(nearest, nearestHeard);
     }
 
-    private void PublishToController(GameObject? target)
+    private void PublishToController(GameObject? target, GameObject? heardTarget)
     {
         if (!_controllerResolved)
         {
@@ -283,5 +406,19 @@ public sealed class AIPerception : Script
 
         _controller.Blackboard.SetObject("Target", target);
         _controller.Blackboard.SetBool("TargetKnown", target is not null);
+        if (target is not null)
+        {
+            // Kept (not cleared) when the target is forgotten: "where it was last seen" is the
+            // whole point of the key — a tree investigating a lost target reads it after Target clears.
+            Vector3 lastSensed = _lastSensedPositions.GetValueOrDefault(target, target.Transform.WorldPosition);
+            _controller.Blackboard.SetVector("LastKnownTargetPosition", lastSensed);
+        }
+
+        _controller.Blackboard.SetObject("HeardTarget", heardTarget);
+        _controller.Blackboard.SetBool("TargetHeard", heardTarget is not null);
+        if (heardTarget is not null && _heardPositions.TryGetValue(heardTarget, out Vector3 heardPosition))
+        {
+            _controller.Blackboard.SetVector("LastHeardPosition", heardPosition);
+        }
     }
 }

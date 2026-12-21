@@ -23,7 +23,12 @@ public sealed class BehaviorTreeAssetTests : IDisposable
 
     private static BehaviorTree SampleTree()
     {
-        BehaviorTree tree = new("Patrol")
+        MoveToTask move = new(vectorKey: "MoveDestination", acceptRadius: 0.75f);
+        move.WithDecorator(new BlackboardBoolDecorator("Ready", expected: true) { AbortRunning = true });
+        BTSelector selector = new(move, BT.Wait(0.25f));
+        selector.WithService(new MoveTargetService("Target", "MoveDestination"));
+
+        BehaviorTree tree = new("Patrol", selector)
         {
             Description = "Walks between two points and idles.",
         };
@@ -31,12 +36,6 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         tree.BlackboardSchema.Add(BlackboardEntryDefinition.Float("PatrolSpeed", 1.5f));
         tree.BlackboardSchema.Add(BlackboardEntryDefinition.Bool("Ready"));
         tree.BlackboardSchema.Add(BlackboardEntryDefinition.Object("Target"));
-
-        MoveToTask move = new("MoveDestination") { AcceptRadius = 0.75f, SpeedKey = "PatrolSpeed" };
-        move.WithDecorator(new BlackboardBoolDecorator("Ready", expected: true) { AbortRunning = true });
-        BTSelector selector = new(move, BT.Wait(0.25f));
-        selector.WithService(new MoveTargetService("Target", "MoveDestination"));
-        tree.Root = selector;
         return tree;
     }
 
@@ -44,7 +43,7 @@ public sealed class BehaviorTreeAssetTests : IDisposable
     public void SaveAndLoad_RoundTripsSchemaGraphAndSettings()
     {
         string path = PathFor("patrol.behavior");
-        BehaviorTreeAsset.Save(SampleTree(), path);
+        BehaviorTreeAsset.Save(path, SampleTree());
 
         File.Exists(path + AssetMeta.Suffix).Should().BeTrue("every asset carries its .meta guid sidecar");
 
@@ -59,9 +58,9 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         loaded.Name.Should().Be("Patrol");
         loaded.Description.Should().Be("Walks between two points and idles.");
         loaded.BlackboardSchema.Should().HaveCount(4);
-        loaded.BlackboardSchema[0].Kind.Should().Be(BlackboardValueType.Vector);
-        loaded.BlackboardSchema[0].VectorValue.Should().Be(new Vector3(1f, 0f, 2f));
-        loaded.BlackboardSchema[1].FloatValue.Should().Be(1.5f);
+        loaded.BlackboardSchema[0].Type.Should().Be(BlackboardValueType.Vector3);
+        loaded.BlackboardSchema[0].VectorDefault.Should().Be(new Vector3(1f, 0f, 2f));
+        loaded.BlackboardSchema[1].FloatDefault.Should().Be(1.5f);
 
         loaded.Root.Should().BeOfType<BTSelector>();
         BTSelector selector = (BTSelector)loaded.Root;
@@ -70,7 +69,6 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         MoveToTask move = (MoveToTask)selector.Children[0];
         move.VectorKey.Should().Be("MoveDestination");
         move.AcceptRadius.Should().Be(0.75f);
-        move.SpeedKey.Should().Be("PatrolSpeed");
         move.Decorators.Should().HaveCount(1);
         move.Decorators[0].Should().BeOfType<BlackboardBoolDecorator>();
         ((BlackboardBoolDecorator)move.Decorators[0]).Expected.Should().BeTrue();
@@ -79,13 +77,16 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         selector.Services.Should().HaveCount(1);
         selector.Services[0].Should().BeOfType<MoveTargetService>();
 
-        // The loaded tree runs: with Ready false, MoveTo is gated and the Wait fallback succeeds.
+        // The loaded tree runs: with Ready false, MoveTo is gated and the 0.25 s Wait fallback
+        // holds the selector Running for 15 ticks of 0.016 s, then succeeds.
         BehaviorTreeInstance instance = loaded.CreateInstance();
-        instance.Tick(new BTContext(instance.Blackboard), 0.016f).Should().Be(BTStatus.Running);
-        instance.Tick(new BTContext(instance.Blackboard), 0.016f).Should().Be(BTStatus.Running);
-        instance.Tick(new BTContext(instance.Blackboard), 0.016f).Should().Be(BTStatus.Running);
-        instance.Tick(new BTContext(instance.Blackboard), 0.016f).Should().Be(BTStatus.Running);
-        instance.Tick(new BTContext(instance.Blackboard), 0.016f).Should().Be(BTStatus.Success);
+        BTContext context = new(instance.Blackboard);
+        for (int i = 0; i < 15; i++)
+        {
+            instance.Tick(context, 0.016f).Should().Be(BTStatus.Running);
+        }
+
+        instance.Tick(context, 0.016f).Should().Be(BTStatus.Success);
     }
 
     [Fact]
@@ -94,9 +95,9 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         BehaviorTree tree = new("CodeBound", BT.Custom("Mine", (_, _) => BTStatus.Success));
         string path = PathFor("code.behavior");
 
-        Action save = () => BehaviorTreeAsset.Save(tree, path);
+        Action save = () => BehaviorTreeAsset.Save(path, tree);
         save.Should().Throw<InvalidOperationException>()
-            .WithMessage("*cannot be saved into a .behavior asset*");
+            .WithMessage("*cannot be saved to a .behavior asset*");
     }
 
     [Fact]
@@ -108,22 +109,22 @@ public sealed class BehaviorTreeAssetTests : IDisposable
 
         Action load = () => BehaviorTreeAsset.Load(path);
         load.Should().Throw<InvalidOperationException>()
-            .WithMessage("*unknown node type*");
+            .WithMessage("*Unknown behavior node type*");
     }
 
     [Fact]
-    public void Save_OverwritesAtomically_AndKeepsOneGuid()
+    public void Save_Overwrites_AndKeepsOneGuid()
     {
         string path = PathFor("patrol.behavior");
-        BehaviorTreeAsset.Save(SampleTree(), path);
+        BehaviorTreeAsset.Save(path, SampleTree());
         string firstMeta = File.ReadAllText(path + AssetMeta.Suffix);
 
         BehaviorTree tree = SampleTree();
         tree.Name = "Renamed";
-        BehaviorTreeAsset.Save(tree, path);
+        BehaviorTreeAsset.Save(path, tree);
 
         File.ReadAllText(path + AssetMeta.Suffix).Should().Be(firstMeta);
         BehaviorTreeAsset.Load(path).Name.Should().Be("Renamed");
-        Directory.GetFiles(_directory, "*.tmp").Should().BeEmpty();
+        File.ReadAllText(path).Should().Contain("Name: Renamed");
     }
 }

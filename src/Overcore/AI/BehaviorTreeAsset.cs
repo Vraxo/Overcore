@@ -114,13 +114,15 @@ internal sealed class BehaviorTreeDocument
 {
     public string Name { get; set; } = string.Empty;
 
+    public string Description { get; set; } = string.Empty;
+
     public List<BlackboardEntryDocument> Blackboard { get; set; } = [];
 
     public NodeDocument? Root { get; set; }
 
     public static BehaviorTreeDocument From(BehaviorTree tree)
     {
-        BehaviorTreeDocument document = new() { Name = tree.Name, Root = NodeDocument.From(tree.Root) };
+        BehaviorTreeDocument document = new() { Name = tree.Name, Description = tree.Description, Root = NodeDocument.From(tree.Root) };
         foreach (BlackboardEntryDefinition entry in tree.BlackboardSchema)
         {
             document.Blackboard.Add(BlackboardEntryDocument.From(entry));
@@ -131,7 +133,7 @@ internal sealed class BehaviorTreeDocument
 
     public BehaviorTree Build()
     {
-        BehaviorTree tree = new(Name, Root!.Build());
+        BehaviorTree tree = new(Name, Root!.Build()) { Description = Description };
         foreach (BlackboardEntryDocument entry in Blackboard)
         {
             tree.BlackboardSchema.Add(entry.Build());
