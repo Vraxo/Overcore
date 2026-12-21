@@ -57,6 +57,11 @@ public static class ComponentCatalog
         new Entry("Sprite Renderer", typeof(SpriteRenderer)),
         new Entry("Line Beam", typeof(LineBeam)),
         new Entry("Minimap", typeof(Minimap)),
+        new Entry("Lootopia Match", typeof(LootopiaMatch)),
+        new Entry("Lootopia Effects", typeof(LootopiaEffects)),
+        new Entry("Lootopia HUD", typeof(LootopiaHud)),
+        new Entry("Pickup", typeof(Pickup)),
+        new Entry("Lootopia Storm Wall", typeof(LootopiaStormWall)),
 
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.
