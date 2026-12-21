@@ -236,7 +236,7 @@ public class LootopiaHud : Script
 
         foreach (Transform child in GameObject.Transform.Children)
         {
-            T? found = FindIn(child.GameObject, name);
+            T? found = FindIn<T>(child.GameObject, name);
             if (found is not null)
             {
                 return found;

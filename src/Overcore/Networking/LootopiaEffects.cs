@@ -122,7 +122,7 @@ public class LootopiaEffects : Script
 
     /// <summary>The remote-shot muzzle origin Lootopia synthesises without a rig: raised, pushed out.</summary>
     public static Vector3 RemoteMuzzleOrigin(LootopiaPlayerShot shot, Vector3 direction) =>
-        new(shot.X, 1.3f, shot.Z) + (direction * 0.7f);
+        new Vector3(shot.X, 1.3f, shot.Z) + (direction * 0.7f);
 
     private void OnRemoteShot(LootopiaPlayerShot shot)
     {
