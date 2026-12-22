@@ -133,7 +133,6 @@ public static class AddressablesBuilder
 
         Dictionary<string, string> bundleByPath = new(StringComparer.OrdinalIgnoreCase);
         Dictionary<string, Dictionary<string, string>> bundleFiles = new(StringComparer.OrdinalIgnoreCase);
-        Dictionary<string, string> bundleContentHashes = new(StringComparer.OrdinalIgnoreCase);
 
         foreach ((string group, List<string> groupPaths) in pathsByGroup.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
         {
@@ -168,7 +167,6 @@ public static class AddressablesBuilder
                 }
 
                 bundleFiles[bundleName] = payload;
-                bundleContentHashes[bundleName] = contentHash;
             }
         }
 
@@ -199,7 +197,6 @@ public static class AddressablesBuilder
         foreach ((string bundleName, Dictionary<string, string> payload) in bundleFiles.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
         {
             string bundlePath = Path.Combine(output, bundleName);
-            string existingHash = bundleContentHashes[bundleName];
 
             // Incremental build: an identical bundle need not be rewritten.
             bool reuse = false;
@@ -208,9 +205,9 @@ public static class AddressablesBuilder
                 try
                 {
                     using FileStream stream = File.OpenRead(bundlePath);
-                    byte[] headerHash = Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant();
+                    string fileHash = Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant();
                     CatalogBundle? existing = previousCatalog?.FindBundle(bundleName);
-                    reuse = existing is not null && string.Equals(existing.Hash, headerHash, StringComparison.OrdinalIgnoreCase);
+                    reuse = existing is not null && string.Equals(existing.Hash, fileHash, StringComparison.OrdinalIgnoreCase);
                 }
                 catch (IOException)
                 {
@@ -369,7 +366,7 @@ public static class AddressablesBuilder
     private static string Sanitize(string name)
     {
         char[] cleaned = name.Select(c => char.IsLetterOrDigit(c) || c is '-' or '_' ? c : '-').ToArray();
-        string result = new(cleaned).Trim('-');
+        string result = new string(cleaned).Trim('-');
         return result.Length > 0 ? result : "Bundle";
     }
 }
