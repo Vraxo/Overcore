@@ -205,9 +205,9 @@ public static class AddressablesBuilder
                 try
                 {
                     using FileStream stream = File.OpenRead(bundlePath);
-                    string fileHash = Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant();
+                    string onDiskHash = Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant();
                     CatalogBundle? existing = previousCatalog?.FindBundle(bundleName);
-                    reuse = existing is not null && string.Equals(existing.Hash, fileHash, StringComparison.OrdinalIgnoreCase);
+                    reuse = existing is not null && string.Equals(existing.Hash, onDiskHash, StringComparison.OrdinalIgnoreCase);
                 }
                 catch (IOException)
                 {
