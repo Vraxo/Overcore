@@ -29,8 +29,9 @@ public sealed class GpuFactAttribute : FactAttribute
 }
 
 /// <summary>
-/// Custom shaders on a real driver. A variant is composed at run time, so only a context can say whether it compiles,
-/// takes its values and draws; checking the engine's stages one by one cannot.
+/// What only a real driver can say. A custom shader variant is composed at run time, so checking the engine's stages one
+/// by one cannot tell whether it compiles, takes its values and draws; and whether a shadow falls where it should is a
+/// question about the picture.
 /// </summary>
 public class GpuRenderTests
 {
@@ -183,6 +184,42 @@ public class GpuRenderTests
         }
     }
 
+    /// <summary>
+    /// Seen from straight above, with the sun 45° up towards +x, so each cube shades the floor on its -x side. The
+    /// floor is in the second cascade and the raised cube only in the first; the resting cube reaches the floor beside
+    /// it only when the depth bias is small.
+    /// </summary>
+    [GpuFact]
+    public void TheSunCastsShadowsAwayFromItself()
+    {
+        using Session session = new();
+        session.Sun.AmbientStrength = 0.05f;
+        session.Sun.GameObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, -MathF.PI / 4f)
+            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2f);
+
+        Material blue = new(null, "White") { BaseColorFactor = new Vector4(0.2f, 0.4f, 1f, 1f) };
+        GameObject raised = Cube(0f, blue);
+        raised.Transform.Position = new Vector3(0f, 3f, 0f);
+        GameObject resting = Cube(0f, blue);
+        resting.Transform.Position = new Vector3(0f, 0.5f, 3f);
+        GameObject floor = Actor(Mesh.CreatePlane(20f), new Material(null, "White"), Vector3.Zero, ShadowCastingMode.Off);
+        List<GameObject> scene = [raised, resting, floor];
+
+        GameObject eye = View(new Vector3(0f, 12f, 0f), pitchDegrees: -90f);
+        session.Render(eye, scene);
+        Frame top = session.Render(eye, scene);
+        Camera camera = eye.GetComponent<Camera>()!;
+
+        int lit = top.Brightness(camera, new Vector3(3f, 0f, 0f));
+        using (new AssertionScope())
+        {
+            top.Brightness(camera, new Vector3(-3f, 0f, 0f)).Should().BeLessThan(lit * 3 / 4, "the raised cube's shadow");
+            top.Brightness(camera, new Vector3(-1f, 0f, 3f)).Should().BeLessThan(lit * 3 / 4, "the resting cube's shadow");
+            top.Brightness(camera, new Vector3(1f, 0f, 3f)).Should().BeGreaterThan(lit * 3 / 4, "its sunny side");
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
     private static bool Blue(byte r, byte g, byte b) => b > 140 && r < 80 && g < 80;
 
     private static bool Yellow(byte r, byte g, byte b) => r > 140 && g > 140 && b < 80;
@@ -262,6 +299,18 @@ public class GpuRenderTests
 
         public double MeanRow(Func<byte, byte, byte, bool> matches) => Rows(matches).DefaultIfEmpty(0).Average();
 
+        /// <summary>The summed colour of the pixel a point in the world lands on.</summary>
+        public int Brightness(Camera camera, Vector3 point)
+        {
+            Matrix4x4 viewProjection = camera.GetViewMatrix() * camera.GetProjectionMatrix((float)Width / Height);
+            Vector4 clip = Vector4.Transform(new Vector4(point, 1f), viewProjection);
+            int x = (int)((clip.X / clip.W * 0.5f + 0.5f) * Width);
+            int y = (int)((clip.Y / clip.W * 0.5f + 0.5f) * Height);
+            int i = ((y * Width) + x) * 4;
+
+            return Pixels[i] + Pixels[i + 1] + Pixels[i + 2];
+        }
+
         private IEnumerable<int> Rows(Func<byte, byte, byte, bool> matches)
         {
             for (int i = 0; i < Width * Height; i++)
@@ -307,6 +356,8 @@ public class GpuRenderTests
             CustomShaderLibrary.Clear();
             Logger.OnMessageLogged += Collect;
         }
+
+        public Light Sun => _sun;
 
         public List<string> Errors { get; } = [];
 

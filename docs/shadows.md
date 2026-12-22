@@ -9,8 +9,8 @@
 > The tests pin what needs no GPU — splits, the fit, the caster rules, the frame's early returns, the receivers'
 > text against each other, the inspector's list kind, and the round-trip of every new serialized property. CI also
 > compiles every shader and links all ten programs with `glslang`, which is what caught the compile error in both
-> receivers that nothing else could (§7.1); what that still cannot judge is the picture. Veldrid now has a matching
-> directional cascade and local point/spot depth/receiver paths, but neither backend has been exercised in a graphics context in this workspace.
+> receivers that nothing else could (§7.1), and it draws one directional shadow on Mesa (§8). Veldrid now has a matching
+> directional cascade and local point/spot depth/receiver paths, but has not been exercised in a graphics context.
 
 Before this layer Overcore lit everything as if nothing were ever in the way. `scene.frag` sums a directional term,
 up to four point lights and up to four spot lights over an albedo, and every surface it shades is lit through every
@@ -690,13 +690,15 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
   normal, occlusion, environment, and emissive maps occupy units 0 through 7. The Veldrid path uses descriptor sets
   instead. Devices with fewer fragment samplers are not currently capability-checked; the desktop GL baseline has more
   than this path needs.
-- **CI compiles the shaders but cannot draw with them.** Split arithmetic, the light-space fit, texel snapping, bias
-  and the cascade choice are pure functions and are tested exactly; and since the *Validate shaders* step, every stage
-  and all ten programs are compiled and linked by `glslang` against the real GLSL specification, with no GPU involved.
-  That check is not a formality: `uShadowTexelSize[cascade]` was written one statement above `int cascade = 0;`, which
-  is a hard compile error in both receivers, and it passed the C# build, every CPU test, and a code review. What no
-  green run can still prove is the *picture* — that the matrices point the right way, that the texels land where the
-  fit says, that the bias is enough. Those need a context and an eye, and they are the reason this document exists.
+- **CI draws one shadow, not every case.** Split arithmetic, the light-space fit, texel snapping, bias and the cascade
+  choice are pure functions and are tested exactly; since the *Validate shaders* step, every stage and all ten programs
+  are compiled and linked by `glslang` against the real GLSL specification, with no GPU involved. That check is not a
+  formality: `uShadowTexelSize[cascade]` was written one statement above `int cascade = 0;`, which is a hard compile
+  error in both receivers, and it passed the C# build, every CPU test, and a code review. The render tests then draw on
+  Mesa's software rasteriser, and one checks that two cubes shade the floor on the side away from the sun. That is the
+  test the sun's direction went without: while only the arithmetic was checked, every map was drawn from the far side.
+  What no green run proves is the rest of the picture — contact quality, cascade seams, double-sided casters, the local
+  lights. Those need an eye.
 - **A shadow is not a shadow without a receiver.** An object with `ReceiveShadows` off casts but is not darkened, and so
   does everything else if the frame never uploads §6.5's uniforms — which is the shape this bug takes in practice.
   This is exactly right and is still worth naming, because "my caster casts nothing" usually means the *floor* is the
@@ -753,6 +755,9 @@ second is `glslang` agreeing the file is legal GLSL, and neither is a rendered f
 | ✔ `Cascades` rewrites `Splits`, and a load agrees with the instance that was saved | §2.3's round-trip property |
 | ✔ `Build` returns `None` for no camera, no casting directional light, a light whose `Shadows` is `None`, and an empty scene | §5.2's "which light", and that a half-built frame is never returned |
 | ✔ `Build` takes the first casting light, and its direction opposes `LightSpaceFit.DirectionToLight` | the same choice `UploadLights` makes, and the sign convention |
+| ✔ The maps look along the sun's forward axis, as the lit pass does | that the shadow pass and the colour pass agree on where the sun is |
+| ✔ A caster in a nearer cascade is kept for the cascade it shadows | §5.2's culling in the light's view |
+| ✔ On a driver, a raised and a resting cube shade the floor away from the sun | direction, culling and bias together, in the picture |
 | ✔ An explicit resolution overrides the light's; with none, the light's `ShadowResolution` decides | that the per-light setting is not inert |
 | ✔ A child of an inactive object casts nothing, and gets its shadow back when the parent re-activates | §5.2's `ActiveInHierarchy` rule |
 | ✔ `TwoSided` culls nothing; every other caster culls front faces | §5.4 |
