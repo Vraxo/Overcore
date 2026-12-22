@@ -120,6 +120,7 @@ public class GpuRenderTests
             Cube(0f, lifted),
             Cube(2f, new Material(null, "White") { ShaderName = "glow.glsl" }),
             Cube(4f, new Material(null, "White") { ShaderName = "broken.glsl" }),
+            Cube(6f, new Material(null, string.Empty)), // no texture at all, as most code-built materials are
             Ground()
         ];
 
@@ -136,6 +137,8 @@ public class GpuRenderTests
             row.Count(Cyan).Should().BeGreaterThan(40, "surface() gives off cyan under the standard lighting");
             row.Count(Magenta).Should().BeGreaterThan(40, "a shader that does not compile draws magenta");
             row.Count(Red).Should().BeGreaterThan(40, "a material without a shader keeps the standard one");
+            row.Brightness(eye.GetComponent<Camera>()!, new Vector3(6f, 0.5f, 0.5f)).Should()
+                .BeGreaterThan(450, "a material without a texture draws its colour, here white");
             session.GlErrors.Should().BeEmpty();
         }
 
@@ -220,6 +223,154 @@ public class GpuRenderTests
         }
     }
 
+    /// <summary>
+    /// A spot light 45° up towards +x, seen from straight above. The resting cube's shadow has to reach its foot, which
+    /// a bias of centimetres allows and one of half a metre does not.
+    /// </summary>
+    [GpuFact]
+    public void ASpotLightShadowsFromTheFootWithoutAcne()
+    {
+        using Session session = new();
+        Light lamp = Lamp(LightType.Spot, new Vector3(6f, 6f, 0f), range: 20f, intensity: 8f);
+        lamp.InnerConeAngle = 35f;
+        lamp.OuterConeAngle = 40f;
+        lamp.GameObject!.Transform.LookAt(Vector3.Zero);
+
+        GameObject raised = Cube(0f, Dim());
+        raised.Transform.Position = new Vector3(2f, 3f, -2f);
+        GameObject resting = Cube(0f, Dim());
+
+        (Frame shadowed, Frame open, Camera camera) = LampOverFloor(session, lamp, raised, resting);
+
+        using (new AssertionScope())
+        {
+            Kept(shadowed, open, camera, new(-2f, 0f, -4f)).Should().BeLessThan(0.3, "the raised cube's shadow");
+            Kept(shadowed, open, camera, new(-0.75f, 0f, 0f)).Should().BeLessThan(0.3, "the resting cube's, at its foot");
+            Kept(shadowed, open, camera, new(0.75f, 0f, 0f)).Should().BeGreaterThan(0.95, "its lit side");
+            Changed(shadowed, open, camera, new(1f, 0f, 1f), new(3f, 0f, 3f)).Should().Be(0, "no acne nearby");
+            Changed(shadowed, open, camera, new(-6f, 0f, 1f), new(-3f, 0f, 3f)).Should().Be(0, "nor far off, at a slant");
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
+    /// <summary>The same for a point light, whose shadows fall on the floor through its -x and -y faces.</summary>
+    [GpuFact]
+    public void APointLightShadowsFromTheFootWithoutAcne()
+    {
+        using Session session = new();
+        Light lamp = Lamp(LightType.Point, new Vector3(6f, 2f, 0f), range: 10f, intensity: 5f);
+
+        GameObject resting = Cube(0f, Dim());
+        resting.Transform.Position = new Vector3(3f, 0.5f, 0f);
+        GameObject hanging = Cube(0f, Dim());
+        hanging.Transform.Position = new Vector3(5.5f, 1f, -0.5f);
+        hanging.Transform.Scale = new Vector3(0.5f, 0.5f, 0.5f);
+
+        (Frame shadowed, Frame open, Camera camera) = LampOverFloor(session, lamp, resting, hanging);
+
+        using (new AssertionScope())
+        {
+            Kept(shadowed, open, camera, new(2.25f, 0f, 0f)).Should().BeLessThan(0.3, "the resting cube's, at its foot");
+            Kept(shadowed, open, camera, new(5f, 0f, -1f)).Should().BeLessThan(0.3, "the hanging cube's, below the light");
+            Kept(shadowed, open, camera, new(4.2f, 0f, 0f)).Should().BeGreaterThan(0.95, "the resting cube's lit side");
+            Changed(shadowed, open, camera, new(1f, 0f, 1.5f), new(5f, 0f, 3f)).Should().Be(0, "no acne");
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// A two-sided floor under a low sun, out to the fourth cascade, where one texel spans a long way in depth. Front
+    /// faces cannot be culled from it, so it is in the map it reads and has to be kept from shading itself.
+    /// </summary>
+    [GpuFact]
+    public void ATwoSidedFloorDoesNotShadeItselfFarAway()
+    {
+        using Session session = new();
+        session.Sun.AmbientStrength = 0.05f;
+        float elevation = 20f * MathF.PI / 180f;
+        session.Sun.GameObject!.Transform.LookAt(new Vector3(-MathF.Cos(elevation), -MathF.Sin(elevation), 0f));
+        GameObject floor = Actor(Mesh.CreatePlane(600f), new Material(null, "White") { DoubleSided = true },
+            Vector3.Zero, ShadowCastingMode.On);
+
+        GameObject eye = View(new Vector3(0f, 30f, 0f), pitchDegrees: -15f);
+        Camera camera = eye.GetComponent<Camera>()!;
+        camera.FarClipPlane = 500f;
+        session.Sun.Shadows = ShadowType.None;
+        session.Render(eye, [floor]);
+        Frame open = session.Render(eye, [floor]);
+        session.Sun.Shadows = ShadowType.Soft;
+        session.Render(eye, [floor]);
+        Frame shadowed = session.Render(eye, [floor]);
+
+        using (new AssertionScope())
+        {
+            open.Brightness(camera, new Vector3(0f, 0f, -100f)).Should().BeGreaterThan(300, "the sun lights the floor");
+            shadowed.Differences(open).Should().Be(0);
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
+    private static Material Dim() => new(null, "White") { BaseColorFactor = new Vector4(0.3f, 0.3f, 0.3f, 1f) };
+
+    private static Light Lamp(LightType type, Vector3 position, float range, float intensity)
+    {
+        GameObject gameObject = new("lamp");
+        gameObject.Transform.Position = position;
+        return gameObject.AddComponent(new Light { Type = type, Range = range, Intensity = intensity });
+    }
+
+    /// <summary>
+    /// One lamp over a two-sided floor that casts, so the floor is in the map it reads, seen from straight above with the
+    /// lamp's shadows and without them.
+    /// </summary>
+    private static (Frame Shadowed, Frame Open, Camera Camera) LampOverFloor(
+        Session session, Light lamp, params GameObject[] cubes)
+    {
+        GameObject floor = Actor(Mesh.CreatePlane(20f),
+            new Material(null, "White") { DoubleSided = true, RoughnessFactor = 1f }, Vector3.Zero,
+            ShadowCastingMode.On);
+        List<GameObject> scene = [floor, .. cubes];
+        GameObject eye = View(new Vector3(0f, 12f, 0f), pitchDegrees: -90f);
+        session.Lights.Clear();
+        session.Lights.Add(lamp);
+
+        lamp.Shadows = ShadowType.None;
+        session.Render(eye, scene);
+        Frame open = session.Render(eye, scene);
+        lamp.Shadows = ShadowType.Soft;
+        session.Render(eye, scene);
+        Frame shadowed = session.Render(eye, scene);
+
+        return (shadowed, open, eye.GetComponent<Camera>()!);
+    }
+
+    /// <summary>How much of its unshadowed light a point keeps: 1 when nothing shades it.</summary>
+    private static double Kept(Frame shadowed, Frame open, Camera camera, Vector3 point)
+    {
+        int unshadowed = open.Brightness(camera, point);
+        unshadowed.Should().BeGreaterThan(90, $"the light reaches {point}");
+        return shadowed.Brightness(camera, point) / (double)unshadowed;
+    }
+
+    /// <summary>How many points of a patch of floor the shadows changed.</summary>
+    private static int Changed(Frame shadowed, Frame open, Camera camera, Vector3 from, Vector3 to)
+    {
+        int changed = 0;
+        for (float x = from.X; x <= to.X; x += 0.05f)
+        {
+            for (float z = from.Z; z <= to.Z; z += 0.05f)
+            {
+                Vector3 point = new(x, 0f, z);
+                if (Math.Abs(shadowed.Brightness(camera, point) - open.Brightness(camera, point)) > 9)
+                {
+                    changed++;
+                }
+            }
+        }
+
+        return changed;
+    }
+
     private static bool Blue(byte r, byte g, byte b) => b > 140 && r < 80 && g < 80;
 
     private static bool Yellow(byte r, byte g, byte b) => r > 140 && g > 140 && b < 80;
@@ -299,6 +450,10 @@ public class GpuRenderTests
 
         public double MeanRow(Func<byte, byte, byte, bool> matches) => Rows(matches).DefaultIfEmpty(0).Average();
 
+        /// <summary>How many pixels differ from another picture's by more than rounding.</summary>
+        public int Differences(Frame other) => Enumerable.Range(0, Width * Height).Count(i =>
+            Math.Abs(Sum(i * 4) - other.Sum(i * 4)) > 9);
+
         /// <summary>The summed colour of the pixel a point in the world lands on.</summary>
         public int Brightness(Camera camera, Vector3 point)
         {
@@ -306,10 +461,10 @@ public class GpuRenderTests
             Vector4 clip = Vector4.Transform(new Vector4(point, 1f), viewProjection);
             int x = (int)((clip.X / clip.W * 0.5f + 0.5f) * Width);
             int y = (int)((clip.Y / clip.W * 0.5f + 0.5f) * Height);
-            int i = ((y * Width) + x) * 4;
-
-            return Pixels[i] + Pixels[i + 1] + Pixels[i + 2];
+            return Sum(((y * Width) + x) * 4);
         }
+
+        private int Sum(int i) => Pixels[i] + Pixels[i + 1] + Pixels[i + 2];
 
         private IEnumerable<int> Rows(Func<byte, byte, byte, bool> matches)
         {
@@ -351,6 +506,7 @@ public class GpuRenderTests
             sun.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 0.5f)
                 * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -0.9f);
             _sun = sun.AddComponent(new Light { Type = LightType.Directional, Intensity = 2f, AmbientStrength = 0.4f });
+            Lights = [_sun];
 
             ProjectFiles.ProjectRoot = _project;
             CustomShaderLibrary.Clear();
@@ -358,6 +514,9 @@ public class GpuRenderTests
         }
 
         public Light Sun => _sun;
+
+        /// <summary>The lights the next frames are drawn with: the sun, unless a test changes them.</summary>
+        public List<Light> Lights { get; }
 
         public List<string> Errors { get; } = [];
 
@@ -379,7 +538,7 @@ public class GpuRenderTests
             try
             {
 #pragma warning disable CS0612 // The renderer's frame entry point is marked obsolete and is what every host calls.
-                _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, null, objects, [_sun], null!, Width, Height, 1f);
+                _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, null, objects, Lights, null!, Width, Height, 1f);
 #pragma warning restore CS0612
             }
             finally
