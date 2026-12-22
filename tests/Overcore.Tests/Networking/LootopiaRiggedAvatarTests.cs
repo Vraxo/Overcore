@@ -116,7 +116,7 @@ public class LootopiaRiggedAvatarTests : IDisposable
     {
         GameObject child = new(name);
         child.Transform.SetParent(player.Transform, worldPositionStays: false);
-        child.AddComponent(new MeshRenderer());
+        child.AddComponent(new MeshRenderer { Mesh = Mesh.CreateCapsule(0.4f, 0.9f), MeshName = string.Empty });
         return child;
     }
 
