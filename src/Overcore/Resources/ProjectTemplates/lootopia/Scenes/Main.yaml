@@ -8,3 +8,5 @@ GameObjects:
       Scale: [1, 1, 1]
     LootopiaIslandBuilder:
     LootopiaPlayerController:
+    LootopiaRiggedAvatar:
+      ModelPath: Assets/ual-mannequin.glb

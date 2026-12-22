@@ -1,6 +1,5 @@
 using AwesomeAssertions;
 using Overcore.Projects;
-using Overcore.Scripting;
 using Overcore.Serialization;
 using Xunit;
 
@@ -18,7 +17,7 @@ public sealed class ProjectTemplateTests : IDisposable
         ProjectTemplateCatalog.Templates.Select(template => template.Id)
             .Should().ContainInOrder(ProjectTemplateCatalog.BlankId,
                 ProjectTemplateCatalog.ThreeDStarterId, ProjectTemplateCatalog.UiShowcaseId,
-                ProjectTemplateCatalog.LootopiaRigId, ProjectTemplateCatalog.LootopiaIslandId);
+                ProjectTemplateCatalog.LootopiaId);
     }
 
     [Fact]
@@ -59,49 +58,28 @@ public sealed class ProjectTemplateTests : IDisposable
     }
 
 [Fact]
-    public void CreateFromTemplate_CreatesALoadableLootopiaRigPrototype()
+    public void CreateFromTemplate_CreatesALoadableLootopia()
     {
-        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Rig Prototype",
-            ProjectTemplateCatalog.LootopiaRigId);
-
-        ProjectConfig project = ProjectConfig.Load(projectPath);
-        File.Exists(project.StartScenePath).Should().BeTrue();
-        File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue();
-        File.Exists(Path.Combine(projectPath, "Assets", "UAL-NOTICE.md")).Should().BeTrue();
-        File.Exists(Path.Combine(projectPath, "Scripts", "LootopiaRigPrototype.cs")).Should().BeTrue();
-
-        // The shipped script must compile as a project's game scripts do in the editor.
-        string assemblyPath = Path.Combine(projectPath, "game-scripts.dll");
-        ProjectScriptCompiler.CompileToFile(projectPath, assemblyPath, out IReadOnlyList<string> errors)
-            .Should().BeTrue("the prototype script compiles: {0}", string.Join("; ", errors));
-
-        // The scene wires the script onto the Player beside the AimTarget marker the rig aims at.
-        // (The headless loader has no game assembly to resolve the script with, so — like the 3D
-        // starter test — the scene's shape is asserted on the file; the script's compile above
-        // and the rig's behaviour are covered by LootopiaRigPrototypeTests.)
-        string yaml = File.ReadAllText(project.StartScenePath);
-        yaml.Should().Contain("Name: Player").And.Contain("LootopiaRigPrototype:")
-            .And.Contain("Name: AimTarget").And.Contain("Mesh: Cube");
-
-        ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
-    }
-
-    [Fact]
-    public void CreateFromTemplate_CreatesALoadableLootopiaIsland()
-    {
-        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Island",
-            ProjectTemplateCatalog.LootopiaIslandId);
+        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Lootopia",
+            ProjectTemplateCatalog.LootopiaId);
 
         ProjectConfig project = ProjectConfig.Load(projectPath);
         File.Exists(project.StartScenePath).Should().BeTrue();
         File.Exists(Path.Combine(projectPath, "README.md")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "UAL-NOTICE.md")).Should().BeTrue();
 
-        // The scene is just the player carrying the builder + controller; the builder
-        // constructs the world, HUD and wiring in code at start (builder behaviour is
-        // covered by LootopiaIslandTests).
+        // The rig is an engine component now — the unified template ships no project script.
+        File.Exists(Path.Combine(projectPath, "Scripts", "LootopiaRigPrototype.cs")).Should().BeFalse();
+
+        // The scene is one Player carrying the island builder + player controller + rigged
+        // avatar; the builder constructs the world, HUD and wiring in code at start, and the
+        // avatar imports the mannequin over the builder's capsule (builder behaviour is
+        // covered by LootopiaIslandTests, the rig's by LootopiaRiggedAvatarTests).
         string yaml = File.ReadAllText(project.StartScenePath);
         yaml.Should().Contain("Name: Player").And.Contain("LootopiaIslandBuilder:")
-            .And.Contain("LootopiaPlayerController:");
+            .And.Contain("LootopiaPlayerController:").And.Contain("LootopiaRiggedAvatar:")
+            .And.Contain("ModelPath: Assets/ual-mannequin.glb");
 
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }

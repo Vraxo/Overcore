@@ -239,7 +239,10 @@ public class Scene : IDisposable
                 continue;
             }
 
-            foreach (Script script in gameObject.GetComponents<Script>())
+            // Snapshot: a script's Start may add components to this object (the island
+            // builder wiring its stack, a rig building its Animator), and those added
+            // scripts start on the tick loop's next pass instead.
+            foreach (Script script in gameObject.GetComponents<Script>().ToList())
             {
                 if (!script.Enabled || script.HasStarted)
                 {
@@ -249,7 +252,7 @@ public class Scene : IDisposable
                 SceneScriptTicker.StartScript(gameObject, script, physicsSystem);
             }
 
-            foreach (AudioSource audioSource in gameObject.GetComponents<AudioSource>())
+            foreach (AudioSource audioSource in gameObject.GetComponents<AudioSource>().ToList())
             {
                 if (!audioSource.Enabled)
                 {

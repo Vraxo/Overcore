@@ -65,6 +65,7 @@ public static class ComponentCatalog
         new Entry("Lootopia Target Dummy", typeof(LootopiaTargetDummy)),
         new Entry("Lootopia Island Builder", typeof(LootopiaIslandBuilder)),
         new Entry("Lootopia Player Controller", typeof(LootopiaPlayerController)),
+        new Entry("Lootopia Rigged Avatar", typeof(LootopiaRiggedAvatar)),
 
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.

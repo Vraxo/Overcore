@@ -3,6 +3,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Physics;
+using Overcore.Networking;
 using Overcore.Projects;
 using Overcore.Rendering;
 using System;
@@ -15,17 +16,18 @@ using Xunit;
 namespace Overcore.Tests.AnimationTests;
 
 /// <summary>
-/// The Lootopia rig prototype template, exercised headlessly: the bundled UAL mannequin imports
+/// The Lootopia rig recipe, exercised headlessly: the bundled UAL mannequin imports
 /// with its directional walk ring and aim bones, a freeform-directional <see cref="BlendTree2D"/>
-/// built exactly as the template's script builds it poses the character, and the aim rig from
+/// built exactly as <see cref="LootopiaRiggedAvatar"/> builds it poses the character, and the aim rig from
 /// Lootopia's aim.ts (MultiAim fractions, support-arm IK) bends the pose toward the aim target —
-/// measured against the same character left unrigged.
+/// measured against the same character left unrigged. (The component itself is covered by
+/// LootopiaRiggedAvatarTests; these tests pin the recipe numbers it implements.)
 /// </summary>
-public class LootopiaRigPrototypeTests : IDisposable
+public class LootopiaRigRecipeTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "overcore-lootopia-rig", Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "overcore-lootopia-rig-recipe", Guid.NewGuid().ToString("N"));
 
-    public LootopiaRigPrototypeTests() => Directory.CreateDirectory(_root);
+    public LootopiaRigRecipeTests() => Directory.CreateDirectory(_root);
 
     [Fact]
     public void ImportedMannequin_CarriesTheWalkRingAndTheAimBones()
@@ -63,7 +65,7 @@ public class LootopiaRigPrototypeTests : IDisposable
         rigged.SpineAimAngleDegrees.Should().BeLessThan(unrigged.SpineAimAngleDegrees * 0.9f + 5f);
     }
 
-    // ------------------------------------------------------------------ the rig, as the script builds it
+    // ------------------------------------------------------------------ the rig, as the component builds it
 
     private sealed record RiggedCharacter(
         Vector3 ThighBindPosition,
@@ -100,7 +102,7 @@ public class LootopiaRigPrototypeTests : IDisposable
 
     private string TemplateModelPath()
     {
-        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Rig" + Guid.NewGuid().ToString("N"), ProjectTemplateCatalog.LootopiaRigId);
+        string projectPath = ProjectWorkspace.CreateFromTemplate(_root, "Rig" + Guid.NewGuid().ToString("N"), ProjectTemplateCatalog.LootopiaId);
         return Path.Combine(projectPath, "Assets", "ual-mannequin.glb");
     }
 
