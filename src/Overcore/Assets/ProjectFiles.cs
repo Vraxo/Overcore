@@ -2,18 +2,50 @@ using Overcore.Core;
 
 namespace Overcore.Utils;
 
+/// <summary>
+/// The project's virtual file system: loose files on disk, a legacy single <c>Assets.pak</c>,
+/// and any content-addressable bundles registered by <see cref="Addressables.AssetService"/>.
+/// </summary>
+/// <remarks>
+/// Bundles registered at runtime take precedence over disk so a streamed bundle can supply an
+/// asset even when a loose copy is also present (editor simulation versus packed build).
+/// </remarks>
 public static class ProjectFiles
 {
     public static string? ProjectRoot { get; set; }
-    private static AssetBundle? _bundle;
+    private static readonly List<AssetBundle> _bundles = [];
 
     public static void Initialize(string rootPath)
     {
+        ProjectRoot = rootPath;
+        ClearBundles();
+
         string bundlePath = Path.Combine(rootPath, "Assets.pak");
         if (File.Exists(bundlePath))
         {
-            _bundle = AssetBundle.Load(bundlePath);
+            RegisterBundle(AssetBundle.Load(bundlePath));
         }
+    }
+
+    /// <summary>Makes a bundle's entries visible to every existing loader (<c>SceneLoader</c>, <c>ResourceManager</c>, ...).</summary>
+    public static void RegisterBundle(AssetBundle? bundle)
+    {
+        if (bundle is not null && !_bundles.Contains(bundle))
+        {
+            _bundles.Add(bundle);
+        }
+    }
+
+    /// <summary>Stops serving a bundle's entries and releases the caller's ownership of it.</summary>
+    public static void UnregisterBundle(AssetBundle? bundle)
+    {
+        _bundles.Remove(bundle);
+    }
+
+    /// <summary>Clears all registered bundles, leaving <see cref="ProjectRoot"/> alone.</summary>
+    public static void ClearBundles()
+    {
+        _bundles.Clear();
     }
 
     public static Stream? Open(string path)
@@ -23,37 +55,53 @@ public static class ProjectFiles
             return null;
         }
 
-        // 1. Try Bundle
-        if (_bundle != null)
-        {
-            string normalized = path.Replace('\\', '/');
+        string normalized = path.Replace('\\', '/');
 
-            // Direct match
-            if (_bundle.HasFile(normalized))
+        // 1. Registered bundles (streamed content-addressable bundles and the legacy Assets.pak).
+        for (int index = _bundles.Count - 1; index >= 0; index--)
+        {
+            AssetBundle? bundle = _bundles[index];
+            if (bundle is null)
             {
-                return _bundle.Open(normalized);
+                continue;
             }
 
-            // Fuzzy match (extensions)
-            if (!Path.HasExtension(normalized))
+            if (bundle.HasFile(normalized))
             {
-                // This is inefficient but functional for small projects
-                // In a real engine, use a trie or dictionary lookup optimization
-                string[] extensions = { ".png", ".jpg", ".gltf", ".glb", ".wav", ".aif", ".aiff", ".mixer" };
-                foreach (var ext in extensions)
-                {
-                    string probe = normalized + ext;
-                    if (_bundle.HasFile(probe))
-                    {
-                        return _bundle.Open(probe);
-                    }
-                }
+                return bundle.Open(normalized);
+            }
+
+            // Fuzzy match (extensions), for callers that pass an extensionless path.
+            if (!Path.HasExtension(normalized) && bundle.FindPath(normalized) is { } found)
+            {
+                return bundle.Open(found);
             }
         }
 
-        // 2. Try Disk
+        // 2. Disk
         string? realPath = Find(path);
         return realPath != null ? File.OpenRead(realPath) : null;
+    }
+
+    /// <summary>True when <paramref name="path"/> is available in a loaded bundle or on disk.</summary>
+    public static bool HasFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        string normalized = path.Replace('\\', '/');
+        for (int index = _bundles.Count - 1; index >= 0; index--)
+        {
+            AssetBundle? bundle = _bundles[index];
+            if (bundle is not null && (bundle.HasFile(normalized) || (!Path.HasExtension(normalized) && bundle.FindPath(normalized) is not null)))
+            {
+                return true;
+            }
+        }
+
+        return Find(path) is not null;
     }
 
     public static string? Find(string path)
@@ -78,7 +126,7 @@ public static class ProjectFiles
         }
 
         string root = !string.IsNullOrWhiteSpace(ProjectRoot) ? ProjectRoot : GetRuntimeContentRoot();
-        string fullPath = Path.Combine(root, searchPath);
+        string fullPath = Path.GetFullPath(Path.Combine(root, searchPath));
 
         if (File.Exists(fullPath))
         {
