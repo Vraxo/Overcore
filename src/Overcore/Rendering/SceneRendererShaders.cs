@@ -194,7 +194,10 @@ internal static class SceneRendererShaders
                         projected.z < 0.0 || projected.z > 1.0)
                         return 1.0;
                     float slope = min(tan(acos(clamp(nDotL, 0.0, 1.0))), 6.0);
-                    float bias = ShadowParameters.z * max(slope, 0.2);
+                    // The bias is in world units; the matrix's depth row is the depth one unit towards the light covers.
+                    float depthPerUnit = length(vec3(ShadowMatrices[cascade][0][2], ShadowMatrices[cascade][1][2],
+                        ShadowMatrices[cascade][2][2]));
+                    float bias = ShadowParameters.z * max(slope, 0.2) * depthPerUnit;
                     vec3 coord = vec3(uv, float(cascade));
                     if (ShadowFilter.y <= 0.0)
                         return step(projected.z - bias, texture(sampler2DArray(ShadowTexture, ShadowSampler), coord).r);

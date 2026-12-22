@@ -74,7 +74,7 @@ names and the same meaning:
 | :--- | :--- | :--- | :--- |
 | `Shadows` | `ShadowType` | `Soft` | `None`, `Hard`, `Soft`. `Soft` uses a weighted 3x3 PCF filter; `None` still lets the light be a receiver of other lights' shadows. Directional lights use cascades, point lights use six perspective faces, and spot lights use one perspective projection. Local maps support four casting local lights per frame and are capped at 1024 texels per side. |
 | `ShadowStrength` | `float` `0..1` | `1` | How dark the shadow is. `0.4` is a shadow that lets a fifth of the light through — Unity's answer to a scene with no bounce lighting. |
-| `ShadowBias` | `float` | `0.02` | Constant depth bias, in light-space units (§6.1). |
+| `ShadowBias` | `float` | `0.02` | Depth bias, in world units along the light (§6.1). |
 | `ShadowNormalBias` | `float` | `0.4` | Normal offset, in shadow-map texels (§6.1). |
 | `ShadowNearPlane` | `float` | `0.2` | Directional receivers ignore shadows nearer than this camera-space depth; local point/spot projections use it as their near clip plane. |
 | `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels for directional maps; local maps currently cap at 1024 texels a side to bound array memory. |
@@ -464,13 +464,17 @@ A surface's own depth, sampled in its own depth map, is offset from the recorded
 texel centres. Exactly zero bias is acne; too much is peter-panning. Two biases, applied together, because they fail in
 different places:
 
-**Constant + slope-scaled depth bias**, applied in light space before projection:
+**Constant + slope-scaled depth bias**, a distance along the light:
 
 ```
 ndotl = clamp(dot(normal, lightDirectionToLight), 0, 1)
 bias  = shadowBias * tan(acos(ndotl))            // grows to infinity at the horizon
 bias  = min(bias, shadowBias * maxSlope)         // clamped, or a grazing floor goes black
 ```
+
+`shadowBias` is a distance in world units. The map stores depth as a fraction of each cascade's own range, so the
+receiver converts with the depth one world unit covers, read off the cascade's matrix; 2 cm then means 2 cm in the
+innermost cascade and in the outermost.
 
 Unity's `shadowBias` is this constant, and the `tan(acos())` shape is what lets one number work on both a floor facing
 the sun and a wall catching it edge-on. The clamp matters: without it, a floor seen at a grazing angle flickers between

@@ -225,7 +225,13 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
     // Slope-scaled bias: grows toward a grazing angle, where one texel spans more depth, and is clamped because past a
     // point a floor seen edge-on flickers between lit and unlit. The clamp is tan(acos(0.1)) worth of slope.
     float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
-    float bias = uShadowBias * max(slope, 0.2);
+
+    // uShadowBias is a distance in world units, and a cascade's depth range is as long as the cascade is wide. The
+    // matrix's depth row is 1 / (far - near) long and the buffer holds half of NDC depth, so this is the stored depth
+    // that one unit towards the light covers here.
+    mat4 shadowMatrix = uShadowMatrices[cascade];
+    float depthPerUnit = 0.5 * length(vec3(shadowMatrix[0][2], shadowMatrix[1][2], shadowMatrix[2][2]));
+    float bias = uShadowBias * max(slope, 0.2) * depthPerUnit;
 
     vec3 coord = vec3(shadowUv, float(cascade));
     float texel = uShadowSoftness;
