@@ -378,12 +378,11 @@ scene lists, which is exactly the light `Program.UploadLights` picks with
 the first alone, so it now shadows from the first alone too, and the second's `Shadows` setting is inert rather than
 half-honoured.
 
-Each caster is tested against the cascade's slice before it is drawn: its world-space AABB — `GameObject.GetWorldSpaceAABB`,
-which already exists for selection — widened by its own half diagonal and compared against the min and max of the
-cascade's eight world corners. It is a box-versus-box test over a conservative corner set, so it never skips something a
-cascade could have seen; a caster smaller than the widening is drawn in every cascade, which is the direction a
-conservative test has to fail in. What it buys is the difference between every caster in every cascade and roughly one
-cascade's worth per caster, which for a 500-object scene is 2,000 draws a frame against about 520.
+Each caster is tested against the cascade's slice before it is drawn, in the light's view, where a shadow falls
+straight down -z: the bounding sphere of its `GameObject.GetWorldSpaceAABB` has to overlap the slice's eight corners
+sideways and must not lie wholly beyond them. There is no test towards the light, because a caster outside the slice on
+that side is what shadows it. The stretch of the previous cascade that blends into this one counts as part of the slice.
+The test can keep a caster that turns out to shade nothing and never drops one that would have.
 
 ### 5.3 The two programs
 

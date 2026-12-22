@@ -109,9 +109,9 @@ public static class ShadowCasters
     }
 
     /// <summary>
-    /// Conservatively rejects a caster whose world-space bounds cannot overlap the camera slice for one cascade.
-    /// The box is tested against the AABB of the slice's eight world-space corners, widened by the caster's half
-    /// diagonal; this can retain false positives but cannot reject an intersecting caster.
+    /// Conservatively rejects a caster that cannot shadow the camera slice for one cascade: in the light's space, its
+    /// bounding sphere misses the slice sideways, or lies wholly beyond it. Standing outside the slice, towards the
+    /// light, is how most casters shadow it, so that is never a reason to reject.
     /// </summary>
     public static bool IsVisibleToCascade(GameObject gameObject, int layer, ShadowFrame frame) =>
         IsVisibleToCascade(gameObject, layer, frame, culler: null);
@@ -143,21 +143,36 @@ public static class ShadowCasters
         if (layer < 0 || corners.Count < (layer + 1) * 8)
             return true;
 
-        BoundingBox bounds = gameObject.GetWorldSpaceAABB();
-        Vector3 center = (bounds.Min + bounds.Max) * 0.5f;
-        float radius = (bounds.Max - bounds.Min).Length() * 0.5f;
+        // In the light's view a shadow falls straight down -z.
+        Matrix4x4 lightView = frame.Cascades[layer].LightView;
         int start = layer * 8;
-        Vector3 sliceMin = corners[start];
-        Vector3 sliceMax = corners[start];
+        Vector3 sliceMin = Vector3.Transform(corners[start], lightView);
+        Vector3 sliceMax = sliceMin;
         for (int corner = start + 1; corner < start + 8; corner++)
+            Include(corners[corner]);
+
+        // The receiver blends the end of the previous cascade into this one, so that stretch needs its casters too.
+        // A slice's corners are its four near ones and then its four far ones.
+        if (layer > 0)
         {
-            sliceMin = Vector3.Min(sliceMin, corners[corner]);
-            sliceMax = Vector3.Max(sliceMax, corners[corner]);
+            for (int corner = start - 8; corner < start - 4; corner++)
+                Include(Vector3.Lerp(corners[corner + 4], corners[corner], Shadows.BlendBand));
         }
+
+        BoundingBox bounds = gameObject.GetWorldSpaceAABB();
+        Vector3 center = Vector3.Transform((bounds.Min + bounds.Max) * 0.5f, lightView);
+        float radius = (bounds.Max - bounds.Min).Length() * 0.5f;
 
         return center.X + radius >= sliceMin.X && center.X - radius <= sliceMax.X
             && center.Y + radius >= sliceMin.Y && center.Y - radius <= sliceMax.Y
-            && center.Z + radius >= sliceMin.Z && center.Z - radius <= sliceMax.Z;
+            && center.Z + radius >= sliceMin.Z;
+
+        void Include(Vector3 worldPoint)
+        {
+            Vector3 point = Vector3.Transform(worldPoint, lightView);
+            sliceMin = Vector3.Min(sliceMin, point);
+            sliceMax = Vector3.Max(sliceMax, point);
+        }
     }
 
     /// <summary>The objects the depth pass draws, in scene order.</summary>
