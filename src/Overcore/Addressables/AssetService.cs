@@ -469,9 +469,10 @@ public sealed class AssetService : IDisposable
         if (path.Length > 0 && !path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
         {
             // Addresses may omit the leading "Assets/" that catalog paths carry.
+            // Prefer the canonical "Assets/..." spelling so path and guid loads share one cache key.
             string[] candidates = path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
                 ? [path]
-                : [path, "Assets/" + path];
+                : ["Assets/" + path, path];
 
             foreach (string candidate in candidates)
             {
