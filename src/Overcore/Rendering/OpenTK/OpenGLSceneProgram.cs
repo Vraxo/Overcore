@@ -337,11 +337,20 @@ internal sealed class OpenGLSceneProgram : IDisposable
     /// This program with a custom shader compiled into both stages. Throws when the result does not compile or link,
     /// with the driver's log.
     /// </summary>
-    public OpenGLSceneProgram Variant(CustomShaderSource custom)
+    public OpenGLSceneProgram Variant(CustomShaderSource custom) =>
+        Variant(custom, GL.GetInteger(GetPName.MaxTextureImageUnits));
+
+    /// <param name="fragmentSamplers">How many samplers a fragment stage may use.</param>
+    internal OpenGLSceneProgram Variant(CustomShaderSource custom, int fragmentSamplers)
     {
+        // The lit stages use up to 16 samplers, which is all that some drivers (macOS) allow. A lit shader that adds
+        // textures there blends no probes, which frees four.
+        int textures = custom.Properties.Count(property => property.Type == ShaderPropertyType.Texture);
+        bool singleProbe = !custom.Unlit && textures > 0 && 16 + textures > fragmentSamplers;
+
         ShaderProgram shader = new(
             custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex),
-            custom.Compose(OpenGLCustomUniforms.ReadStage(_fragmentPath), ShaderStageKind.Fragment))
+            custom.Compose(OpenGLCustomUniforms.ReadStage(_fragmentPath), ShaderStageKind.Fragment, singleProbe))
         {
             // An unlit variant drops the lighting uniforms, and every one of them would be reported as missing.
             WarnOnMissingUniforms = false

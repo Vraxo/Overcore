@@ -188,6 +188,41 @@ public class GpuRenderTests
     }
 
     /// <summary>
+    /// macOS allows a fragment stage 16 samplers, which the lit shading fills by itself, so a lit shader that has
+    /// textures gives up probe blending to link there.
+    /// </summary>
+    [GpuFact]
+    public void ALitShaderWithTexturesFitsSixteenSamplers()
+    {
+        using Session session = new();
+        CustomShaderSource source = CustomShaderSource.Parse(
+            """
+            uniform sampler2D a;
+            uniform sampler2D b;
+            uniform sampler2D c;
+            uniform sampler2D d;
+            void surface(inout Surface s)
+            {
+                s.albedo *= texture(a, s.uv).rgb * texture(b, s.uv).rgb * texture(c, s.uv).rgb * texture(d, s.uv).rgb;
+            }
+            """);
+
+        foreach (string stage in new[] { "scene", "skin" })
+        {
+            using OpenGLSceneProgram standard = new($"Shaders/{stage}.vert", $"Shaders/{stage}.frag", stage);
+            using OpenGLSceneProgram variant = standard.Variant(source, fragmentSamplers: 16);
+
+            List<string> samplers = FragmentSamplers(variant.Handle);
+
+            // The variant's own budget is the lit stage's plus its four, so the lit stage has to be inside 16 for the
+            // single-probe trade to be enough: that is the number OpenGLSceneProgram.Variant compares against.
+            FragmentSamplers(standard.Handle).Count.Should().BeLessThanOrEqualTo(16, "the lit stages' own samplers");
+            samplers.Should().Contain("a").And.Contain("d");
+            samplers.Count.Should().BeLessThanOrEqualTo(16);
+        }
+    }
+
+    /// <summary>
     /// Seen from straight above, with the sun 45° up towards +x, so each cube shades the floor on its -x side. The
     /// floor is in the second cascade and the raised cube only in the first; the resting cube reaches the floor beside
     /// it only when the depth bias is small.
@@ -308,6 +343,23 @@ public class GpuRenderTests
             shadowed.Differences(open).Should().Be(0);
             session.GlErrors.Should().BeEmpty();
         }
+    }
+
+    /// <summary>A linked program's samplers, less the vertex stage's bone palette.</summary>
+    private static List<string> FragmentSamplers(int program)
+    {
+        GL.GetProgram(program, GetProgramParameterName.ActiveUniforms, out int count);
+        List<string> samplers = [];
+        for (int i = 0; i < count; i++)
+        {
+            string name = GL.GetActiveUniform(program, i, out _, out ActiveUniformType type);
+            if (type.ToString().Contains("Sampler", StringComparison.Ordinal) && name != "uBoneTexture")
+            {
+                samplers.Add(name);
+            }
+        }
+
+        return samplers;
     }
 
     private static Material Dim() => new(null, "White") { BaseColorFactor = new Vector4(0.3f, 0.3f, 0.3f, 1f) };

@@ -61,14 +61,15 @@ internal static class OpenGLSceneRendererMaterialBinding
             material.EmissiveTexture = resourceManager.GetTexture(material.EmissiveTextureName, TextureColorSpace.Srgb);
     }
 
-    internal static void BindMaterialTexture(ITexture? texture, TextureUnit unit)
+    /// <param name="fallback">What a material without this texture samples; nothing bound reads as black.</param>
+    internal static void BindMaterialTexture(ITexture? texture, TextureUnit unit, int fallback = 0)
     {
         if (texture is OpenTKTexture glTexture)
             glTexture.Bind(unit);
         else
         {
             GL.ActiveTexture(unit);
-            GL.BindTexture(TextureTarget.Texture2D, 0);
+            GL.BindTexture(TextureTarget.Texture2D, fallback);
         }
     }
 }

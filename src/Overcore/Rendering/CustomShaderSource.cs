@@ -251,7 +251,8 @@ public sealed partial class CustomShaderSource
     /// <c>#version</c>, and the file goes at the end, numbered as source string 1 so a compile error names the file's
     /// own line.
     /// </summary>
-    public string Compose(string stageSource, ShaderStageKind stage)
+    /// <param name="singleProbe">Shade from one reflection probe, which leaves room for the shader's textures.</param>
+    public string Compose(string stageSource, ShaderStageKind stage, bool singleProbe = false)
     {
         ArgumentNullException.ThrowIfNull(stageSource);
         string source = stageSource.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -286,6 +287,11 @@ public sealed partial class CustomShaderSource
         if (!vertex && Unlit)
         {
             composed.Append("#define OVERCORE_UNLIT\n");
+        }
+
+        if (!vertex && singleProbe)
+        {
+            composed.Append("#define OVERCORE_SINGLE_PROBE\n");
         }
 
         if (!_declared.Contains("uTime"))

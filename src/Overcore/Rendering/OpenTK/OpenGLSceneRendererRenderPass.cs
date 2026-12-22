@@ -380,7 +380,9 @@ internal sealed class OpenGLSceneRendererRenderPass
             }
 
             OpenGLSceneRendererMaterialBinding.ResolveMaterialTextures(material, resourceManager);
-            OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0);
+            // The base colour multiplies the material's colour, so a material without a texture samples white.
+            OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0,
+                _renderer._whiteTexture);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);

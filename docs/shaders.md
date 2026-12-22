@@ -126,9 +126,12 @@ across it. For detail that should not stretch with the terrain's size, sample by
   compile in `#ifdef OVERCORE_VERTEX_STAGE` or `#ifdef OVERCORE_FRAGMENT_STAGE`.
 - `#version` and `main()` belong to the engine; leave them out. Avoid the names the engine's stages already use, such
   as `ApplyFog` or `FragPos`.
-- A material can set up to four textures. The standard lit shading already uses 16 fragment samplers, so a **lit**
-  shader that adds textures needs a GPU driver allowing more than 16 per stage. Desktop drivers on Windows and Linux
-  generally do; macOS does not, where only `#pragma unlit` shaders can add textures.
+- A material can set up to four textures. The standard lit shading already uses 16 fragment samplers, which is all
+  that some drivers allow per stage (macOS among them). There, a **lit** shader that adds textures takes its ambient
+  light and reflections from the nearest reflection probe alone, or the sky where there is none, without blending
+  between probes. Desktop drivers on Windows and Linux generally allow more, and blend as usual.
+- A material with no base-colour texture samples white there rather than black, so its colour is the one its factor
+  says. The other four maps keep a black fallback and are read only when the material has one.
 - Culling, physics, picking and lightmap baking use the mesh as authored. A `vertex()` that moves a mesh far outside
   its bounds can see it culled while still visible.
 - Custom shaders run on the OpenGL renderer, which the editor and built games use. The Veldrid backend ignores them.

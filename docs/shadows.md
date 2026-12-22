@@ -10,8 +10,8 @@
 > text against each other, the inspector's list kind, and the round-trip of every new serialized property. CI also
 > compiles every shader and links all ten programs with `glslang`, which is what caught the compile error in both
 > receivers that nothing else could (§7.1), and it draws the sun's shadow, a spot lamp's and a point lamp's on Mesa
-> (§8). Veldrid now has a matching
-> directional cascade and local point/spot depth/receiver paths, but has not been exercised in a graphics context.
+> (§8). Veldrid now has a matching directional cascade and local point/spot depth/receiver paths, but has not been
+> exercised in a graphics context.
 
 Before this layer Overcore lit everything as if nothing were ever in the way. `scene.frag` sums a directional term,
 up to four point lights and up to four spot lights over an albedo, and every surface it shades is lit through every
