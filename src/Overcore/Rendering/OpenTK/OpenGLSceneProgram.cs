@@ -167,11 +167,25 @@ internal sealed class OpenGLSceneProgram : IDisposable
     /// <summary>One cascade's four matrices, uploaded as one array. Shared, because it is per frame.</summary>
     private readonly float[] _shadowMatrixScratch = new float[OpenGLSceneRenderer.MaxShadowCascades * 16];
 
+    /// <summary>The stage files this program was built from, which a custom shader's variant is composed from.</summary>
+    private readonly string _vertexPath;
+    private readonly string _fragmentPath;
+
     public OpenGLSceneProgram(string vertexPath, string fragmentPath, string description)
+        : this(
+            ShaderProgram.FromFiles(vertexPath, fragmentPath)
+                ?? throw new InvalidOperationException(
+                    ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders.")),
+            vertexPath,
+            fragmentPath)
     {
-        _shader = ShaderProgram.FromFiles(vertexPath, fragmentPath)
-                 ?? throw new InvalidOperationException(
-                     ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders."));
+    }
+
+    private OpenGLSceneProgram(ShaderProgram shader, string vertexPath, string fragmentPath)
+    {
+        _shader = shader;
+        _vertexPath = vertexPath;
+        _fragmentPath = fragmentPath;
 
         _fog = new()
         {
@@ -319,6 +333,25 @@ internal sealed class OpenGLSceneProgram : IDisposable
         }
     }
 
+    /// <summary>
+    /// This program with a custom shader compiled into both stages. Throws when the result does not compile or link,
+    /// with the driver's log.
+    /// </summary>
+    public OpenGLSceneProgram Variant(CustomShaderSource custom)
+    {
+        ShaderProgram shader = new(
+            custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex),
+            custom.Compose(OpenGLCustomUniforms.ReadStage(_fragmentPath), ShaderStageKind.Fragment))
+        {
+            // An unlit variant drops the lighting uniforms, and every one of them would be reported as missing.
+            WarnOnMissingUniforms = false
+        };
+
+        return new OpenGLSceneProgram(shader, _vertexPath, _fragmentPath);
+    }
+
+    public int Handle => _shader.Handle;
+
     /// <summary>A uniform location in <em>this</em> program, which is why it is asked here and not anywhere else.</summary>
     public int Location(string name) => _shader.GetUniformLocation(name);
 
@@ -333,6 +366,9 @@ internal sealed class OpenGLSceneProgram : IDisposable
         GL.Uniform1(_material.Irradiance, (int)OpenGLSceneRenderer.IrradianceTextureUnit);
         GL.Uniform1(_material.PrefilteredEnvironment, (int)OpenGLSceneRenderer.PrefilteredTextureUnit);
         GL.Uniform1(_material.EmissiveTexture, 7);
+        // Named even in a frame without shadows: a shadow sampler left on unit 0 beside the diffuse sampler is a
+        // draw error, and a variant built in such a frame has never had it set.
+        GL.Uniform1(_shadow.Map, (int)OpenGLSceneRenderer.ShadowMapTextureUnit);
         GL.Uniform1(_material.HasEnvironment, hasEnvironment ? 1 : 0);
         GL.Uniform1(_material.EnvironmentMaxLod, environmentMaxLod);
         GL.Uniform1(_material.BrdfLut, (int)OpenGLSceneRenderer.BrdfLutTextureUnit);

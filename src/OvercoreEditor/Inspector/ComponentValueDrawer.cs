@@ -267,6 +267,7 @@ internal sealed class ComponentValueDrawer
                 {
                     string value;
                     if (String.Equals(attr.PayloadType, EditorConstants.DragDropPayloads.Sprite, StringComparison.Ordinal)
+                        || attr.PayloadType == EditorConstants.DragDropPayloads.Shader
                         || attr.PayloadType == Overcore.InputSystem.InputActionAsset.DragDropPayload)
                     {
                         string projectRoot = _editor.ProjectManager.CurrentProject?.RootPath ?? String.Empty;

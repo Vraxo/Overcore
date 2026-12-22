@@ -61,6 +61,13 @@ internal class OpenGLSceneRenderer : IDisposable
     internal readonly OpenGLSceneProgram _skinned;
     internal readonly int _boneTextureLocation;
 
+    /// <summary>The same two programs with a material's custom shader compiled into them.</summary>
+    internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticVariants;
+    internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _skinnedVariants;
+    internal readonly int _whiteTexture;
+    internal OpenGLSceneFrame? _frame;
+    internal long _frameNumber;
+
     internal OpenGLSceneRendererMeshData MeshData { get; }
     internal OpenGLSceneRendererRenderPass RenderPass { get; }
 
@@ -74,6 +81,9 @@ internal class OpenGLSceneRenderer : IDisposable
         _boneTextureLocation = _skinned.Location("uBoneTexture");
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
+        _staticVariants = new(source => new OpenGLSceneVariant(_static.Variant(source), source), errorFallback: true);
+        _skinnedVariants = new(source => new OpenGLSceneVariant(_skinned.Variant(source), source), errorFallback: true);
+        _whiteTexture = OpenGLCustomUniforms.CreateWhiteTexture();
 
         MeshData = new OpenGLSceneRendererMeshData(this);
         RenderPass = new OpenGLSceneRendererRenderPass(this);
@@ -146,6 +156,9 @@ internal class OpenGLSceneRenderer : IDisposable
     {
         _static.Dispose();
         _skinned.Dispose();
+        _staticVariants.Dispose();
+        _skinnedVariants.Dispose();
+        GL.DeleteTexture(_whiteTexture);
         _localShadowMatrixTexture.Dispose();
         GL.DeleteTexture(_brdfLutHandle);
     }

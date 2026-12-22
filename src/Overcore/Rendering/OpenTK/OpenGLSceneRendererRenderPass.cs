@@ -68,6 +68,20 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
         // itself; the alternative is uploading the view matrix into whatever the other program keeps at that index.
+        // A custom shader's variant is given the same ones the first time a material draws with it.
+        Vector3 eye = view.Inverted().Row3.Xyz;
+        _renderer._frame = new OpenGLSceneFrame(
+            ++_renderer._frameNumber,
+            view,
+            projection,
+            environment is not null,
+            environment?.SpecularMaxLod ?? 0f,
+            fog,
+            lit,
+            shadows,
+            new System.Numerics.Vector3(eye.X, eye.Y, eye.Z),
+            Time.ElapsedTime);
+
         _renderer._static.Use();
         _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
@@ -285,9 +299,34 @@ internal sealed class OpenGLSceneRendererRenderPass
         OpenGLSceneRendererUtilities.CheckGLError($"Draw '{go.Name}'");
     }
 
-    /// <summary>Uploads each submesh material and draws its index range in the appropriate alpha pass.</summary>
+    /// <summary>
+    /// The variant a material's custom shader draws with, or null for the pass's own program.
+    /// </summary>
+    private OpenGLSceneVariant? VariantFor(Material material, bool skinned) =>
+        CustomShaderLibrary.IsShaderPath(material.ShaderName)
+            ? (skinned ? _renderer._skinnedVariants : _renderer._staticVariants).Get(material.ShaderName)
+            : null;
+
+    /// <summary>Gives a variant what the pass's own program was given at the start of the frame.</summary>
+    private static void PrepareVariant(OpenGLSceneVariant variant, OpenGLSceneFrame frame, bool skinned)
+    {
+        variant.Program.UploadGlobals(frame.View, frame.Projection, frame.HasEnvironment, frame.EnvironmentMaxLod, frame.Fog);
+        variant.Program.UploadLights(frame.Lights, encodeBakeFlags: !skinned);
+        variant.Program.UploadLocalShadowData(frame.Shadows);
+        if (skinned)
+        {
+            GL.Uniform1(variant.BoneTexture, (int)OpenGLSceneRenderer.BoneTextureUnit);
+        }
+
+        variant.Frame = frame.Number;
+    }
+
+    /// <summary>
+    /// Uploads each submesh material and draws its index range in the appropriate alpha pass. The caller has
+    /// <paramref name="passProgram"/> bound, and finds it bound again afterwards.
+    /// </summary>
     internal void DrawBound(
-        OpenGLSceneProgram program,
+        OpenGLSceneProgram passProgram,
         GameObject go,
         MeshRenderer renderer,
         int vaoHandle,
@@ -300,6 +339,8 @@ internal sealed class OpenGLSceneRendererRenderPass
     {
         GL.BindVertexArray(vaoHandle);
         System.Numerics.Matrix4x4 model = go.Transform.GetModelMatrix();
+        bool skinned = ReferenceEquals(passProgram, _renderer._skinned);
+        OpenGLSceneProgram current = passProgram;
         foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
         {
             if (submeshOnly is { } requested && submesh != requested)
@@ -324,13 +365,27 @@ internal sealed class OpenGLSceneRendererRenderPass
                 GL.CullFace(CullFaceMode.Back);
             }
 
+            OpenGLSceneVariant? variant = VariantFor(material, skinned);
+            OpenGLSceneProgram program = variant?.Program ?? passProgram;
+            if (!ReferenceEquals(program, current))
+            {
+                program.Use();
+                current = program;
+            }
+
+            OpenGLSceneFrame frame = _renderer._frame!;
+            if (variant is not null && variant.Frame != frame.Number)
+            {
+                PrepareVariant(variant, frame, skinned);
+            }
+
             OpenGLSceneRendererMaterialBinding.ResolveMaterialTextures(material, resourceManager);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
-            if (ReferenceEquals(program, _renderer._static))
+            if (ReferenceEquals(passProgram, _renderer._static))
             {
                 bool hasLightmap = !string.IsNullOrWhiteSpace(renderer.LightmapTextureName) && resourceManager is not null;
                 ITexture? lightmap = hasLightmap
@@ -342,6 +397,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             GL.ActiveTexture(TextureUnit.Texture0);
 
             program.UploadMaterial(material, OpenGLSceneRendererUtilities.ToOpenTKMatrix(model));
+            variant?.Uniforms.Upload(material, resourceManager, frame.Time, frame.CameraPosition, _renderer._whiteTexture);
             System.Numerics.Vector3 localCenter = renderer.Mesh.GetSubmeshBoundsCenter(submesh);
             System.Numerics.Vector3 worldCenter = System.Numerics.Vector3.Transform(localCenter, go.Transform.GetModelMatrix());
             program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, worldCenter, _renderer._globalEnvironment, resourceManager));
@@ -350,6 +406,11 @@ internal sealed class OpenGLSceneRendererRenderPass
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
         }
+        if (!ReferenceEquals(current, passProgram))
+        {
+            passProgram.Use();
+        }
+
         GL.Enable(EnableCap.CullFace);
         GL.CullFace(CullFaceMode.Back);
         GL.BindVertexArray(0);

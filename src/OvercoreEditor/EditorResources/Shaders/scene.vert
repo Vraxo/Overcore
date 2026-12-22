@@ -23,8 +23,35 @@ out vec2 fsin_TexCoord;
 out vec2 fsin_RawTexCoord;
 out vec2 fsin_RawTexCoord1;
 
+// The modelled vertex as a custom shader sees it. A material with a custom shader is drawn by a copy of this stage
+// with OVERCORE_VERTEX defined and the shader's vertex() appended, which may move the vertex, bend its normal or
+// rewrite its texture coordinates and colour before anything below reads them.
+struct Vertex
+{
+    vec3 position;
+    vec3 normal;
+    vec2 uv;
+    vec2 uv2;
+    vec4 color;
+};
+
+#ifdef OVERCORE_VERTEX
+void vertex(inout Vertex v);
+#endif
+
 void main()
 {
+#ifdef OVERCORE_VERTEX
+    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor);
+    vertex(v);
+    // From here on the attribute names mean the vertex as vertex() left it.
+#define aPosition v.position
+#define aNormal v.normal
+#define aTexCoord v.uv
+#define aTexCoord1 v.uv2
+#define aColor v.color
+#endif
+
     FragPos = vec3(model * vec4(aPosition, 1.0));
     Normal = mat3(transpose(inverse(model))) * aNormal;
     
@@ -38,3 +65,11 @@ void main()
     fsin_RawTexCoord = aTexCoord;
     fsin_RawTexCoord1 = aTexCoord1;
 }
+
+#ifdef OVERCORE_VERTEX
+#undef aPosition
+#undef aNormal
+#undef aTexCoord
+#undef aTexCoord1
+#undef aColor
+#endif

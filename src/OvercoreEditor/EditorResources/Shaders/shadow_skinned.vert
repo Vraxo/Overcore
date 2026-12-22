@@ -33,6 +33,22 @@ out float fsin_VertexAlpha;
 // Three texels per bone, one per column of the joint matrix. RGBA32F so a column is exact.
 uniform sampler2D uBoneTexture;
 
+// The modelled vertex as a custom shader sees it. A material with a custom shader is drawn by a copy of this stage
+// with OVERCORE_VERTEX defined and the shader's vertex() appended, which may move the vertex, bend its normal or
+// rewrite its texture coordinates and colour before anything below reads them.
+struct Vertex
+{
+    vec3 position;
+    vec3 normal;
+    vec2 uv;
+    vec2 uv2;
+    vec4 color;
+};
+
+#ifdef OVERCORE_VERTEX
+void vertex(inout Vertex v);
+#endif
+
 // One bone's joint matrix, read from the palette.
 //
 // A texel holds a column. The fourth column of an affine matrix is always (0, 0, 0, 1), so only three are uploaded
@@ -73,6 +89,16 @@ void main()
 {
     vec3 skinnedPosition = vec3(vec4(aPosition, 1.0) * SkinMatrix());
 
+#ifdef OVERCORE_VERTEX
+    // The same posed vertex the colour pass hands to vertex(), so a shadow moves with whatever casts it.
+    Vertex v = Vertex(skinnedPosition, aNormal * mat3(SkinMatrix()), aTexCoord, aTexCoord1, aColor);
+    vertex(v);
+    skinnedPosition = v.position;
+#define aTexCoord v.uv
+#define aTexCoord1 v.uv2
+#define aColor v.color
+#endif
+
     gl_Position = lightViewProjection * model * vec4(skinnedPosition, 1.0);
     vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;
     vec2 tiledUv = baseUv * uTiling;
@@ -81,3 +107,9 @@ void main()
     fsin_TexCoord = vec2(c * tiledUv.x + s * tiledUv.y, -s * tiledUv.x + c * tiledUv.y) + uTextureOffset;
     fsin_VertexAlpha = aColor.a;
 }
+
+#ifdef OVERCORE_VERTEX
+#undef aTexCoord
+#undef aTexCoord1
+#undef aColor
+#endif

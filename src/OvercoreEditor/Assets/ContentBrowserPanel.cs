@@ -4,6 +4,7 @@ using Overcore.Audio;
 using Overcore.InputSystem;
 using Overcore.Core;
 using Overcore.Core.Logging;
+using Overcore.Rendering;
 using Overcore.Utils;
 using ImGuiNET;
 using System.Runtime.InteropServices;
@@ -110,6 +111,16 @@ public class ContentBrowserPanel : IDisposable
             _audioMixer.Create(path);
         }
         if (ImGui.MenuItem("Audio Mixer...")) _audioMixer.Show();
+        if (ImGui.MenuItem("Create Shader"))
+        {
+            try
+            {
+                string path = Path.Combine(_currentDirectory, "Shader" + CustomShaderLibrary.Extension);
+                for (int suffix = 1; File.Exists(path); suffix++) path = Path.Combine(_currentDirectory, $"Shader {suffix}" + CustomShaderLibrary.Extension);
+                File.WriteAllText(path, CustomShaderSource.Template);
+            }
+            catch (Exception exception) { Logger.Error($"[Shader] {exception.Message}"); }
+        }
         ImGui.Separator();
         var assetTypes = _editor.ScriptManager.AvailableScriptableObjectTypes;
         IReadOnlyList<ScriptableObjectCatalog.Entry> entries =
@@ -266,6 +277,7 @@ public class ContentBrowserPanel : IDisposable
         }
 
         if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase)) return InputActionAsset.DragDropPayload;
+        if (CustomShaderLibrary.IsShaderPath(path)) return EditorConstants.DragDropPayloads.Shader;
         if (path.EndsWith(AudioMixerAsset.Extension, StringComparison.OrdinalIgnoreCase)) return AudioMixerAsset.DragDropPayload;
         string ext = Path.GetExtension(path).ToLowerInvariant();
 

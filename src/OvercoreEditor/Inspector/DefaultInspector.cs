@@ -14,6 +14,7 @@ public sealed class DefaultInspector(Editor editor, EditorTextureManager texture
     private readonly EditorTextureManager _textures = textures;
     private readonly HistoryManager _history = history;
     private readonly PropertyDrawer _propertyDrawer = new PropertyDrawer(editor, textures, history);
+    private readonly ShaderParameterInspector _shaderParameters = new(textures, history);
 
     public bool Draw(Component component)
     {
@@ -60,6 +61,14 @@ public sealed class DefaultInspector(Editor editor, EditorTextureManager texture
         else if (component is MeshCollider meshCollider)
         {
             DrawMeshColliderControls(meshCollider);
+        }
+        else if (component is MeshRenderer meshRenderer && meshRenderer.GetMaterial(meshRenderer.MaterialSlot) is { } material)
+        {
+            dirty |= _shaderParameters.Draw(material);
+        }
+        else if (component is Overcore.Terrain.Terrain terrain)
+        {
+            dirty |= _shaderParameters.Draw(terrain.Material);
         }
         return dirty;
     }

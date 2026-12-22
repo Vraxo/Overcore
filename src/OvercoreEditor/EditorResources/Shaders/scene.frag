@@ -43,6 +43,32 @@ struct SpotLight {
 
 out vec4 FragColor;
 
+// What a fragment is made of before any light reaches it. It starts as the material describes it. A material with a
+// custom shader is drawn by a copy of this stage with OVERCORE_SURFACE defined and the shader's surface() appended,
+// which may change any of it; OVERCORE_UNLIT skips the lighting altogether.
+struct Surface
+{
+    // Where the fragment is and what the vertex stage handed it, to read.
+    vec3 position; // world space
+    vec2 uv;       // UV0, as authored or as vertex() left it
+    vec2 uv2;      // UV1
+    vec2 tiledUv;  // the base colour's UV, after the material's tiling, rotation and offset
+    vec4 color;    // vertex colour
+
+    // What it is made of, to change.
+    vec3 albedo;
+    float alpha;
+    vec3 emission;
+    vec3 normal;   // world space
+    float metallic;
+    float roughness;
+    float occlusion;
+};
+
+#ifdef OVERCORE_SURFACE
+void surface(inout Surface s);
+#endif
+
 
 // ---------------------------------------------------------------- shadows
 //
@@ -467,13 +493,72 @@ vec3 SurfaceNormal(vec3 geometricNormal, vec2 uv)
     return normalize(mat3(tangent, bitangent, normal) * mapNormal);
 }
 
+vec3 MaterialEmission()
+{
+    vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
+    vec3 emissiveSample = uHasEmissiveMap != 0
+        ? texture(uMaterial.emissiveMap, emissiveUv).rgb
+        : vec3(1.0);
+    return uEmissive * emissiveSample * uEmissiveStrength;
+}
+
+Surface MaterialSurface(vec4 base)
+{
+    Surface s;
+    s.position = FragPos;
+    s.uv = fsin_RawTexCoord;
+    s.uv2 = fsin_RawTexCoord1;
+    s.tiledUv = fsin_TexCoord;
+    s.color = fsin_Color;
+    s.albedo = base.rgb;
+    s.alpha = base.a;
+    s.emission = MaterialEmission();
+
+    s.metallic = clamp(uMetallicFactor, 0.0, 1.0);
+    s.roughness = clamp(uRoughnessFactor, 0.04, 1.0);
+    if (uHasMetallicRoughnessMap != 0)
+    {
+        vec2 metallicRoughnessUv = TransformMaterialUv(SelectMaterialUv(uMetallicRoughnessCoordinate), uMetallicRoughnessTiling, uMetallicRoughnessOffset, uMetallicRoughnessRotation);
+        vec4 mr = texture(uMaterial.metallicRoughness, metallicRoughnessUv);
+        s.roughness = clamp(s.roughness * mr.g, 0.04, 1.0);
+        s.metallic = clamp(s.metallic * mr.b, 0.0, 1.0);
+    }
+
+    vec3 geometricNormal = normalize(Normal);
+    if (uDoubleSided != 0 && !gl_FrontFacing)
+        geometricNormal = -geometricNormal;
+    vec2 normalUv = TransformMaterialUv(SelectMaterialUv(uNormalCoordinate), uNormalTiling, uNormalOffset, uNormalRotation);
+    s.normal = SurfaceNormal(geometricNormal, normalUv);
+
+    vec2 occlusionUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate), uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
+    float aoSample = uHasOcclusionMap != 0
+        ? texture(uMaterial.occlusionMap, occlusionUv).r
+        : 1.0;
+    s.occlusion = mix(1.0, aoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+    return s;
+}
+
 void main()
 {
     vec4 texel = texture(uMaterial.texture_diffuse, fsin_TexCoord);
     vec4 base = texel * fsin_Color * uBaseColorFactor;
 
+    // The surface as the material describes it. A custom surface() has the last word on every part of it, before the
+    // cutout, the lightmap and the lights see it.
+    Surface s = MaterialSurface(base);
+#ifdef OVERCORE_SURFACE
+    surface(s);
+    base = vec4(s.albedo, s.alpha);
+#endif
+
     if ((uAlphaMode == 1 || (uAlphaMode == 0 && uAlphaCutoff > 0.0)) && base.a < uAlphaCutoff)
         discard;
+
+#ifdef OVERCORE_UNLIT
+    // Unlit: the surface's colour and emission as they are, fogged. No lights, shadows, sky or lightmap.
+    FragColor = vec4(ApplyFog(base.rgb + s.emission), base.a);
+    return;
+#endif
 
     // Baked-only replaces realtime diffuse/direct lighting. Mixed mode adds the baked result and retains realtime
     // specular IBL plus lights explicitly marked realtime-only.
@@ -482,49 +567,23 @@ void main()
     if (uHasLightmap != 0)
     {
         vec3 bakedDiffuse = texture(uLightmap, fsin_RawTexCoord1).rgb;
-        vec2 bakedAoUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate),
-            uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
-        float bakedAoSample = uHasOcclusionMap != 0
-            ? texture(uMaterial.occlusionMap, bakedAoUv).r
-            : 1.0;
-        bakedDiffuse *= mix(1.0, bakedAoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+        bakedDiffuse *= clamp(s.occlusion, 0.0, 1.0);
         if (!mixedLightmap)
         {
-            vec2 bakedEmissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate),
-                uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
-            vec3 bakedEmissiveSample = uHasEmissiveMap != 0
-                ? texture(uMaterial.emissiveMap, bakedEmissiveUv).rgb
-                : vec3(1.0);
-            vec3 bakedEmission = uEmissive * bakedEmissiveSample * uEmissiveStrength;
+            vec3 bakedEmission = s.emission;
             FragColor = vec4(ApplyFog(base.rgb * bakedDiffuse + bakedEmission), base.a);
             return;
         }
         bakedContribution = base.rgb * bakedDiffuse;
     }
 
-    float metallic = clamp(uMetallicFactor, 0.0, 1.0);
-    float roughness = clamp(uRoughnessFactor, 0.04, 1.0);
-    if (uHasMetallicRoughnessMap != 0)
-    {
-        vec2 metallicRoughnessUv = TransformMaterialUv(SelectMaterialUv(uMetallicRoughnessCoordinate), uMetallicRoughnessTiling, uMetallicRoughnessOffset, uMetallicRoughnessRotation);
-        vec4 mr = texture(uMaterial.metallicRoughness, metallicRoughnessUv);
-        roughness = clamp(roughness * mr.g, 0.04, 1.0);
-        metallic = clamp(metallic * mr.b, 0.0, 1.0);
-    }
-
+    float metallic = clamp(s.metallic, 0.0, 1.0);
+    float roughness = clamp(s.roughness, 0.04, 1.0);
     vec3 albedo = base.rgb;
-    vec3 geometricNormal = normalize(Normal);
-    if (uDoubleSided != 0 && !gl_FrontFacing)
-        geometricNormal = -geometricNormal;
-    vec2 normalUv = TransformMaterialUv(SelectMaterialUv(uNormalCoordinate), uNormalTiling, uNormalOffset, uNormalRotation);
-    vec3 norm = SurfaceNormal(geometricNormal, normalUv);
+    vec3 norm = normalize(s.normal);
     vec3 viewDir = normalize(uViewPos - FragPos);
     float shadow = ShadowFactor(FragPos, norm);
-    vec2 occlusionUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate), uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
-    float aoSample = uHasOcclusionMap != 0
-        ? texture(uMaterial.occlusionMap, occlusionUv).r
-        : 1.0;
-    float ao = mix(1.0, aoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+    float ao = clamp(s.occlusion, 0.0, 1.0);
 
     // Diffuse irradiance and GGX specular prefilter maps are convolved once when the skybox is loaded. The BRDF LUT
     // supplies the view/roughness integration term for the specular split sum.
@@ -657,11 +716,7 @@ void main()
     if (uHasEnvironment == 0 && !uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0)
         result = mixedLightmap ? vec3(0.0) : albedo;
 
-    vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
-    vec3 emissiveSample = uHasEmissiveMap != 0
-        ? texture(uMaterial.emissiveMap, emissiveUv).rgb
-        : vec3(1.0);
-    result += uEmissive * emissiveSample * uEmissiveStrength;
+    result += s.emission;
     result += bakedContribution;
     FragColor = vec4(ApplyFog(result), base.a);
 }

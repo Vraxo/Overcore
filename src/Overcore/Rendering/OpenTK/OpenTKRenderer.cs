@@ -159,11 +159,14 @@ public class OpenTKRenderer : IRenderer, IDisposable
         ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights,
             viewCuller: culler);
 
+        _ = System.Numerics.Matrix4x4.Invert(mainCamera.GetViewMatrix(), out System.Numerics.Matrix4x4 eye);
         _shadowRenderer.Render(
             shadows,
             sceneObjects,
             _sceneRenderer.GetOrCreateBackendData,
-            _sceneRenderer.GetOrCreateSkinnedData);
+            _sceneRenderer.GetOrCreateSkinnedData,
+            _resourceManager,
+            eye.Translation);
 
         GL.Enable(EnableCap.FramebufferSrgb);
         _postProcessor.BeginFrame();
