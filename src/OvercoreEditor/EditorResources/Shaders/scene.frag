@@ -294,10 +294,12 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         if (int(info.x + 0.5) != type || int(info.y + 0.5) != lightIndex)
             continue;
 
+        vec4 parameters = uLocalShadowParameters[i];
+        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
         int face = 0;
         if (type == 0)
         {
-            vec3 direction = worldPos - lightPosition;
+            vec3 direction = offsetPosition - lightPosition;
             vec3 absoluteDirection = abs(direction);
             if (absoluteDirection.x >= absoluteDirection.y && absoluteDirection.x >= absoluteDirection.z)
                 face = direction.x >= 0.0 ? 0 : 1;
@@ -308,8 +310,13 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         }
 
         int layer = int(info.z + 0.5) + face;
-        vec4 parameters = uLocalShadowParameters[i];
-        vec3 biasedPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
+
+        // ShadowBias is a distance in world units, as it is for the sun. The light is the centre of each projection,
+        // so a point moved that far towards it lands on the same texel, only nearer.
+        float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
+        vec3 toLight = lightPosition - offsetPosition;
+        vec3 biasedPosition = offsetPosition
+            + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
         vec4 clip = LocalShadowMatrix(layer) * vec4(biasedPosition, 1.0);
         if (clip.w <= 0.0)
             return 1.0;
@@ -320,8 +327,6 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             projected.z < 0.0 || projected.z > 1.0 || storedDepth > 1.0)
             return 1.0;
 
-        float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
-        float bias = (parameters.y / max(lightRange, 0.01)) * max(slope, 0.2);
         vec3 coordinate = vec3(uv, float(layer));
         float visibility = 1.0;
         if (parameters.w > 0.5)
@@ -335,14 +340,14 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                 float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
                 float depth = texture(uLocalShadowMap,
                     coordinate + vec3(vec2(x, y) * texel, 0.0)).r;
-                sum += weight * step(storedDepth - bias, depth);
+                sum += weight * step(storedDepth, depth);
                 total += weight;
             }
             visibility = sum / total;
         }
         else
         {
-            visibility = step(storedDepth - bias, texture(uLocalShadowMap, coordinate).r);
+            visibility = step(storedDepth, texture(uLocalShadowMap, coordinate).r);
         }
         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
     }
@@ -623,9 +628,17 @@ void main()
         float primaryWeight = rawTotal > 1e-5 ? localTotal * primaryRaw / rawTotal : 0.0;
         float secondaryWeight = rawTotal > 1e-5 ? localTotal * secondaryRaw / rawTotal : 0.0;
         float globalWeight = uProbeBoxMin.w > 0.5 ? 1.0 - localTotal : 0.0;
+#ifdef OVERCORE_SINGLE_PROBE
+        // A custom shader's textures on a driver that stops at 16 samplers: one probe pair stands for all three. It is
+        // the primary slot, which holds the sky where no local probe covers the fragment, so a fragment outside a
+        // local probe's box keeps that probe's reflections instead of fading into the global ones.
+        float probeWeight = globalWeight + primaryWeight + secondaryWeight;
+        vec3 irradiance = texture(uIrradianceMap, norm).rgb * probeWeight;
+#else
         vec3 irradiance = texture(uGlobalIrradianceMap, norm).rgb * globalWeight
                         + texture(uIrradianceMap, norm).rgb * primaryWeight
                         + texture(uSecondaryIrradianceMap, norm).rgb * secondaryWeight;
+#endif
         vec3 reflection = reflect(-viewDir, norm);
         vec3 primaryReflection = reflection;
         vec3 secondaryReflection = reflection;
@@ -661,12 +674,17 @@ void main()
             if (boxDistance > 0.0)
                 secondaryReflection = normalize(FragPos + reflection * boxDistance - uSecondaryProbeCenter);
         }
+#ifdef OVERCORE_SINGLE_PROBE
+        vec3 prefiltered = textureLod(uPrefilteredEnvironment, primaryReflection,
+                                      roughness * uPrefilteredMaxLod).rgb * probeWeight;
+#else
         vec3 prefiltered = textureLod(uGlobalPrefilteredEnvironment, reflection,
                                       roughness * uGlobalPrefilteredMaxLod).rgb * globalWeight
                          + textureLod(uPrefilteredEnvironment, primaryReflection,
                                       roughness * uPrefilteredMaxLod).rgb * primaryWeight
                          + textureLod(uSecondaryPrefilteredEnvironment, secondaryReflection,
                                       roughness * uSecondaryPrefilteredMaxLod).rgb * secondaryWeight;
+#endif
         vec2 brdf = texture(uBrdfLut, vec2(max(dot(norm, viewDir), 0.0), roughness)).rg;
         vec3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y);
         if (!mixedLightmap)

@@ -243,6 +243,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         // The colour pass sets its own culling and viewport, so this restores the engine-wide state rather than a
         // remembered one: back faces out, framebuffer unbound.
         GL.CullFace(CullFaceMode.Back);
+        GL.Disable(EnableCap.PolygonOffsetFill);
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
     }
 
@@ -435,17 +436,22 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
     /// <summary>
     /// Culls the sliver of the mesh facing the light, which is the face the eye would call the back one — so the depth
-    /// map stores the surface the light actually fails to reach.
+    /// map stores the surface the light actually fails to reach. A two-sided caster keeps every face, the lit ones it
+    /// is compared against included, so it is pushed back by three texels' worth of its own depth slope instead: the
+    /// filter's reach and the map's rounding. Without that it stripes itself wherever a texel is large.
     /// </summary>
     private static void SetShadowFaceCulling(bool enabled)
     {
         if (!enabled)
         {
             GL.Disable(EnableCap.CullFace);
+            GL.Enable(EnableCap.PolygonOffsetFill);
+            GL.PolygonOffset(3f, 1f);
 
             return;
         }
 
+        GL.Disable(EnableCap.PolygonOffsetFill);
         GL.Enable(EnableCap.CullFace);
         GL.CullFace(CullFaceMode.Front);
     }

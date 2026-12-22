@@ -9,7 +9,8 @@
 > The tests pin what needs no GPU — splits, the fit, the caster rules, the frame's early returns, the receivers'
 > text against each other, the inspector's list kind, and the round-trip of every new serialized property. CI also
 > compiles every shader and links all ten programs with `glslang`, which is what caught the compile error in both
-> receivers that nothing else could (§7.1), and it draws one directional shadow on Mesa (§8). Veldrid now has a matching
+> receivers that nothing else could (§7.1), and it draws the sun's shadow, a spot lamp's and a point lamp's on Mesa
+> (§8). Veldrid now has a matching
 > directional cascade and local point/spot depth/receiver paths, but has not been exercised in a graphics context.
 
 Before this layer Overcore lit everything as if nothing were ever in the way. `scene.frag` sums a directional term,
@@ -421,11 +422,16 @@ Rasteriser state is deliberately the opposite of the colour pass in the two plac
   front face, so a lit surface compares against a depth that is already behind it. This is the single change that buys
   the most freedom in §6.1's bias, and it is why the bias can be as small as `0.02`.
 - **No MSAA, no blending.** Not applicable and not free.
-- **A polygon offset only if front-face culling is not enough.** It is a bigger hammer than bias and it produces
-  peter-panning at grazing angles, so it is the fallback rather than the first move.
+- **A polygon offset only where face culling cannot help.** It is a bigger hammer than bias and it produces
+  peter-panning at grazing angles, so it is the fallback rather than the first move — but `ShadowCastingMode.TwoSided`
+  is exactly the mode that turns face culling off for a caster (a foliage card or a double-sided wall has no back face
+  to cull to), and then the surface the light cannot reach is the same surface the receiver is, at the same depth.
+  That caster gets `glPolygonOffset(3, 1)`, three texels' worth of the fragment's own depth slope plus one unit of
+  quantisation, which is enough to clear the filter's reach and the fixed-point rounding. It is set and cleared with
+  the culling state so it never leaks into the colour pass or onto a one-sided caster drawn next.
 
-`ShadowCastingMode.TwoSided` is exactly the mode that turns face culling off for a caster — a foliage card or a
-double-sided wall has no back face to cull to.
+The offset is a NDC-depth offset applied by the rasteriser, so it is only meaningful because the depth stages write no
+`gl_FragDepth`: a fragment shader that did would take the offset out of the rasteriser's hands entirely.
 
 ### 5.5 Cutouts, and why the test lives on the material
 
@@ -474,6 +480,14 @@ bias  = min(bias, shadowBias * maxSlope)         // clamped, or a grazing floor 
 `shadowBias` is a distance in world units. The map stores depth as a fraction of each cascade's own range, so the
 receiver converts with the depth one world unit covers, read off the cascade's matrix; 2 cm then means 2 cm in the
 innermost cascade and in the outermost.
+
+The local point and spot maps store a perspective depth instead, which is not proportional to distance at all, so a bias
+subtracted from it is worth about half a metre at 5 m from a light of range 10 and nothing at all near the far plane.
+The local receiver therefore applies the same world-unit bias as the sun, and applies it to the *position*: after the
+normal offset it walks `ShadowBias * max(slope, 0.2)` world units towards the light, then projects, then compares
+unstored against stored depth with no bias left in depth space. Walking towards the light keeps the sample on the same
+texel for a point light, whose projection is centred on it; the cube face is chosen from the offset position for the
+same reason, so a fragment a few millimetres from a face boundary does not sample the neighbouring face.
 
 Unity's `shadowBias` is this constant, and the `tan(acos())` shape is what lets one number work on both a floor facing
 the sun and a wall catching it edge-on. The clamp matters: without it, a floor seen at a grazing angle flickers between
@@ -697,8 +711,11 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
   error in both receivers, and it passed the C# build, every CPU test, and a code review. The render tests then draw on
   Mesa's software rasteriser, and one checks that two cubes shade the floor on the side away from the sun. That is the
   test the sun's direction went without: while only the arithmetic was checked, every map was drawn from the far side.
-  What no green run proves is the rest of the picture — contact quality, cascade seams, double-sided casters, the local
-  lights. Those need an eye.
+  Since then three more pictures: a spot lamp's shadow at a cube's foot with the floor beside it unstriped, the same
+  for a point light, and a two-sided floor out in the fourth cascade where one texel is a long way in depth. Those
+  three are what the local bias and the polygon offset are for, and each failed on its own before its fix. What no
+  green run proves is the rest of the picture — contact quality, cascade seams, soft-filter shape, a two-sided caster
+  that should cast onto something else. Those need an eye.
 - **A shadow is not a shadow without a receiver.** An object with `ReceiveShadows` off casts but is not darkened, and so
   does everything else if the frame never uploads §6.5's uniforms — which is the shape this bug takes in practice.
   This is exactly right and is still worth naming, because "my caster casts nothing" usually means the *floor* is the
@@ -758,6 +775,8 @@ second is `glslang` agreeing the file is legal GLSL, and neither is a rendered f
 | ✔ The maps look along the sun's forward axis, as the lit pass does | that the shadow pass and the colour pass agree on where the sun is |
 | ✔ A caster in a nearer cascade is kept for the cascade it shadows | §5.2's culling in the light's view |
 | ✔ On a driver, a raised and a resting cube shade the floor away from the sun | direction, culling and bias together, in the picture |
+| ✔ On a driver, a spot lamp and a point lamp each shade the floor at the caster's foot, and neither stripes the floor around it | §6.1's world-unit bias in the local maps, which §8 lists as unproven until it was drawn |
+| ✔ On a driver, a two-sided floor 100 m out under a 20° sun is not darkened by itself | §5.4's polygon offset, where face culling cannot stand in for bias |
 | ✔ An explicit resolution overrides the light's; with none, the light's `ShadowResolution` decides | that the per-light setting is not inert |
 | ✔ A child of an inactive object casts nothing, and gets its shadow back when the parent re-activates | §5.2's `ActiveInHierarchy` rule |
 | ✔ `TwoSided` culls nothing; every other caster culls front faces | §5.4 |
