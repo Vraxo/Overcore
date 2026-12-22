@@ -43,7 +43,7 @@ internal sealed class OpenGLBoneTexture : IDisposable
     public TextureUnit TextureUnit { get; }
 
     /// <summary>The unit as GL's integer spelling, for a call that takes one.</summary>
-    public int UnitIndex => (int)TextureUnit;
+    public int UnitIndex => TextureUnit - TextureUnit.Texture0;
 
     public int Handle => _handle;
 

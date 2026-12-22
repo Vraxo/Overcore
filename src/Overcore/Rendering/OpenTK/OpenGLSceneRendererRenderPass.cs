@@ -95,7 +95,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         _renderer._skinned.UploadLocalShadowData(shadows);
 
         // The palette lives on its own unit, so it is named once for the program rather than per draw.
-        GL.Uniform1(_renderer._boneTextureLocation, (int)OpenGLSceneRenderer.BoneTextureUnit);
+        GL.Uniform1(_renderer._boneTextureLocation, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
 
         DrawSkinnedObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
         DrawTransparentObjects(objects, view, shadows, shadowTexture, cameraForward, resourceManager);
@@ -315,7 +315,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         variant.Program.UploadLocalShadowData(frame.Shadows);
         if (skinned)
         {
-            GL.Uniform1(variant.BoneTexture, (int)OpenGLSceneRenderer.BoneTextureUnit);
+            GL.Uniform1(variant.BoneTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
         }
 
         variant.Frame = frame.Number;

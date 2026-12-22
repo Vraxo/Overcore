@@ -379,10 +379,10 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
         program.Map = _map;
         GL.UniformMatrix4(program.LightMatrix, false, ref _lightMatrix);
-        GL.Uniform1(program.Diffuse, (int)DiffuseTextureUnit);
+        GL.Uniform1(program.Diffuse, OpenGLSceneRenderer.SamplerIndex(DiffuseTextureUnit));
         if (program.BoneTexture >= 0)
         {
-            GL.Uniform1(program.BoneTexture, (int)BoneTextureUnit);
+            GL.Uniform1(program.BoneTexture, OpenGLSceneRenderer.SamplerIndex(BoneTextureUnit));
         }
     }
 

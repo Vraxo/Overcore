@@ -363,19 +363,19 @@ internal sealed class OpenGLSceneProgram : IDisposable
         GL.Uniform1(_material.MetallicRoughnessTexture, 3);
         GL.Uniform1(_material.NormalTexture, 4);
         GL.Uniform1(_material.OcclusionTexture, 5);
-        GL.Uniform1(_material.Irradiance, (int)OpenGLSceneRenderer.IrradianceTextureUnit);
-        GL.Uniform1(_material.PrefilteredEnvironment, (int)OpenGLSceneRenderer.PrefilteredTextureUnit);
+        GL.Uniform1(_material.Irradiance, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.IrradianceTextureUnit));
+        GL.Uniform1(_material.PrefilteredEnvironment, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.PrefilteredTextureUnit));
         GL.Uniform1(_material.EmissiveTexture, 7);
         // Named even in a frame without shadows: a shadow sampler left on unit 0 beside the diffuse sampler is a
         // draw error, and a variant built in such a frame has never had it set.
-        GL.Uniform1(_shadow.Map, (int)OpenGLSceneRenderer.ShadowMapTextureUnit);
+        GL.Uniform1(_shadow.Map, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.ShadowMapTextureUnit));
         GL.Uniform1(_material.HasEnvironment, hasEnvironment ? 1 : 0);
         GL.Uniform1(_material.EnvironmentMaxLod, environmentMaxLod);
-        GL.Uniform1(_material.BrdfLut, (int)OpenGLSceneRenderer.BrdfLutTextureUnit);
-        GL.Uniform1(_material.GlobalIrradiance, (int)OpenGLSceneRenderer.GlobalIrradianceTextureUnit);
-        GL.Uniform1(_material.GlobalPrefilteredEnvironment, (int)OpenGLSceneRenderer.GlobalPrefilteredTextureUnit);
-        GL.Uniform1(_material.SecondaryIrradiance, (int)OpenGLSceneRenderer.SecondaryIrradianceTextureUnit);
-        GL.Uniform1(_material.SecondaryPrefilteredEnvironment, (int)OpenGLSceneRenderer.SecondaryPrefilteredTextureUnit);
+        GL.Uniform1(_material.BrdfLut, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BrdfLutTextureUnit));
+        GL.Uniform1(_material.GlobalIrradiance, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.GlobalIrradianceTextureUnit));
+        GL.Uniform1(_material.GlobalPrefilteredEnvironment, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.GlobalPrefilteredTextureUnit));
+        GL.Uniform1(_material.SecondaryIrradiance, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.SecondaryIrradianceTextureUnit));
+        GL.Uniform1(_material.SecondaryPrefilteredEnvironment, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.SecondaryPrefilteredTextureUnit));
         GL.UniformMatrix4(_matrices.View, false, ref view);
         GL.UniformMatrix4(_matrices.Projection, false, ref projection);
 
@@ -398,11 +398,11 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
     public void UploadLocalShadowData(ShadowFrame frame)
     {
-        GL.Uniform1(_localShadowMap, (int)OpenGLSceneRenderer.LocalShadowTextureUnit);
+        GL.Uniform1(_localShadowMap, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.LocalShadowTextureUnit));
 
         // The matrices live in a data texture, not in the fragment stage's default uniform block. The texture
         // itself is bound and uploaded once per frame by the renderer; both programs sample the same one.
-        GL.Uniform1(_localShadowMatrices, (int)OpenGLSceneRenderer.LocalShadowMatrixTextureUnit);
+        GL.Uniform1(_localShadowMatrices, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.LocalShadowMatrixTextureUnit));
 
         float resolution = Math.Max(1, frame.LocalResolution);
         GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, 4), 1f / resolution, resolution, 0f);
@@ -595,7 +595,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
         GL.ActiveTexture(OpenGLSceneRenderer.ShadowMapTextureUnit);
         GL.BindTexture(TextureTarget.Texture2DArray, mapTexture);
-        GL.Uniform1(_shadow.Map, (int)OpenGLSceneRenderer.ShadowMapTextureUnit);
+        GL.Uniform1(_shadow.Map, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.ShadowMapTextureUnit));
         GL.Uniform1(_shadow.Receive, 1);
 
         // The array is uploaded whole and in column-major order, which is what glUniformMatrix4fv expects and what

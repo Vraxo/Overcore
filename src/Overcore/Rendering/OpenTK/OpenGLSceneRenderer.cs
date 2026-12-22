@@ -44,6 +44,12 @@ internal class OpenGLSceneRenderer : IDisposable
     internal const TextureUnit GlobalPrefilteredTextureUnit = TextureUnit.Texture13;
     internal const TextureUnit SecondaryIrradianceTextureUnit = TextureUnit.Texture14;
     internal const TextureUnit SecondaryPrefilteredTextureUnit = TextureUnit.Texture15;
+
+    /// <summary>
+    /// What a sampler uniform takes for a unit: 8 for <c>TextureUnit.Texture8</c>. The enum's own value is
+    /// <c>GL_TEXTURE8</c> (0x84C8), which a driver may refuse for a sampler, leaving it on unit 0.
+    /// </summary>
+    internal static int SamplerIndex(TextureUnit unit) => unit - TextureUnit.Texture0;
     internal readonly int _brdfLutHandle;
     internal readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
     internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
