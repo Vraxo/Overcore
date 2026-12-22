@@ -36,6 +36,18 @@ public class SceneLoader
     }
 
     /// <summary>
+    /// Registers a factory only when the name is still free: built-in defaults that explicit
+    /// registrations and project scripts override by registering the same name afterwards.
+    /// </summary>
+    public void RegisterComponentFactoryIfAbsent(string typeName, Func<object, Component> factory)
+    {
+        if (!_componentFactories.ContainsKey(typeName))
+        {
+            _componentFactories[typeName] = factory;
+        }
+    }
+
+    /// <summary>
     /// Reads a prefab from a YAML string, optionally stamping every object that carries a file id with
     /// <paramref name="assetGuid"/>.
     /// </summary>

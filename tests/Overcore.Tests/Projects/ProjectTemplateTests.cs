@@ -1,4 +1,6 @@
 using AwesomeAssertions;
+using Overcore.Core;
+using Overcore.Networking;
 using Overcore.Projects;
 using Overcore.Serialization;
 using Xunit;
@@ -80,6 +82,21 @@ public sealed class ProjectTemplateTests : IDisposable
         yaml.Should().Contain("Name: Player").And.Contain("LootopiaIslandBuilder:")
             .And.Contain("LootopiaPlayerController:").And.Contain("LootopiaRiggedAvatar:")
             .And.Contain("ModelPath: Assets/ual-mannequin.glb");
+
+        // And the scene actually loads headlessly: the loader's built-in script factories
+        // instantiate the engine components by class name (what the web editor's and the
+        // standalone runtime's Play path rely on), with scene properties applied.
+        SceneLoader loader = new(null!);
+        ComponentDeserializer.RegisterFactories(loader, null!);
+        List<GameObject> objects = loader.LoadSceneFromYaml(yaml);
+
+        objects.Should().HaveCount(1);
+        GameObject player = objects[0];
+        player.GetComponent<LootopiaIslandBuilder>().Should().NotBeNull();
+        player.GetComponent<LootopiaPlayerController>().Should().NotBeNull();
+        LootopiaRiggedAvatar avatar = player.GetComponent<LootopiaRiggedAvatar>()!;
+        avatar.Should().NotBeNull();
+        avatar.ModelPath.Should().Be("Assets/ual-mannequin.glb");
 
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }

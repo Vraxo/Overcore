@@ -78,7 +78,59 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("AnimationPlayer", CreateAndPopulateComponent<AnimationPlayer>);
         sceneLoader.RegisterComponentFactory("Animator", CreateAndPopulateComponent<Animator>);
         sceneLoader.RegisterComponentFactory("SkinnedMesh", CreateAndPopulateComponent<SkinnedMesh>);
+
+        RegisterBuiltInScriptFactories(sceneLoader);
     }
+
+    // Every concrete Script type in the engine assembly, discovered once: scenes carry built-in
+    // script components by class name (the Lootopia kit, the AI layer), and hosts that load
+    // scenes without the native editor's own registration scan — the Engine-based web editor
+    // session and the standalone runtime — still need factories for them. Registered only
+    // where the name is free, so the explicit factories above and any project script of the
+    // same name keep winning.
+    private static readonly Type[] s_builtInScriptTypes = DiscoverBuiltInScriptTypes();
+
+    private static void RegisterBuiltInScriptFactories(SceneLoader sceneLoader)
+    {
+        foreach (Type type in s_builtInScriptTypes)
+        {
+            sceneLoader.RegisterComponentFactoryIfAbsent(
+                type.Name,
+                _ => (Component)Activator.CreateInstance(type)!);
+        }
+    }
+
+    private static Type[] DiscoverBuiltInScriptTypes()
+    {
+        try
+        {
+            return typeof(Script).Assembly.GetTypes()
+                .Where(IsBuiltInScriptType)
+                .ToArray();
+        }
+        catch (ReflectionTypeLoadException exception)
+        {
+            // A few types failed to load; register the ones that did rather than none at all.
+            Logger.Warning(
+                $"[ComponentDeserializer] Some engine types failed to load while scanning for built-in scripts: {exception.Message}");
+            return exception.Types
+                .OfType<Type>()
+                .Where(IsBuiltInScriptType)
+                .ToArray();
+        }
+        catch (Exception exception)
+        {
+            Logger.Error($"[ComponentDeserializer] Built-in script scan failed: {exception.Message}");
+            return [];
+        }
+    }
+
+    private static bool IsBuiltInScriptType(Type type) =>
+        typeof(Script).IsAssignableFrom(type)
+        && !type.IsAbstract
+        && !type.IsGenericType
+        && type != typeof(Script)
+        && type.GetConstructor(Type.EmptyTypes) is not null;
 
     private static MeshRenderer? CreateMeshRendererComponent(object properties, IResourceManager resourceManager)
     {
