@@ -113,7 +113,7 @@ public class GpuRenderTests
 
         List<GameObject> cubes =
         [
-            Cube(-6f, new Material(null, string.Empty) { BaseColorFactor = new Vector4(1f, 0f, 0f, 1f) }),
+            Cube(-6f, new Material(null, "White") { BaseColorFactor = new Vector4(1f, 0f, 0f, 1f) }),
             Cube(-4f, painted),
             Cube(-2f, defaulted), // after the painted one, so a value left behind in the program would show
             Cube(0f, lifted),
@@ -134,7 +134,8 @@ public class GpuRenderTests
             row.MeanRow(Green).Should().BeGreaterThan(row.MeanRow(Blue) + 10, "vertex() raised it");
             row.Count(Cyan).Should().BeGreaterThan(40, "surface() gives off cyan under the standard lighting");
             row.Count(Magenta).Should().BeGreaterThan(40, "a shader that does not compile draws magenta");
-            row.Count(Red).Should().BeGreaterThan(40, "a material with no texture shows its base colour");
+            row.Count(Red).Should().BeGreaterThan(40, "a material without a shader keeps the standard one");
+            session.GlErrors.Should().BeEmpty();
         }
 
         // --- a terrain with a custom shader, and the meadow ----------------------------------------------------
@@ -178,7 +179,7 @@ public class GpuRenderTests
             meadow.Count(Red).Should().BeGreaterThan(100, "the splat shader paints high ground red");
             meadow.Count(Leafy).Should().BeGreaterThan(1500, "grass and low ground are green");
             session.Errors.Should().NotBeEmpty().And.OnlyContain(error => error.Contains("broken.glsl"));
-            GL.GetError().Should().Be(ErrorCode.NoError);
+            session.GlErrors.Should().BeEmpty();
         }
     }
 
@@ -309,6 +310,8 @@ public class GpuRenderTests
 
         public List<string> Errors { get; } = [];
 
+        public List<string> GlErrors { get; } = [];
+
         public void Write(string path, string code)
         {
             string file = Path.Combine(_project, path);
@@ -318,9 +321,28 @@ public class GpuRenderTests
 
         public Frame Render(GameObject eye, List<GameObject> objects)
         {
+            // A debug build of the renderer prints the GL error of each draw, which also clears it.
+            TextWriter console = Console.Out;
+            using StringWriter printed = new();
+            Console.SetOut(printed);
+            try
+            {
 #pragma warning disable CS0612 // The renderer's frame entry point is marked obsolete and is what every host calls.
-            _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, null, objects, [_sun], null!, Width, Height, 1f);
+                _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, null, objects, [_sun], null!, Width, Height, 1f);
 #pragma warning restore CS0612
+            }
+            finally
+            {
+                Console.SetOut(console);
+            }
+
+            GlErrors.AddRange(printed.ToString()
+                .Split('\n', StringSplitOptions.TrimEntries)
+                .Where(line => line.Contains("[OpenGL Error]")));
+            for (ErrorCode error = GL.GetError(); error != ErrorCode.NoError; error = GL.GetError())
+            {
+                GlErrors.Add($"After the frame: {error}");
+            }
 
             byte[] pixels = new byte[Width * Height * 4];
             GL.BindTexture(TextureTarget.Texture2D, _renderer.GetSceneTextureHandle().ToInt32());
