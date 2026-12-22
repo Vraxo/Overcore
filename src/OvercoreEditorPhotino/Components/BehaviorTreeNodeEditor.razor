@@ -1,0 +1,504 @@
+@using Overcore.AI
+@* Recursive editor for one behavior-tree node: type/parameter editing by replacement (most
+   runtime node parameters are get-only, so an edit builds the replacement node and the parent
+   swaps it into its list), children + services on composites, decorators on every node. *@
+<div class="btree-node" style="margin-left:@(Depth * 18)px">
+    <div class="btree-row">
+        @if (Node is CustomTask)
+        {
+            <span class="dialog-hint">Custom (code-built only)</span>
+        }
+        else
+        {
+            <select class="dialog-input btree-type" value="@TypeNameOf(Node)" @onchange="ChangeType"
+                    title="Node type">
+                @foreach (string typeName in NodeTypeNames)
+                {
+                    <option value="@typeName">@typeName</option>
+                }
+            </select>
+        }
+        <input class="dialog-input btree-name" value="@(Node.Name ?? "")" placeholder="Name (optional)"
+               title="Node name" @onchange="ChangeName" />
+        @if (Index >= 0)
+        {
+            <button type="button" class="editor-button" title="Move up" @onclick="() => MoveUpRequested?.Invoke()">↑</button>
+            <button type="button" class="editor-button" title="Move down" @onclick="() => MoveDownRequested?.Invoke()">↓</button>
+            <button type="button" class="editor-button" title="Remove node" @onclick="() => RemoveRequested?.Invoke()">✕</button>
+        }
+    </div>
+
+    @switch (Node)
+    {
+        case WaitTask wait:
+            <div class="btree-row">
+                <label>Duration (s)</label>
+                <input type="number" step="any" min="0" class="dialog-input btree-num"
+                       value="@wait.Duration.ToString(CultureInfo.InvariantCulture)"
+                       @onchange="e => ReplaceNode(new WaitTask(ParseFloat(e)))" />
+            </div>
+            break;
+        case MoveToTask moveTo:
+            <div class="btree-row">
+                <label>Vector key</label>
+                <input class="dialog-input" value="@moveTo.VectorKey" placeholder="(none)"
+                       @onchange="e => ReplaceNode(new MoveToTask(vectorKey: NullIfEmpty(Text(e)), objectKey: moveTo.ObjectKey, acceptRadius: moveTo.AcceptRadius))" />
+                <label>Object key</label>
+                <input class="dialog-input" value="@moveTo.ObjectKey" placeholder="(none)"
+                       @onchange="e => ReplaceNode(new MoveToTask(vectorKey: moveTo.VectorKey, objectKey: NullIfEmpty(Text(e)), acceptRadius: moveTo.AcceptRadius))" />
+                <label>Accept radius</label>
+                <input type="number" step="any" min="0" class="dialog-input btree-num"
+                       value="@moveTo.AcceptRadius.ToString(CultureInfo.InvariantCulture)"
+                       @onchange="e => ReplaceNode(new MoveToTask(vectorKey: moveTo.VectorKey, objectKey: moveTo.ObjectKey, acceptRadius: ParseFloat(e)))" />
+            </div>
+            break;
+        case SetBoolTask setBool:
+            <div class="btree-row">
+                <label>Key</label>
+                <input class="dialog-input" value="@setBool.Key" @onchange="e => ReplaceNode(new SetBoolTask(NonEmpty(Text(e), setBool.Key), setBool.Value))" />
+                <label>Value</label>
+                <input type="checkbox" checked="@setBool.Value" @onchange="e => ReplaceNode(new SetBoolTask(setBool.Key, Truth(e)))" />
+            </div>
+            break;
+        case SetFloatTask setFloat:
+            <div class="btree-row">
+                <label>Key</label>
+                <input class="dialog-input" value="@setFloat.Key" @onchange="e => ReplaceNode(new SetFloatTask(NonEmpty(Text(e), setFloat.Key), setFloat.Value))" />
+                <label>Value</label>
+                <input type="number" step="any" class="dialog-input btree-num"
+                       value="@setFloat.Value.ToString(CultureInfo.InvariantCulture)"
+                       @onchange="e => ReplaceNode(new SetFloatTask(setFloat.Key, ParseFloat(e)))" />
+            </div>
+            break;
+        case SetIntTask setInt:
+            <div class="btree-row">
+                <label>Key</label>
+                <input class="dialog-input" value="@setInt.Key" @onchange="e => ReplaceNode(new SetIntTask(NonEmpty(Text(e), setInt.Key), setInt.Value))" />
+                <label>Value</label>
+                <input type="number" step="1" class="dialog-input btree-num"
+                       value="@setInt.Value.ToString(CultureInfo.InvariantCulture)"
+                       @onchange="e => ReplaceNode(new SetIntTask(setInt.Key, ParseInt(e)))" />
+            </div>
+            break;
+        case BTComposite composite:
+            <div class="btree-children">
+                @for (int i = 0; i < composite.Children.Count; i++)
+                {
+                    int idx = i;
+                    BTNode child = composite.Children[i];
+                    <BehaviorTreeNodeEditor Node="child" Depth="@(Depth + 1)" Index="@idx"
+                                             Replaced="newNode => ReplaceChild(idx, newNode)"
+                                             Changed="Changed"
+                                             MoveUpRequested="() => MoveChild(idx, -1)"
+                                             MoveDownRequested="() => MoveChild(idx, 1)"
+                                             RemoveRequested="() => RemoveChild(idx)" />
+                }
+                <div class="btree-row">
+                    <select class="dialog-input btree-type" @bind="_newChildType" title="New child type">
+                        @foreach (string typeName in NodeTypeNames)
+                        {
+                            <option value="@typeName">@typeName</option>
+                        }
+                    </select>
+                    <button type="button" class="editor-button" @onclick="() => AddChild(composite)">Add child</button>
+                </div>
+            </div>
+
+            <div class="btree-services">
+                <span class="dialog-hint">Services</span>
+                @for (int i = 0; i < composite.Services.Count; i++)
+                {
+                    int idx = i;
+                    BTService service = composite.Services[i];
+                    <div class="btree-row">
+                        @if (service is MoveTargetService moveTarget)
+                        {
+                            <span>MoveTarget</span>
+                            <label>Object key</label>
+                            <input class="dialog-input" value="@moveTarget.ObjectKey"
+                                   @onchange="e => ReplaceService(idx, new MoveTargetService(NonEmpty(Text(e), moveTarget.ObjectKey), moveTarget.VectorKey))" />
+                            <label>Vector key</label>
+                            <input class="dialog-input" value="@moveTarget.VectorKey"
+                                   @onchange="e => ReplaceService(idx, new MoveTargetService(moveTarget.ObjectKey, NonEmpty(Text(e), moveTarget.VectorKey)))" />
+                        }
+                        else
+                        {
+                            <span>Custom (code-built only)</span>
+                        }
+                        <button type="button" class="editor-button" title="Remove service" @onclick="() => RemoveService(idx)">✕</button>
+                    </div>
+                }
+                <button type="button" class="editor-button" @onclick="() => AddService(composite)">Add MoveTarget service</button>
+            </div>
+            break;
+        case CustomTask:
+            <p class="dialog-hint">Code-built delegate node. It ticks in code-built trees; a <code>.behavior</code> file cannot store it (save will fail loudly rather than drop it).</p>
+            break;
+        default:
+            <p class="dialog-hint">Unknown node type <code>@Node.GetType().Name</code> — not editable here, and not serializable to <code>.behavior</code>.</p>
+            break;
+    }
+
+    <div class="btree-decorators">
+        <span class="dialog-hint">Decorators</span>
+        @for (int i = 0; i < Node.Decorators.Count; i++)
+        {
+            int idx = i;
+            BTDecorator decorator = Node.Decorators[i];
+            <div class="btree-row">
+                <select class="dialog-input btree-type" value="@DecoratorTypeNameOf(decorator)" @onchange="e => ChangeDecoratorType(idx, e)">
+                    @foreach (string typeName in DecoratorTypeNames)
+                    {
+                        <option value="@typeName">@typeName</option>
+                    }
+                </select>
+                @switch (decorator)
+                {
+                    case BlackboardBoolDecorator boolDec:
+                        <label>Key</label>
+                        <input class="dialog-input" value="@boolDec.Key"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new BlackboardBoolDecorator(NonEmpty(Text(e), boolDec.Key), boolDec.Expected)))" />
+                        <label>Expected</label>
+                        <input type="checkbox" checked="@boolDec.Expected"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new BlackboardBoolDecorator(boolDec.Key, Truth(e))))" />
+                        break;
+                    case BlackboardCompareDecorator compare:
+                        <label>Key</label>
+                        <input class="dialog-input" value="@compare.Key"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new BlackboardCompareDecorator(NonEmpty(Text(e), compare.Key), compare.Op, compare.Value)))" />
+                        <select class="dialog-input btree-type" value="@compare.Op.ToString()" @onchange="e => ReplaceDecorator(idx, Like(decorator, new BlackboardCompareDecorator(compare.Key, ParseOp(e), compare.Value)))">
+                            @foreach (string op in Enum.GetNames<BTCompareOp>())
+                            {
+                                <option value="@op">@op</option>
+                            }
+                        </select>
+                        <input type="number" step="any" class="dialog-input btree-num"
+                               value="@compare.Value.ToString(CultureInfo.InvariantCulture)"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new BlackboardCompareDecorator(compare.Key, compare.Op, ParseFloat(e))))" />
+                        break;
+                    case InRangeDecorator inRange:
+                        <label>Object key</label>
+                        <input class="dialog-input" value="@inRange.ObjectKey"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new InRangeDecorator(NonEmpty(Text(e), inRange.ObjectKey), inRange.MaxDistance, inRange.MinDistance)))" />
+                        <label>Max</label>
+                        <input type="number" step="any" min="0" class="dialog-input btree-num"
+                               value="@inRange.MaxDistance.ToString(CultureInfo.InvariantCulture)"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new InRangeDecorator(inRange.ObjectKey, ParseFloat(e), inRange.MinDistance)))" />
+                        <label>Min</label>
+                        <input type="number" step="any" min="0" class="dialog-input btree-num"
+                               value="@inRange.MinDistance.ToString(CultureInfo.InvariantCulture)"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new InRangeDecorator(inRange.ObjectKey, inRange.MaxDistance, ParseFloat(e))))" />
+                        break;
+                    case CooldownDecorator cooldown:
+                        <label>Duration (s)</label>
+                        <input type="number" step="any" min="0" class="dialog-input btree-num"
+                               value="@cooldown.Duration.ToString(CultureInfo.InvariantCulture)"
+                               @onchange="e => ReplaceDecorator(idx, Like(decorator, new CooldownDecorator(ParseFloat(e))))" />
+                        break;
+                    default:
+                        <span>Custom (code-built only)</span>
+                        break;
+                }
+                <label title="Invert the evaluation">Invert</label>
+                <input type="checkbox" checked="@decorator.Invert"
+                       @onchange="e => ReplaceDecorator(idx, Like(decorator, DecoratorClone(decorator), invert: Truth(e)))" />
+                <label title="Abort this node when the condition goes false mid-run">Abort</label>
+                <input type="checkbox" checked="@decorator.AbortRunning"
+                       @onchange="e => ReplaceDecorator(idx, Like(decorator, DecoratorClone(decorator), abortRunning: Truth(e)))" />
+                <button type="button" class="editor-button" title="Remove decorator" @onclick="() => RemoveDecorator(idx)">✕</button>
+            </div>
+        }
+        <div class="btree-row">
+            <select class="dialog-input btree-type" @bind="_newDecoratorType" title="New decorator type">
+                @foreach (string typeName in DecoratorTypeNames)
+                {
+                    <option value="@typeName">@typeName</option>
+                }
+            </select>
+            <button type="button" class="editor-button" @onclick="AddDecorator">Add decorator</button>
+        </div>
+    </div>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public BTNode Node { get; set; } = null!;
+    [Parameter] public int Depth { get; set; }
+    [Parameter] public int Index { get; set; } = -1;
+    [Parameter] public Func<BTNode, Task>? Replaced { get; set; }
+    [Parameter] public Func<Task>? Changed { get; set; }
+    [Parameter] public Func<Task>? MoveUpRequested { get; set; }
+    [Parameter] public Func<Task>? MoveDownRequested { get; set; }
+    [Parameter] public Func<Task>? RemoveRequested { get; set; }
+
+    private string _newChildType = "Wait";
+    private string _newDecoratorType = "BlackboardBool";
+
+    private static readonly string[] NodeTypeNames = ["Sequence", "Selector", "Wait", "MoveTo", "SetBool", "SetFloat", "SetInt"];
+    private static readonly string[] DecoratorTypeNames = ["BlackboardBool", "CompareFloat", "InRange", "Cooldown"];
+
+    private async Task NotifyChanged()
+    {
+        if (Changed is not null)
+        {
+            await Changed();
+        }
+    }
+
+    private async Task ReplaceNode(BTNode fresh)
+    {
+        CopyConfigInto(fresh, Node);
+        if (Replaced is not null)
+        {
+            await Replaced(fresh);
+        }
+        else
+        {
+            await NotifyChanged();
+        }
+    }
+
+    private async Task ChangeType(ChangeEventArgs e)
+    {
+        string typeName = Text(e);
+        if (typeName == TypeNameOf(Node))
+        {
+            return;
+        }
+
+        // CreateNode already carried name/decorators/children over — swap directly, no second copy.
+        BTNode fresh = CreateNode(typeName, Node);
+        if (Replaced is not null)
+        {
+            await Replaced(fresh);
+        }
+        else
+        {
+            await NotifyChanged();
+        }
+    }
+
+    private async Task ChangeName(ChangeEventArgs e)
+    {
+        string text = Text(e);
+        Node.Name = text.Length == 0 ? null : text;
+        await NotifyChanged();
+    }
+
+    private async Task ReplaceChild(int index, BTNode newNode) => await ReplaceChildIn(Node as BTComposite, index, newNode);
+
+    private async Task ReplaceChildIn(BTComposite? composite, int index, BTNode newNode)
+    {
+        if (composite is not null && index >= 0 && index < composite.Children.Count)
+        {
+            composite.Children[index] = newNode;
+        }
+
+        await NotifyChanged();
+    }
+
+    private async Task MoveChild(int index, int delta)
+    {
+        if (Node is not BTComposite composite)
+        {
+            return;
+        }
+
+        int target = index + delta;
+        if (target < 0 || target >= composite.Children.Count)
+        {
+            return;
+        }
+
+        (composite.Children[index], composite.Children[target]) = (composite.Children[target], composite.Children[index]);
+        await NotifyChanged();
+    }
+
+    private async Task RemoveChild(int index)
+    {
+        if (Node is BTComposite composite && index >= 0 && index < composite.Children.Count)
+        {
+            composite.Children.RemoveAt(index);
+        }
+
+        await NotifyChanged();
+    }
+
+    private async Task AddChild(BTComposite composite)
+    {
+        composite.Children.Add(CreateNode(_newChildType, null));
+        await NotifyChanged();
+    }
+
+    private async Task AddService(BTComposite composite)
+    {
+        composite.Services.Add(new MoveTargetService("Target", "MoveDestination"));
+        await NotifyChanged();
+    }
+
+    private async Task ReplaceService(int index, BTService service)
+    {
+        if (Node is BTComposite composite && index >= 0 && index < composite.Services.Count)
+        {
+            composite.Services[index] = service;
+        }
+
+        await NotifyChanged();
+    }
+
+    private async Task RemoveService(int index)
+    {
+        if (Node is BTComposite composite && index >= 0 && index < composite.Services.Count)
+        {
+            composite.Services.RemoveAt(index);
+        }
+
+        await NotifyChanged();
+    }
+
+    private async Task AddDecorator()
+    {
+        Node.Decorators.Add(CreateDecorator(_newDecoratorType));
+        await NotifyChanged();
+    }
+
+    private async Task ChangeDecoratorType(int index, ChangeEventArgs e)
+    {
+        if (index < 0 || index >= Node.Decorators.Count)
+        {
+            return;
+        }
+
+        BTDecorator old = Node.Decorators[index];
+        string typeName = Text(e);
+        if (typeName != DecoratorTypeNameOf(old))
+        {
+            await ReplaceDecorator(index, Like(old, CreateDecorator(typeName)));
+        }
+    }
+
+    private async Task ReplaceDecorator(int index, BTDecorator decorator)
+    {
+        if (index >= 0 && index < Node.Decorators.Count)
+        {
+            Node.Decorators[index] = decorator;
+        }
+
+        await NotifyChanged();
+    }
+
+    private async Task RemoveDecorator(int index)
+    {
+        if (index >= 0 && index < Node.Decorators.Count)
+        {
+            Node.Decorators.RemoveAt(index);
+        }
+
+        await NotifyChanged();
+    }
+
+    private static string TypeNameOf(BTNode node) => node switch
+    {
+        BTSequence => "Sequence",
+        BTSelector => "Selector",
+        WaitTask => "Wait",
+        MoveToTask => "MoveTo",
+        SetBoolTask => "SetBool",
+        SetFloatTask => "SetFloat",
+        SetIntTask => "SetInt",
+        _ => node.GetType().Name,
+    };
+
+    private static string DecoratorTypeNameOf(BTDecorator decorator) => decorator switch
+    {
+        BlackboardBoolDecorator => "BlackboardBool",
+        BlackboardCompareDecorator => "CompareFloat",
+        InRangeDecorator => "InRange",
+        CooldownDecorator => "Cooldown",
+        _ => decorator.GetType().Name,
+    };
+
+    private static BTNode CreateNode(string typeName, BTNode? from)
+    {
+        BTNode node = typeName switch
+        {
+            "Sequence" => new BTSequence(),
+            "Selector" => new BTSelector(),
+            "Wait" => new WaitTask(0.25f),
+            "MoveTo" => new MoveToTask(vectorKey: "MoveDestination"),
+            "SetBool" => new SetBoolTask("Key", false),
+            "SetFloat" => new SetFloatTask("Key", 0f),
+            "SetInt" => new SetIntTask("Key", 0),
+            _ => new WaitTask(0.25f),
+        };
+        if (from is not null)
+        {
+            CopyConfigInto(node, from, carryChildren: true);
+        }
+
+        return node;
+    }
+
+    /// <summary>
+    /// Copies name/decorators from one node onto its replacement. A composite target also takes
+    /// the source's children/services when the source is a composite; converting a leaf into a
+    /// composite wraps the leaf as its only child (the natural "group this under a branch" move).
+    /// </summary>
+    private static void CopyConfigInto(BTNode target, BTNode source, bool carryChildren = false)
+    {
+        target.Name = source.Name;
+        target.Decorators.AddRange(source.Decorators);
+        if (target is BTComposite composite)
+        {
+            if (source is BTComposite sourceComposite)
+            {
+                composite.Children.AddRange(sourceComposite.Children);
+                composite.Services.AddRange(sourceComposite.Services);
+            }
+            else if (carryChildren)
+            {
+                composite.Children.Add(source);
+            }
+        }
+    }
+
+    private static BTDecorator CreateDecorator(string typeName) => typeName switch
+    {
+        "CompareFloat" => new BlackboardCompareDecorator("Key", BTCompareOp.Equal, 0f),
+        "InRange" => new InRangeDecorator("Target", 10f),
+        "Cooldown" => new CooldownDecorator(0.5f),
+        _ => new BlackboardBoolDecorator("Key", expected: true),
+    };
+
+    private static BTDecorator Like(BTDecorator from, BTDecorator fresh, bool? invert = null, bool? abortRunning = null)
+    {
+        fresh.Invert = invert ?? from.Invert;
+        fresh.AbortRunning = abortRunning ?? from.AbortRunning;
+        return fresh;
+    }
+
+    private static BTDecorator DecoratorClone(BTDecorator decorator) => decorator switch
+    {
+        BlackboardBoolDecorator b => new BlackboardBoolDecorator(b.Key, b.Expected),
+        BlackboardCompareDecorator c => new BlackboardCompareDecorator(c.Key, c.Op, c.Value),
+        InRangeDecorator r => new InRangeDecorator(r.ObjectKey, r.MaxDistance, r.MinDistance),
+        CooldownDecorator c => new CooldownDecorator(c.Duration),
+        _ => throw new InvalidOperationException($"Decorator type '{decorator.GetType().Name}' is not editable here."),
+    };
+
+    private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? string.Empty;
+
+    private static string NonEmpty(string text, string fallback) => string.IsNullOrWhiteSpace(text) ? fallback : text;
+
+    private static string? NullIfEmpty(string text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    private static bool Truth(ChangeEventArgs e) => e.Value is true || string.Equals(Text(e), "true", StringComparison.OrdinalIgnoreCase);
+
+    private static float ParseFloat(ChangeEventArgs e) =>
+        float.TryParse(Text(e), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 0f;
+
+    private static int ParseInt(ChangeEventArgs e) =>
+        int.TryParse(Text(e), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;
+
+    private static BTCompareOp ParseOp(ChangeEventArgs e) =>
+        Enum.TryParse<BTCompareOp>(Text(e), ignoreCase: true, out BTCompareOp op) ? op : BTCompareOp.Equal;
+}

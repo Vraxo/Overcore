@@ -437,7 +437,11 @@ public class NavMeshAgent : Component
             if (flatVel.LengthSquared() > 0.0025f)
             {
                 Vector3 forward = Vector3.Normalize(flatVel);
-                float targetYaw = MathF.Atan2(forward.X, forward.Z);
+                // Overcore faces -Z (Transform.Forward is -Z rotated by WorldRotation), so the
+                // yaw that turns Forward onto the velocity is atan2(-vx, -vz). Unity's
+                // atan2(vx, vz) under a -Z forward faces the agent backwards — perception
+                // cones, cameras and anything else reading Forward then look away from travel.
+                float targetYaw = MathF.Atan2(-forward.X, -forward.Z);
                 Quaternion desiredRot = Quaternion.CreateFromAxisAngle(Vector3.UnitY, targetYaw);
                 float maxTurnRad = AngularSpeed * (MathF.PI / 180f) * deltaTime;
                 Transform.WorldRotation = RotateTowardsQuaternion(Transform.WorldRotation, desiredRot, maxTurnRad);

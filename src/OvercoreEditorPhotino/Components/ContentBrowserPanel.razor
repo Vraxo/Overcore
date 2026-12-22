@@ -121,6 +121,10 @@
             <span>Input Debugger…</span>
         </button>
 
+        <button type="button" class="menu-item" role="menuitem" @onclick="CreateBehaviorTreeAsset">
+            <span>New Behavior Tree…</span>
+        </button>
+
         @* Data assets: one row per compiled ScriptableObject type, in Create-menu order. *@
         @if (Host.ScriptableObjectTypes.Count > 0)
         {
@@ -158,3 +162,6 @@
 
 <InputActionsDialog Visible="@_inputToolsOpen" AssetPath="@_inputAssetPath" InitialError="@_inputToolError"
                     OnClose="() => { _inputToolsOpen = false; _inputToolError = null; }" />
+
+<BehaviorTreeDialog Visible="@_behaviorTreeOpen" AssetPath="@_behaviorTreeAssetPath" InitialError="@_behaviorTreeError"
+                    OnClose="() => { _behaviorTreeOpen = false; _behaviorTreeError = null; }" />

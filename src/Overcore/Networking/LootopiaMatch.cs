@@ -581,6 +581,26 @@ public class LootopiaMatch : Script
         }
     }
 
+    /// <summary>
+    /// Applies local (offline) damage to the player — the bots' hits in Lootopia's offline mode
+    /// (<c>updateBots</c> subtracts shield-first and speaks "UNDER FIRE"). Shield absorbs first,
+    /// death finishes the match lost, exactly as the storm tick above; <paramref name="feedText"/>
+    /// is the feed line spoken after the damage lands.
+    /// </summary>
+    public void DamageLocalPlayer(float amount, string? feedText = null)
+    {
+        if (!Active || Finished || !Alive || amount <= 0f)
+        {
+            return;
+        }
+
+        ApplyLocalDamage(amount);
+        if (!string.IsNullOrEmpty(feedText))
+        {
+            Messaged?.Invoke(LootopiaEventKind.Damage, feedText);
+        }
+    }
+
     private void OnEliminationConfirmed(string victimName)
     {
         Elims++;

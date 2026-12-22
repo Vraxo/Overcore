@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Components.Routing;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
+using Overcore.AI;
 using Overcore.Components;
 using Overcore.InputSystem;
 using Overcore.Projects;
@@ -32,6 +33,9 @@ public partial class ContentBrowserPanel
     private bool _inputToolsOpen;
     private string? _inputAssetPath;
     private string? _inputToolError;
+    private bool _behaviorTreeOpen;
+    private string? _behaviorTreeAssetPath;
+    private string? _behaviorTreeError;
 
     // The context menu: open or not, where it was opened, the tile it was opened on, and the folder anything it
     // creates goes into.
@@ -276,6 +280,11 @@ public partial class ContentBrowserPanel
             _inputAssetPath = ToProjectRelative(entry.FullPath);
             _inputToolsOpen = true;
         }
+        else if (IsBehaviorTreeAsset(entry))
+        {
+            _behaviorTreeAssetPath = ToProjectRelative(entry.FullPath);
+            _behaviorTreeOpen = true;
+        }
         else if (IsAsset(entry))
         {
             // Opening a data asset takes the inspector with it: the scene selection gives way to it.
@@ -286,6 +295,34 @@ public partial class ContentBrowserPanel
 
     private static bool IsInputAsset(Entry entry) => !entry.IsDirectory
         && entry.Name.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsBehaviorTreeAsset(Entry entry) => !entry.IsDirectory
+        && entry.Name.EndsWith(BehaviorTreeAsset.Extension, StringComparison.OrdinalIgnoreCase);
+
+    private void CreateBehaviorTreeAsset()
+    {
+        string? folder = _menuDirectory ?? Host.ProjectRoot;
+        CloseMenu();
+        if (folder is null || Host.ProjectRoot is not { } root)
+        {
+            return;
+        }
+
+        try
+        {
+            string name = ProjectFileName.Available(folder, "BehaviorTree", BehaviorTreeAsset.Extension);
+            string path = Path.Combine(folder, name);
+            BehaviorTreeAsset.Create(path);
+            _behaviorTreeAssetPath = ToProjectRelative(path);
+            _behaviorTreeOpen = true;
+            Refresh();
+        }
+        catch (Exception exception)
+        {
+            _behaviorTreeError = exception.Message;
+            _behaviorTreeOpen = true;
+        }
+    }
 
     private void ShowInputTools()
     {
