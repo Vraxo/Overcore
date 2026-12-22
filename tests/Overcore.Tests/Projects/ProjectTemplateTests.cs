@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Core;
 using Overcore.Networking;
 using Overcore.Projects;
+using Overcore.Rendering;
 using Overcore.Serialization;
 using Xunit;
 
@@ -70,6 +71,11 @@ public sealed class ProjectTemplateTests : IDisposable
         File.Exists(Path.Combine(projectPath, "README.md")).Should().BeTrue();
         File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue();
         File.Exists(Path.Combine(projectPath, "Assets", "UAL-NOTICE.md")).Should().BeTrue();
+        CustomShaderSource grass = CustomShaderSource.Parse(
+            File.ReadAllText(Path.Combine(projectPath, "Shaders", "grass.glsl")));
+        grass.HasVertex.Should().BeTrue();
+        grass.HasSurface.Should().BeTrue();
+        grass.Unlit.Should().BeTrue();
 
         // The rig is an engine component now — the unified template ships no project script.
         File.Exists(Path.Combine(projectPath, "Scripts", "LootopiaRigPrototype.cs")).Should().BeFalse();

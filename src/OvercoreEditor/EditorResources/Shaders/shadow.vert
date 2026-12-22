@@ -6,6 +6,8 @@
 // lighting; this stage carries geometry and the minimum material data needed to keep cutout shadows aligned.
 
 layout (location = 0) in vec3 aPosition;
+// Read only by a custom vertex(), which may displace along the normal; otherwise the compiler drops it.
+layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec4 aColor;
 layout (location = 3) in vec2 aTexCoord;
 layout (location = 6) in vec2 aTexCoord1;
@@ -32,8 +34,34 @@ uniform int uTextureCoordinate;
 // inside it, which is why this stage needs no `view` and no `projection` of its own.
 uniform mat4 lightViewProjection;
 
+// The modelled vertex as a custom shader sees it. A material with a custom shader is drawn by a copy of this stage
+// with OVERCORE_VERTEX defined and the shader's vertex() appended, which may move the vertex, bend its normal or
+// rewrite its texture coordinates and colour before anything below reads them.
+struct Vertex
+{
+    vec3 position;
+    vec3 normal;
+    vec2 uv;
+    vec2 uv2;
+    vec4 color;
+};
+
+#ifdef OVERCORE_VERTEX
+void vertex(inout Vertex v);
+#endif
+
 void main()
 {
+#ifdef OVERCORE_VERTEX
+    // The same vertex() as the colour pass, so a shadow moves with whatever casts it.
+    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor);
+    vertex(v);
+#define aPosition v.position
+#define aTexCoord v.uv
+#define aTexCoord1 v.uv2
+#define aColor v.color
+#endif
+
     gl_Position = lightViewProjection * model * vec4(aPosition, 1.0);
     vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;
     vec2 tiledUv = baseUv * uTiling;
@@ -42,3 +70,10 @@ void main()
     fsin_TexCoord = vec2(c * tiledUv.x + s * tiledUv.y, -s * tiledUv.x + c * tiledUv.y) + uTextureOffset;
     fsin_VertexAlpha = aColor.a;
 }
+
+#ifdef OVERCORE_VERTEX
+#undef aPosition
+#undef aTexCoord
+#undef aTexCoord1
+#undef aColor
+#endif

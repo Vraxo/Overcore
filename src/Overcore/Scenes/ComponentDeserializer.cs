@@ -71,7 +71,7 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("NavMeshSurface", CreateAndPopulateComponent<NavMeshSurface>);
         sceneLoader.RegisterComponentFactory("NavMeshAgent", CreateAndPopulateComponent<NavMeshAgent>);
         sceneLoader.RegisterComponentFactory("NavMeshObstacle", CreateAndPopulateComponent<NavMeshObstacle>);
-        sceneLoader.RegisterComponentFactory("Terrain", CreateAndPopulateComponent<global::Overcore.Terrain.Terrain>);
+        sceneLoader.RegisterComponentFactory("Terrain", props => CreateTerrainComponent(props, resourceManager));
 
         // The animation layer: these carry references the deferred pass resolves (a clip/controller/avatar by
         // asset guid, a skeleton's bones by object id), so they load as ordinary generic components.
@@ -367,7 +367,62 @@ public static class ComponentDeserializer
         else if (!string.IsNullOrWhiteSpace(material.EmissiveTextureName))
             material.EmissiveTexture = resourceManager.GetTexture(material.EmissiveTextureName, TextureColorSpace.Srgb);
 
+        ReadCustomShader(material, matProps);
+
         return material;
+    }
+
+    /// <summary>
+    /// The shader a material names and the values it gives it. A value is a number, a boolean or a list of one to four
+    /// numbers, so a hand-written <c>tint: [1, 0.5, 0]</c> and <c>strength: 0.2</c> both load.
+    /// </summary>
+    private static void ReadCustomShader(Material material, IReadOnlyDictionary<object, object> matProps)
+    {
+        material.ShaderName = GetString(matProps, "Shader", string.Empty);
+
+        if (matProps.TryGetValue("ShaderParameters", out object? parameters)
+            && parameters is IDictionary<object, object> values)
+        {
+            foreach ((object key, object value) in values)
+            {
+                if (key is string name && ReadShaderValue(value) is { } components)
+                    material.ShaderParameters[name] = components;
+                else
+                    Logger.Warning($"[Serialization] Shader parameter '{key}' is not a number or a list of up to four.");
+            }
+        }
+
+        if (matProps.TryGetValue("ShaderTextures", out object? textures) && textures is IDictionary<object, object> names)
+        {
+            foreach ((object key, object value) in names)
+            {
+                if (key is string name && value is string texture)
+                    material.ShaderTextures[name] = texture;
+            }
+        }
+    }
+
+    private static float[]? ReadShaderValue(object value)
+    {
+        List<object> items = value as List<object> ?? [value];
+        if (items.Count is 0 or > 4)
+            return null;
+
+        float[] components = new float[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (items[i] is string text && bool.TryParse(text, out bool flag))
+                components[i] = flag ? 1f : 0f;
+            else if (items[i] is string number
+                     && float.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out float parsed))
+                components[i] = parsed;
+            else if (items[i] is IConvertible convertible and not string)
+                components[i] = convertible.ToSingle(CultureInfo.InvariantCulture);
+            else
+                return null;
+        }
+
+        return components;
     }
 
     private static Skybox? CreateSkyboxComponent(object properties, IResourceManager resourceManager)
@@ -385,6 +440,14 @@ public static class ComponentDeserializer
         if (!string.IsNullOrWhiteSpace(probe.Cubemap))
             probe.SetEnvironment(resourceManager.GetSkybox(probe.Cubemap)?.CubeMapTexture);
         return probe;
+    }
+
+    private static global::Overcore.Terrain.Terrain CreateTerrainComponent(object properties, IResourceManager resourceManager)
+    {
+        global::Overcore.Terrain.Terrain terrain = CreateAndPopulateComponent<global::Overcore.Terrain.Terrain>(properties);
+        if (properties is Dictionary<object, object> props && props.ContainsKey("Material"))
+            terrain.Material = CreateMaterialFromProperties(props, resourceManager);
+        return terrain;
     }
 
     public static T CreateAndPopulateComponent<T>(object properties) where T : Component, new()

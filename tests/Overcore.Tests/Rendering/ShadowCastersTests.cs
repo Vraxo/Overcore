@@ -269,6 +269,31 @@ public class ShadowCastersTests
     }
 
     [Fact]
+    public void ACasterNearerThanASliceIsStillDrawnForTheShadowItDropsIntoIt()
+    {
+        // Camera and sun both look straight down from 12 up. The floor is in the second cascade and a box above it is
+        // only in the first, but the box's shadow falls on that floor.
+        System.Numerics.Quaternion down = System.Numerics.Quaternion.CreateFromAxisAngle(
+            System.Numerics.Vector3.UnitX,
+            -MathF.PI / 2f);
+        GameObject cameraObject = new("camera");
+        cameraObject.Transform.Position = new System.Numerics.Vector3(0f, 12f, 0f);
+        cameraObject.Transform.Rotation = down;
+        Camera camera = cameraObject.AddComponent(new Camera());
+        GameObject lightObject = new("sun");
+        lightObject.Transform.Rotation = down;
+        lightObject.AddComponent(new Light { Type = LightType.Directional, Shadows = ShadowType.Hard });
+        ShadowFrame frame = ShadowFrame.Build([cameraObject, lightObject], camera, 16f / 9f);
+        GameObject box = Renderer("box");
+
+        box.Transform.Position = new System.Numerics.Vector3(0f, 3f, 0f);
+        ShadowCasters.IsVisibleToCascade(box, 1, frame).Should().BeTrue();
+
+        box.Transform.Position = new System.Numerics.Vector3(0f, -25f, 0f);
+        ShadowCasters.IsVisibleToCascade(box, 1, frame).Should().BeFalse("it is under everything the slice holds");
+    }
+
+    [Fact]
     public void CascadeCullingKeepsOverlappingBoundsAndRejectsDistantBounds()
     {
         GameObject cameraObject = new("camera");

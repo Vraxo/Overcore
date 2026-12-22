@@ -66,7 +66,7 @@ internal sealed class TerrainChunkManager
                 {
                     Mesh = chunk.Mesh,
                     MeshName = string.Empty,
-                    Material = new Material(null, "White"),
+                    Material = _terrain._material,
                     CastShadows = _terrain._castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off
                 });
                 if (_terrain._generateCollider)
@@ -145,6 +145,7 @@ internal sealed class TerrainChunkManager
 
             if (chunk.GetComponent<MeshRenderer>() is { } renderer)
             {
+                renderer.Material = _terrain._material;
                 renderer.CastShadows = _terrain._castShadows ? ShadowCastingMode.On : ShadowCastingMode.Off;
             }
         }

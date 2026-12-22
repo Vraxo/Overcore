@@ -194,7 +194,10 @@ internal static class SceneRendererShaders
                         projected.z < 0.0 || projected.z > 1.0)
                         return 1.0;
                     float slope = min(tan(acos(clamp(nDotL, 0.0, 1.0))), 6.0);
-                    float bias = ShadowParameters.z * max(slope, 0.2);
+                    // The bias is in world units; the matrix's depth row is the depth one unit towards the light covers.
+                    float depthPerUnit = length(vec3(ShadowMatrices[cascade][0][2], ShadowMatrices[cascade][1][2],
+                        ShadowMatrices[cascade][2][2]));
+                    float bias = ShadowParameters.z * max(slope, 0.2) * depthPerUnit;
                     vec3 coord = vec3(uv, float(cascade));
                     if (ShadowFilter.y <= 0.0)
                         return step(projected.z - bias, texture(sampler2DArray(ShadowTexture, ShadowSampler), coord).r);
@@ -220,25 +223,28 @@ internal static class SceneRendererShaders
                         vec4 info = LocalShadowInfo[i];
                         if (int(info.x + 0.5) != type || int(info.y + 0.5) != lightIndex) continue;
                         vec4 parameters = LocalShadowParameters[i];
+                        vec3 offsetPosition = worldPosition + normal * parameters.z * lightRange * LocalShadowMeta.y;
                         int face = 0;
                         if (type == 0)
                         {
-                            vec3 d = worldPosition - lightPosition;
+                            vec3 d = offsetPosition - lightPosition;
                             vec3 a = abs(d);
                             if (a.x >= a.y && a.x >= a.z) face = d.x >= 0.0 ? 0 : 1;
                             else if (a.y >= a.x && a.y >= a.z) face = d.y >= 0.0 ? 2 : 3;
                             else face = d.z >= 0.0 ? 4 : 5;
                         }
                         int layer = int(info.z + 0.5) + face;
-                        vec3 biasedPosition = worldPosition + normal * parameters.z * lightRange * LocalShadowMeta.y;
+                        // The bias is in world units: a point moved towards the light lands on the same texel, nearer.
+                        float slope = min(tan(acos(clamp(nDotL, 0.0, 1.0))), 6.0);
+                        vec3 toLight = lightPosition - offsetPosition;
+                        vec3 biasedPosition = offsetPosition
+                            + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
                         vec4 clip = LocalShadowMatrices[layer] * vec4(biasedPosition, 1.0);
                         if (clip.w <= 0.0) return 1.0;
                         vec3 projected = clip.xyz / clip.w;
                         vec2 uv = projected.xy * 0.5 + 0.5;
                         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
                             projected.z < 0.0 || projected.z > 1.0) return 1.0;
-                        float slope = min(tan(acos(clamp(nDotL, 0.0, 1.0))), 6.0);
-                        float bias = (parameters.y / max(lightRange, 0.01)) * max(slope, 0.2);
                         vec3 coord = vec3(uv, float(layer));
                         float visibility = 1.0;
                         if (parameters.w > 0.5)
@@ -251,7 +257,7 @@ internal static class SceneRendererShaders
                                     float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
                                     float stored = texture(sampler2DArray(LocalShadowTexture, LocalShadowSampler),
                                         coord + vec3(vec2(x, y) * LocalShadowMeta.y, 0.0)).r;
-                                    sum += weight * step(projected.z - bias, stored);
+                                    sum += weight * step(projected.z, stored);
                                     total += weight;
                                 }
                             visibility = sum / total;
@@ -259,7 +265,7 @@ internal static class SceneRendererShaders
                         else
                         {
                             float stored = texture(sampler2DArray(LocalShadowTexture, LocalShadowSampler), coord).r;
-                            visibility = step(projected.z - bias, stored);
+                            visibility = step(projected.z, stored);
                         }
                         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
                     }

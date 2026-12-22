@@ -20,4 +20,9 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Overcore/Overcore.csproj" />
   </ItemGroup>
+
+  <!-- The engine's shaders, which the render tests load. The editor project owns them and copies them the same way. -->
+  <ItemGroup>
+    <Content Include="../../src/OvercoreEditor/EditorResources/Shaders/*" Link="EditorResources/Shaders/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

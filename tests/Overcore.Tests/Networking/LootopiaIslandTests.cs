@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
+using Overcore.Utils;
 using System.Numerics;
 using Xunit;
 
@@ -71,6 +72,56 @@ public class LootopiaIslandTests
         }
 
         FindDescendant(hud, "Minimap")!.GetComponent<Minimap>().Should().NotBeNull();
+    }
+
+    [Fact]
+    public void Builder_GrowsAMeadowWhenTheProjectHasTheGrassShader()
+    {
+        string root = Directory.CreateTempSubdirectory().FullName;
+        string? previous = ProjectFiles.ProjectRoot;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "Shaders"));
+            File.WriteAllText(Path.Combine(root, "Shaders", "grass.glsl"), "#pragma unlit\n");
+            ProjectFiles.ProjectRoot = root;
+
+            GameObject player = new("Player");
+            player.Transform.Position = new Vector3(3f, 0f, 4f);
+            LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
+            Scene scene = new("Test.scene", [player]);
+            builder.Start();
+            builder.Update(1f / 60f);
+
+            GameObject meadow = FindDescendant(FindRoot(scene, "Island")!, "Meadow")!;
+            List<MeshRenderer> patches =
+                [.. meadow.Transform.Children.Select(child => child.GameObject.GetComponent<MeshRenderer>()!)];
+            patches.Count.Should().BeGreaterThan(1);
+            patches.Should().OnlyContain(patch => patch.CastShadows == ShadowCastingMode.Off
+                && patch.Material.ShaderName == builder.GrassShader
+                && patch.Material.DoubleSided);
+            // The grass is told where the player is, to part around them.
+            patches[0].Material.ShaderParameters["playerPosition"].Should().Equal(3f, 0f, 4f);
+        }
+        finally
+        {
+            ProjectFiles.ProjectRoot = previous;
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Grass_KeepsEachTuftsRootInTheSecondUvSetAndItsHeightInTheFirst()
+    {
+        IReadOnlyList<Mesh> patches = LootopiaGrass.Build(7, spot => spot.X > 0f);
+        List<Vertex> vertices = [.. patches.SelectMany(patch => patch.Vertices)];
+
+        vertices.Should().NotBeEmpty();
+        vertices.Should().OnlyContain(vertex => vertex.TexCoord1.X <= 0f, "nothing grows where it is blocked");
+        vertices.Should().OnlyContain(vertex => vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f);
+        // A tuft is five blades of five vertices, all carrying the one root.
+        vertices.Take(25).Select(vertex => vertex.TexCoord1).Distinct().Should().HaveCount(1);
+        LootopiaGrass.Build(7, spot => spot.X > 0f).SelectMany(patch => patch.Vertices).Count()
+            .Should().Be(vertices.Count, "the same seed grows the same meadow");
     }
 
     [Fact]

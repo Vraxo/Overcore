@@ -72,7 +72,7 @@ public class Light : Component
     public float ShadowStrength { get; set; } = 1f;
 
     /// <summary>
-    /// Constant depth bias, in light-space units, before the slope term. Too little is acne; too much detaches a
+    /// Depth bias in world units along the light, before the slope term. Too little is acne; too much detaches a
     /// shadow from the feet of the thing casting it.
     /// </summary>
     [Range(0f, 0.2f, 0.001f)]

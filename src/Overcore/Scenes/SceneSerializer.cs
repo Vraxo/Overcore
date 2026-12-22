@@ -208,6 +208,9 @@ public class SceneSerializer
 
                 ParticleSystem particleSystem => SerializeParticleSystem(particleSystem, prefabLocalIds),
 
+                // Its material is written as one block, the way a MeshRenderer writes one.
+                global::Overcore.Terrain.Terrain terrain => SerializeTerrain(terrain, prefabLocalIds),
+
                 // All other components can be serialized generically using reflection.
                 _ => SerializeComponentProperties(component, prefabLocalIds)
             };
@@ -308,6 +311,26 @@ public class SceneSerializer
         return data;
     }
 
+    /// <summary>
+    /// A terrain's own settings, then its material. The inspector's material fields are views of that block and are
+    /// not written a second time.
+    /// </summary>
+    private static Dictionary<string, object> SerializeTerrain(
+        global::Overcore.Terrain.Terrain terrain,
+        IReadOnlyDictionary<GameObject, int>? prefabLocalIds)
+    {
+        Dictionary<string, object> data = SerializeComponentProperties(terrain, prefabLocalIds);
+        foreach (string view in global::Overcore.Terrain.Terrain.MaterialViewNames)
+            data.Remove(view);
+
+        // An untouched material says only that it is white, and is left out like any other default.
+        Dictionary<string, object> material = SerializeMaterial(terrain.Material);
+        if (material.Count > 1 || terrain.Material.TextureName != "White")
+            data["Material"] = material;
+
+        return data;
+    }
+
     private static Dictionary<string, object> SerializeMeshRenderer(MeshRenderer mr)
     {
         Dictionary<string, object> meshRendererData = new() { ["Mesh"] = mr.MeshName };
@@ -401,7 +424,24 @@ public class SceneSerializer
         if (material.AlphaCutoff > 0f || material.AlphaMode == MaterialAlphaMode.Mask)
             data["AlphaCutoff"] = material.AlphaCutoff;
 
+        AddCustomShader(data, material);
+
         return data;
+    }
+
+    /// <summary>A material's custom shader and the values it gives it, in name order so a save is stable.</summary>
+    internal static void AddCustomShader(Dictionary<string, object> data, Material material)
+    {
+        if (!string.IsNullOrWhiteSpace(material.ShaderName))
+            data["Shader"] = material.ShaderName;
+        if (material.ShaderParameters.Count > 0)
+            data["ShaderParameters"] = material.ShaderParameters
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .ToDictionary(pair => pair.Key, pair => pair.Value.Length == 1 ? (object)pair.Value[0] : pair.Value);
+        if (material.ShaderTextures.Count > 0)
+            data["ShaderTextures"] = material.ShaderTextures
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                .ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 
     private static void AddEncodedImage(Dictionary<string, object> data, string key, byte[]? image)

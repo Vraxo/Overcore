@@ -346,6 +346,14 @@ public class MeshRenderer : Component, IDisposable
         set { if (ActiveMaterial is not null) ActiveMaterial.OcclusionStrength = value; }
     }
 
+    /// <summary>A custom shader (<c>.glsl</c>) for this material; empty draws with the standard shading.</summary>
+    [DragDropTarget("ASSET_PATH_SHADER")]
+    public string ShaderName
+    {
+        get => ActiveMaterial?.ShaderName ?? string.Empty;
+        set { if (ActiveMaterial is not null) ActiveMaterial.ShaderName = value ?? string.Empty; }
+    }
+
     [HideInInspector]
     public object? BackendData { get; set; }
 

@@ -119,9 +119,36 @@ public class Material
     [Range(1f, 128f, 1f)]
     public float Shininess { get; set; } = 32.0f;
 
+    /// <summary>
+    /// The project-relative path of a custom shader (<c>.glsl</c>) that moves this material's vertices or decides its
+    /// surface. Empty draws with the standard shading. See <c>docs/shaders.md</c>.
+    /// </summary>
+    [DragDropTarget("ASSET_PATH_SHADER")]
+    public string ShaderName { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Values for the shader's uniforms, by name, one to four components each. A uniform with no entry keeps the
+    /// default the shader declares.
+    /// </summary>
+    public Dictionary<string, float[]> ShaderParameters { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>Texture asset names for the shader's <c>sampler2D</c> uniforms, by uniform name.</summary>
+    public Dictionary<string, string> ShaderTextures { get; } = new(StringComparer.Ordinal);
+
     public Material(ITexture? texture, string textureName)
     {
         Texture = texture;
         TextureName = textureName;
     }
+
+    public void SetShaderParameter(string name, float value) => ShaderParameters[name] = [value];
+
+    public void SetShaderParameter(string name, Vector2 value) => ShaderParameters[name] = [value.X, value.Y];
+
+    public void SetShaderParameter(string name, Vector3 value) => ShaderParameters[name] = [value.X, value.Y, value.Z];
+
+    public void SetShaderParameter(string name, Vector4 value) =>
+        ShaderParameters[name] = [value.X, value.Y, value.Z, value.W];
+
+    public void SetShaderTexture(string name, string textureName) => ShaderTextures[name] = textureName;
 }

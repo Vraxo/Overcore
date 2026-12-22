@@ -17,7 +17,8 @@ namespace Overcore.Rendering.OpenTK;
 /// <remarks>
 /// <para>
 /// Two programs, for the same reason the colour pass has two: a static vertex must not pay for a bone fetch it never
-/// uses, and a shader assembled by <c>#define</c> substitution is a shader nobody can read in the repository.
+/// uses, and the two are separate files a reader can open. A material whose custom shader moves vertices draws its
+/// depth with a variant of them, so its shadow moves with it.
 /// </para>
 /// <para>
 /// No MSAA, no blending, no colour, and front faces culled. Rendering back faces into the depth map moves every
@@ -40,29 +41,62 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     /// </summary>
     private const TextureUnit DiffuseTextureUnit = TextureUnit.Texture0;
 
-    private readonly ShaderProgram _static;
-    private readonly ShaderProgram _skinned;
+    // Each pair on one line: the CI shader check is matched against the pairs the renderers name.
+    private static readonly (string Vertex, string Fragment) StaticStages = ("Shaders/shadow.vert", "Shaders/shadow.frag");
+    private static readonly (string Vertex, string Fragment) SkinnedStages = ("Shaders/shadow_skinned.vert", "Shaders/shadow.frag");
 
-    private readonly int _staticModel;
-    private readonly int _staticLightMatrix;
-    private readonly int _skinnedModel;
-    private readonly int _skinnedLightMatrix;
-    private readonly int _skinnedBoneTexture;
+    /// <summary>One depth program and where it keeps its uniforms.</summary>
+    private sealed class DepthProgram : IDisposable
+    {
+        public DepthProgram(ShaderProgram shader, bool skinned)
+        {
+            Shader = shader;
+            Model = shader.GetUniformLocation("model");
+            LightMatrix = shader.GetUniformLocation("lightViewProjection");
+            BoneTexture = skinned ? shader.GetUniformLocation("uBoneTexture") : -1;
+            Tiling = shader.GetUniformLocation("uTiling");
+            TextureOffset = shader.GetUniformLocation("uTextureOffset");
+            TextureRotation = shader.GetUniformLocation("uTextureRotation");
+            TextureCoordinate = shader.GetUniformLocation("uTextureCoordinate");
+            Diffuse = shader.GetUniformLocation("uDiffuse");
+            AlphaCutoff = shader.GetUniformLocation("uAlphaCutoff");
+            BaseColorAlpha = shader.GetUniformLocation("uBaseColorAlpha");
+        }
 
-    private readonly int _staticTiling;
-    private readonly int _staticTextureOffset;
-    private readonly int _staticTextureRotation;
-    private readonly int _staticTextureCoordinate;
-    private readonly int _staticDiffuse;
-    private readonly int _staticAlphaCutoff;
-    private readonly int _staticBaseColorAlpha;
-    private readonly int _skinnedTiling;
-    private readonly int _skinnedTextureOffset;
-    private readonly int _skinnedTextureRotation;
-    private readonly int _skinnedTextureCoordinate;
-    private readonly int _skinnedDiffuse;
-    private readonly int _skinnedAlphaCutoff;
-    private readonly int _skinnedBaseColorAlpha;
+        public ShaderProgram Shader { get; }
+        public int Model { get; }
+        public int LightMatrix { get; }
+        public int BoneTexture { get; }
+        public int Tiling { get; }
+        public int TextureOffset { get; }
+        public int TextureRotation { get; }
+        public int TextureCoordinate { get; }
+        public int Diffuse { get; }
+        public int AlphaCutoff { get; }
+        public int BaseColorAlpha { get; }
+
+        /// <summary>A custom shader's own uniforms, in a variant.</summary>
+        public OpenGLCustomUniforms? Custom { get; init; }
+
+        /// <summary>The depth map this program was last given the light's matrix for.</summary>
+        public long Map { get; set; } = -1;
+
+        public void Dispose() => Shader.Dispose();
+    }
+
+    private readonly DepthProgram _static;
+    private readonly DepthProgram _skinned;
+    private readonly OpenGLShaderVariantCache<DepthProgram> _staticVariants;
+    private readonly OpenGLShaderVariantCache<DepthProgram> _skinnedVariants;
+    private readonly int _whiteTexture;
+
+    // What the map being drawn, and the frame around it, hand to whichever program draws next.
+    private long _map;
+    private Matrix4 _lightMatrix;
+    private DepthProgram? _current;
+    private IResourceManager? _resources;
+    private Vector3 _cameraPosition;
+    private float _time;
 
     private ShadowDepthTarget? _target;
     private ShadowDepthTarget? _localTarget;
@@ -70,36 +104,25 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
     public OpenGLShadowRenderer()
     {
-        _static = ShaderProgram.FromFiles("Shaders/shadow.vert", "Shaders/shadow.frag")
-                  ?? throw new InvalidOperationException(
-                      ShaderProgram.DescribeLoadFailure("Failed to load the shadow depth shaders."));
+        _static = new DepthProgram(
+            ShaderProgram.FromFiles(StaticStages.Vertex, StaticStages.Fragment)
+                ?? throw new InvalidOperationException(
+                    ShaderProgram.DescribeLoadFailure("Failed to load the shadow depth shaders.")),
+            skinned: false);
 
         // The same vertex stage with the palette applied, so a character's shadow walks when the character does. A
         // caster that is not skinned here stands in the light waving its arms while its shadow stands still.
-        _skinned = ShaderProgram.FromFiles("Shaders/shadow_skinned.vert", "Shaders/shadow.frag")
-                   ?? throw new InvalidOperationException(
-                       ShaderProgram.DescribeLoadFailure("Failed to load the skinned shadow depth shaders."));
+        _skinned = new DepthProgram(
+            ShaderProgram.FromFiles(SkinnedStages.Vertex, SkinnedStages.Fragment)
+                ?? throw new InvalidOperationException(
+                    ShaderProgram.DescribeLoadFailure("Failed to load the skinned shadow depth shaders.")),
+            skinned: true);
 
-        _staticModel = _static.GetUniformLocation("model");
-        _staticLightMatrix = _static.GetUniformLocation("lightViewProjection");
-        _skinnedModel = _skinned.GetUniformLocation("model");
-        _skinnedLightMatrix = _skinned.GetUniformLocation("lightViewProjection");
-        _skinnedBoneTexture = _skinned.GetUniformLocation("uBoneTexture");
-
-        _staticTiling = _static.GetUniformLocation("uTiling");
-        _staticTextureOffset = _static.GetUniformLocation("uTextureOffset");
-        _staticTextureRotation = _static.GetUniformLocation("uTextureRotation");
-        _staticTextureCoordinate = _static.GetUniformLocation("uTextureCoordinate");
-        _staticDiffuse = _static.GetUniformLocation("uDiffuse");
-        _staticAlphaCutoff = _static.GetUniformLocation("uAlphaCutoff");
-        _staticBaseColorAlpha = _static.GetUniformLocation("uBaseColorAlpha");
-        _skinnedTiling = _skinned.GetUniformLocation("uTiling");
-        _skinnedTextureOffset = _skinned.GetUniformLocation("uTextureOffset");
-        _skinnedTextureRotation = _skinned.GetUniformLocation("uTextureRotation");
-        _skinnedTextureCoordinate = _skinned.GetUniformLocation("uTextureCoordinate");
-        _skinnedDiffuse = _skinned.GetUniformLocation("uDiffuse");
-        _skinnedAlphaCutoff = _skinned.GetUniformLocation("uAlphaCutoff");
-        _skinnedBaseColorAlpha = _skinned.GetUniformLocation("uBaseColorAlpha");
+        // No magenta here: a shader that fails to compile casts the unmoved mesh's shadow, and the colour pass is
+        // where the failure shows.
+        _staticVariants = new(source => BuildVariant(source, StaticStages, skinned: false), errorFallback: false);
+        _skinnedVariants = new(source => BuildVariant(source, SkinnedStages, skinned: true), errorFallback: false);
+        _whiteTexture = OpenGLCustomUniforms.CreateWhiteTexture();
     }
 
     /// <summary>The texture the receiver samples, or zero when nothing has been rendered.</summary>
@@ -117,17 +140,25 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     /// <param name="gameObjects">The scene's objects; the caster list is filtered from them.</param>
     /// <param name="rendererData">A renderer's backend data, created on demand.</param>
     /// <param name="skinnedData">A skinned renderer's backend data, created on demand.</param>
+    /// <param name="resources">Resolves the textures a custom <c>vertex()</c> samples.</param>
+    /// <param name="cameraPosition">The eye, so a camera-relative <c>vertex()</c> moves the shadow as it moves the mesh.</param>
     public void Render(
         ShadowFrame frame,
         IEnumerable<GameObject> gameObjects,
         Func<MeshRenderer, OpenGLMeshRendererData> rendererData,
-        Func<MeshRenderer, Skeleton, OpenGLSkinnedMeshData> skinnedData)
+        Func<MeshRenderer, Skeleton, OpenGLSkinnedMeshData> skinnedData,
+        IResourceManager? resources = null,
+        Vector3 cameraPosition = default)
     {
         ArgumentNullException.ThrowIfNull(frame);
         ArgumentNullException.ThrowIfNull(gameObjects);
 
         if (!frame.Enabled || (frame.Cascades.Count == 0 && frame.LocalLights.Count == 0))
             return;
+
+        _resources = resources;
+        _cameraPosition = cameraPosition;
+        _time = Time.ElapsedTime;
 
         if (frame.Cascades.Count > 0)
             EnsureTarget(frame.Resolution, frame.Cascades.Count);
@@ -182,13 +213,9 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             _target!.BindLayer(layer);
             _target.Clear();
 
-            Matrix4 lightMatrix = ToOpenTKMatrix(fit.LightViewProjection);
+            BeginMap(ToOpenTKMatrix(fit.LightViewProjection));
 
             GL.CullFace(CullFaceMode.Front);
-
-            _static.Use();
-            GL.UniformMatrix4(_staticLightMatrix, false, ref lightMatrix);
-            GL.Uniform1(_staticDiffuse, (int)DiffuseTextureUnit);
 
             DrawStatic(casters, layer, frame, frame.Light, rendererData);
 
@@ -196,11 +223,6 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             // skinned pass reasons about its own casters. Without this a two-sided caster drawn last leaves culling
             // off for every character in the scene.
             SetShadowFaceCulling(true);
-
-            _skinned.Use();
-            GL.UniformMatrix4(_skinnedLightMatrix, false, ref lightMatrix);
-            GL.Uniform1(_skinnedBoneTexture, (int)BoneTextureUnit);
-            GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
 
             DrawSkinned(casters, layer, frame, frame.Light, skinnedData);
         }
@@ -211,23 +233,17 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             int layer = light.FirstLayer + face;
             _localTarget!.BindLayer(layer);
             _localTarget.Clear();
-            Matrix4 lightMatrix = ToOpenTKMatrix(light.ViewProjections[face]);
+            BeginMap(ToOpenTKMatrix(light.ViewProjections[face]));
             GL.CullFace(CullFaceMode.Front);
-            _static.Use();
-            GL.UniformMatrix4(_staticLightMatrix, false, ref lightMatrix);
-            GL.Uniform1(_staticDiffuse, (int)DiffuseTextureUnit);
             DrawStatic(casters, null, frame, light.Light, rendererData);
             SetShadowFaceCulling(true);
-            _skinned.Use();
-            GL.UniformMatrix4(_skinnedLightMatrix, false, ref lightMatrix);
-            GL.Uniform1(_skinnedBoneTexture, (int)BoneTextureUnit);
-            GL.Uniform1(_skinnedDiffuse, (int)DiffuseTextureUnit);
             DrawSkinned(casters, null, frame, light.Light, skinnedData);
         }
 
         // The colour pass sets its own culling and viewport, so this restores the engine-wide state rather than a
         // remembered one: back faces out, framebuffer unbound.
         GL.CullFace(CullFaceMode.Back);
+        GL.Disable(EnableCap.PolygonOffsetFill);
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
     }
 
@@ -263,21 +279,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
             OpenGLMeshRendererData data = rendererData(renderer);
             data.UpdateBlendShapes(gameObject.GetComponent<SkinnedMesh>());
-            Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
-
-            GL.UniformMatrix4(_staticModel, false, ref model);
-            GL.BindVertexArray(data.VaoHandle);
-            foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
-            {
-                Material material = renderer.GetMaterial(submesh.MaterialIndex);
-                if (material.AlphaMode == MaterialAlphaMode.Blend)
-                    continue;
-
-                SetShadowFaceCulling(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject));
-                UploadMaterial(material, _staticTiling, _staticTextureOffset, _staticTextureRotation, _staticTextureCoordinate, _staticAlphaCutoff, _staticBaseColorAlpha);
-                IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
-                GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
-            }
+            DrawSubmeshes(gameObject, renderer, data.VaoHandle, _static, _staticVariants);
         }
 
         GL.BindVertexArray(0);
@@ -315,24 +317,92 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             data.UpdatePalette(skeleton, gameObject.Transform.GetModelMatrix());
             data.BoneTexture.Bind();
 
-            Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
-
-            GL.UniformMatrix4(_skinnedModel, false, ref model);
-            GL.BindVertexArray(data.VaoHandle);
-            foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
-            {
-                Material material = renderer.GetMaterial(submesh.MaterialIndex);
-                if (material.AlphaMode == MaterialAlphaMode.Blend)
-                    continue;
-
-                SetShadowFaceCulling(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject));
-                UploadMaterial(material, _skinnedTiling, _skinnedTextureOffset, _skinnedTextureRotation, _skinnedTextureCoordinate, _skinnedAlphaCutoff, _skinnedBaseColorAlpha);
-                IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
-                GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
-            }
+            DrawSubmeshes(gameObject, renderer, data.VaoHandle, _skinned, _skinnedVariants);
         }
 
         GL.BindVertexArray(0);
+    }
+
+    /// <summary>Draws a caster's opaque and cutout submeshes, each with its material's program.</summary>
+    private void DrawSubmeshes(
+        GameObject gameObject,
+        MeshRenderer renderer,
+        int vaoHandle,
+        DepthProgram basis,
+        OpenGLShaderVariantCache<DepthProgram> variants)
+    {
+        Matrix4 model = ToOpenTKMatrix(gameObject.Transform.GetModelMatrix());
+        GL.BindVertexArray(vaoHandle);
+
+        foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+        {
+            Material material = renderer.GetMaterial(submesh.MaterialIndex);
+            if (material.AlphaMode == MaterialAlphaMode.Blend)
+                continue;
+
+            DepthProgram program = CustomShaderLibrary.IsShaderPath(material.ShaderName)
+                ? variants.Get(material.ShaderName) ?? basis
+                : basis;
+            Use(program);
+
+            SetShadowFaceCulling(!material.DoubleSided && ShadowCasters.CullsFrontFaces(gameObject));
+            GL.UniformMatrix4(program.Model, false, ref model);
+            UploadMaterial(material, program);
+            program.Custom?.Upload(material, _resources, _time, _cameraPosition, _whiteTexture);
+
+            IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+            GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+        }
+    }
+
+    /// <summary>A new depth map: every program needs its light matrix before it next draws.</summary>
+    private void BeginMap(Matrix4 lightMatrix)
+    {
+        _map++;
+        _lightMatrix = lightMatrix;
+        _current = null;
+    }
+
+    private void Use(DepthProgram program)
+    {
+        if (ReferenceEquals(program, _current))
+        {
+            return;
+        }
+
+        program.Shader.Use();
+        _current = program;
+
+        if (program.Map == _map)
+        {
+            return;
+        }
+
+        program.Map = _map;
+        GL.UniformMatrix4(program.LightMatrix, false, ref _lightMatrix);
+        GL.Uniform1(program.Diffuse, OpenGLSceneRenderer.SamplerIndex(DiffuseTextureUnit));
+        if (program.BoneTexture >= 0)
+        {
+            GL.Uniform1(program.BoneTexture, OpenGLSceneRenderer.SamplerIndex(BoneTextureUnit));
+        }
+    }
+
+    private static DepthProgram? BuildVariant(CustomShaderSource source, (string Vertex, string Fragment) stages, bool skinned)
+    {
+        // Only a shader that moves vertices changes a depth map; surface() does not run in this pass.
+        if (!source.HasVertex)
+        {
+            return null;
+        }
+
+        ShaderProgram shader = new(
+            source.Compose(OpenGLCustomUniforms.ReadStage(stages.Vertex), ShaderStageKind.Vertex),
+            OpenGLCustomUniforms.ReadStage(stages.Fragment))
+        {
+            WarnOnMissingUniforms = false
+        };
+
+        return new DepthProgram(shader, skinned) { Custom = new OpenGLCustomUniforms(shader.Handle, source) };
     }
 
     /// <summary>
@@ -344,7 +414,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     /// nothing bound, OpenGL returns (0, 0, 0, 1): alpha 1, so the test passes and the caster is opaque, which is the
     /// right answer for a material with no texture.
     /// </remarks>
-    private static void UploadMaterial(Material material, int tilingLocation, int textureOffsetLocation, int textureRotationLocation, int textureCoordinateLocation, int cutoffLocation, int baseColorAlphaLocation)
+    private static void UploadMaterial(Material material, DepthProgram program)
     {
         if (material.Texture is OpenTKTexture texture)
         {
@@ -356,31 +426,32 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             GL.BindTexture(TextureTarget.Texture2D, 0);
         }
 
-        GL.Uniform2(
-            tilingLocation,
-            material.TextureTiling.X,
-            material.TextureTiling.Y);
-
-        GL.Uniform2(textureOffsetLocation, material.TextureOffset.X, material.TextureOffset.Y);
-        GL.Uniform1(textureRotationLocation, material.TextureRotation);
-        GL.Uniform1(textureCoordinateLocation, material.TextureCoordinate);
-        GL.Uniform1(cutoffLocation, material.AlphaCutoff);
-        GL.Uniform1(baseColorAlphaLocation, material.BaseColorFactor.W);
+        GL.Uniform2(program.Tiling, material.TextureTiling.X, material.TextureTiling.Y);
+        GL.Uniform2(program.TextureOffset, material.TextureOffset.X, material.TextureOffset.Y);
+        GL.Uniform1(program.TextureRotation, material.TextureRotation);
+        GL.Uniform1(program.TextureCoordinate, material.TextureCoordinate);
+        GL.Uniform1(program.AlphaCutoff, material.AlphaCutoff);
+        GL.Uniform1(program.BaseColorAlpha, material.BaseColorFactor.W);
     }
 
     /// <summary>
     /// Culls the sliver of the mesh facing the light, which is the face the eye would call the back one — so the depth
-    /// map stores the surface the light actually fails to reach.
+    /// map stores the surface the light actually fails to reach. A two-sided caster keeps every face, the lit ones it
+    /// is compared against included, so it is pushed back by three texels' worth of its own depth slope instead: the
+    /// filter's reach and the map's rounding. Without that it stripes itself wherever a texel is large.
     /// </summary>
     private static void SetShadowFaceCulling(bool enabled)
     {
         if (!enabled)
         {
             GL.Disable(EnableCap.CullFace);
+            GL.Enable(EnableCap.PolygonOffsetFill);
+            GL.PolygonOffset(3f, 1f);
 
             return;
         }
 
+        GL.Disable(EnableCap.PolygonOffsetFill);
         GL.Enable(EnableCap.CullFace);
         GL.CullFace(CullFaceMode.Front);
     }
@@ -425,6 +496,9 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
         _static.Dispose();
         _skinned.Dispose();
+        _staticVariants.Dispose();
+        _skinnedVariants.Dispose();
+        GL.DeleteTexture(_whiteTexture);
         _target?.Dispose();
         _localTarget?.Dispose();
         _disposed = true;

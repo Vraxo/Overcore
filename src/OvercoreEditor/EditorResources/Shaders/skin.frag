@@ -43,6 +43,32 @@ struct SpotLight {
 
 out vec4 FragColor;
 
+// What a fragment is made of before any light reaches it. It starts as the material describes it. A material with a
+// custom shader is drawn by a copy of this stage with OVERCORE_SURFACE defined and the shader's surface() appended,
+// which may change any of it; OVERCORE_UNLIT skips the lighting altogether.
+struct Surface
+{
+    // Where the fragment is and what the vertex stage handed it, to read.
+    vec3 position; // world space
+    vec2 uv;       // UV0, as authored or as vertex() left it
+    vec2 uv2;      // UV1
+    vec2 tiledUv;  // the base colour's UV, after the material's tiling, rotation and offset
+    vec4 color;    // vertex colour
+
+    // What it is made of, to change.
+    vec3 albedo;
+    float alpha;
+    vec3 emission;
+    vec3 normal;   // world space
+    float metallic;
+    float roughness;
+    float occlusion;
+};
+
+#ifdef OVERCORE_SURFACE
+void surface(inout Surface s);
+#endif
+
 
 // ---------------------------------------------------------------- shadows
 //
@@ -199,7 +225,13 @@ float CascadeVisibility(int cascade, vec3 worldPos, vec3 normal, float ndotl)
     // Slope-scaled bias: grows toward a grazing angle, where one texel spans more depth, and is clamped because past a
     // point a floor seen edge-on flickers between lit and unlit. The clamp is tan(acos(0.1)) worth of slope.
     float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
-    float bias = uShadowBias * max(slope, 0.2);
+
+    // uShadowBias is a distance in world units, and a cascade's depth range is as long as the cascade is wide. The
+    // matrix's depth row is 1 / (far - near) long and the buffer holds half of NDC depth, so this is the stored depth
+    // that one unit towards the light covers here.
+    mat4 shadowMatrix = uShadowMatrices[cascade];
+    float depthPerUnit = 0.5 * length(vec3(shadowMatrix[0][2], shadowMatrix[1][2], shadowMatrix[2][2]));
+    float bias = uShadowBias * max(slope, 0.2) * depthPerUnit;
 
     vec3 coord = vec3(shadowUv, float(cascade));
     float texel = uShadowSoftness;
@@ -258,10 +290,12 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         if (int(info.x + 0.5) != type || int(info.y + 0.5) != lightIndex)
             continue;
 
+        vec4 parameters = uLocalShadowParameters[i];
+        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
         int face = 0;
         if (type == 0)
         {
-            vec3 direction = worldPos - lightPosition;
+            vec3 direction = offsetPosition - lightPosition;
             vec3 absoluteDirection = abs(direction);
             if (absoluteDirection.x >= absoluteDirection.y && absoluteDirection.x >= absoluteDirection.z)
                 face = direction.x >= 0.0 ? 0 : 1;
@@ -272,8 +306,13 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         }
 
         int layer = int(info.z + 0.5) + face;
-        vec4 parameters = uLocalShadowParameters[i];
-        vec3 biasedPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
+
+        // ShadowBias is a distance in world units, as it is for the sun. The light is the centre of each projection,
+        // so a point moved that far towards it lands on the same texel, only nearer.
+        float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
+        vec3 toLight = lightPosition - offsetPosition;
+        vec3 biasedPosition = offsetPosition
+            + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
         vec4 clip = LocalShadowMatrix(layer) * vec4(biasedPosition, 1.0);
         if (clip.w <= 0.0)
             return 1.0;
@@ -284,8 +323,6 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             projected.z < 0.0 || projected.z > 1.0 || storedDepth > 1.0)
             return 1.0;
 
-        float slope = min(tan(acos(clamp(ndotl, 0.0, 1.0))), 6.0);
-        float bias = (parameters.y / max(lightRange, 0.01)) * max(slope, 0.2);
         vec3 coordinate = vec3(uv, float(layer));
         float visibility = 1.0;
         if (parameters.w > 0.5)
@@ -299,14 +336,14 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                 float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
                 float depth = texture(uLocalShadowMap,
                     coordinate + vec3(vec2(x, y) * texel, 0.0)).r;
-                sum += weight * step(storedDepth - bias, depth);
+                sum += weight * step(storedDepth, depth);
                 total += weight;
             }
             visibility = sum / total;
         }
         else
         {
-            visibility = step(storedDepth - bias, texture(uLocalShadowMap, coordinate).r);
+            visibility = step(storedDepth, texture(uLocalShadowMap, coordinate).r);
         }
         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
     }
@@ -331,7 +368,7 @@ float ShadowFactor(vec3 worldPos, vec3 normal)
         return 1.0;
     }
 
-    float ndotl = max(dot(normal, -normalize(uDirLight.direction)), 0.0);
+    float ndotl = max(dot(normal, normalize(uDirLight.direction)), 0.0);
 
     // The normal offset: move the sample off the surface along its own normal before projecting it. This is the bias
     // that fixes acne on a curved surface without detaching the shadow at the contact point.
@@ -463,37 +500,80 @@ vec3 SurfaceNormal(vec3 geometricNormal, vec2 uv)
     return normalize(mat3(tangent, bitangent, normal) * mapNormal);
 }
 
+vec3 MaterialEmission()
+{
+    vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
+    vec3 emissiveSample = uHasEmissiveMap != 0
+        ? texture(uMaterial.emissiveMap, emissiveUv).rgb
+        : vec3(1.0);
+    return uEmissive * emissiveSample * uEmissiveStrength;
+}
+
+Surface MaterialSurface(vec4 base)
+{
+    Surface s;
+    s.position = FragPos;
+    s.uv = fsin_RawTexCoord;
+    s.uv2 = fsin_RawTexCoord1;
+    s.tiledUv = fsin_TexCoord;
+    s.color = fsin_Color;
+    s.albedo = base.rgb;
+    s.alpha = base.a;
+    s.emission = MaterialEmission();
+
+    s.metallic = clamp(uMetallicFactor, 0.0, 1.0);
+    s.roughness = clamp(uRoughnessFactor, 0.04, 1.0);
+    if (uHasMetallicRoughnessMap != 0)
+    {
+        vec2 metallicRoughnessUv = TransformMaterialUv(SelectMaterialUv(uMetallicRoughnessCoordinate), uMetallicRoughnessTiling, uMetallicRoughnessOffset, uMetallicRoughnessRotation);
+        vec4 mr = texture(uMaterial.metallicRoughness, metallicRoughnessUv);
+        s.roughness = clamp(s.roughness * mr.g, 0.04, 1.0);
+        s.metallic = clamp(s.metallic * mr.b, 0.0, 1.0);
+    }
+
+    vec3 geometricNormal = normalize(Normal);
+    if (uDoubleSided != 0 && !gl_FrontFacing)
+        geometricNormal = -geometricNormal;
+    vec2 normalUv = TransformMaterialUv(SelectMaterialUv(uNormalCoordinate), uNormalTiling, uNormalOffset, uNormalRotation);
+    s.normal = SurfaceNormal(geometricNormal, normalUv);
+
+    vec2 occlusionUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate), uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
+    float aoSample = uHasOcclusionMap != 0
+        ? texture(uMaterial.occlusionMap, occlusionUv).r
+        : 1.0;
+    s.occlusion = mix(1.0, aoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+    return s;
+}
+
 void main()
 {
     vec4 texel = texture(uMaterial.texture_diffuse, fsin_TexCoord);
     vec4 base = texel * fsin_Color * uBaseColorFactor;
 
+    // The surface as the material describes it. A custom surface() has the last word on every part of it, before the
+    // cutout, the lightmap and the lights see it.
+    Surface s = MaterialSurface(base);
+#ifdef OVERCORE_SURFACE
+    surface(s);
+    base = vec4(s.albedo, s.alpha);
+#endif
+
     if ((uAlphaMode == 1 || (uAlphaMode == 0 && uAlphaCutoff > 0.0)) && base.a < uAlphaCutoff)
         discard;
 
-    float metallic = clamp(uMetallicFactor, 0.0, 1.0);
-    float roughness = clamp(uRoughnessFactor, 0.04, 1.0);
-    if (uHasMetallicRoughnessMap != 0)
-    {
-        vec2 metallicRoughnessUv = TransformMaterialUv(SelectMaterialUv(uMetallicRoughnessCoordinate), uMetallicRoughnessTiling, uMetallicRoughnessOffset, uMetallicRoughnessRotation);
-        vec4 mr = texture(uMaterial.metallicRoughness, metallicRoughnessUv);
-        roughness = clamp(roughness * mr.g, 0.04, 1.0);
-        metallic = clamp(metallic * mr.b, 0.0, 1.0);
-    }
+#ifdef OVERCORE_UNLIT
+    // Unlit: the surface's colour and emission as they are, fogged. No lights, shadows, sky or lightmap.
+    FragColor = vec4(ApplyFog(base.rgb + s.emission), base.a);
+    return;
+#endif
 
+    float metallic = clamp(s.metallic, 0.0, 1.0);
+    float roughness = clamp(s.roughness, 0.04, 1.0);
     vec3 albedo = base.rgb;
-    vec3 geometricNormal = normalize(Normal);
-    if (uDoubleSided != 0 && !gl_FrontFacing)
-        geometricNormal = -geometricNormal;
-    vec2 normalUv = TransformMaterialUv(SelectMaterialUv(uNormalCoordinate), uNormalTiling, uNormalOffset, uNormalRotation);
-    vec3 norm = SurfaceNormal(geometricNormal, normalUv);
+    vec3 norm = normalize(s.normal);
     vec3 viewDir = normalize(uViewPos - FragPos);
     float shadow = ShadowFactor(FragPos, norm);
-    vec2 occlusionUv = TransformMaterialUv(SelectMaterialUv(uOcclusionCoordinate), uOcclusionTiling, uOcclusionOffset, uOcclusionRotation);
-    float aoSample = uHasOcclusionMap != 0
-        ? texture(uMaterial.occlusionMap, occlusionUv).r
-        : 1.0;
-    float ao = mix(1.0, aoSample, clamp(uOcclusionStrength, 0.0, 1.0));
+    float ao = clamp(s.occlusion, 0.0, 1.0);
 
     // Diffuse irradiance and GGX specular prefilter maps are convolved once when the skybox is loaded. The BRDF LUT
     // supplies the view/roughness integration term for the specular split sum.
@@ -527,9 +607,17 @@ void main()
         float primaryWeight = rawTotal > 1e-5 ? localTotal * primaryRaw / rawTotal : 0.0;
         float secondaryWeight = rawTotal > 1e-5 ? localTotal * secondaryRaw / rawTotal : 0.0;
         float globalWeight = uProbeBoxMin.w > 0.5 ? 1.0 - localTotal : 0.0;
+#ifdef OVERCORE_SINGLE_PROBE
+        // A custom shader's textures on a driver that stops at 16 samplers: one probe pair stands for all three. It is
+        // the primary slot, which holds the sky where no local probe covers the fragment, so a fragment outside a
+        // local probe's box keeps that probe's reflections instead of fading into the global ones.
+        float probeWeight = globalWeight + primaryWeight + secondaryWeight;
+        vec3 irradiance = texture(uIrradianceMap, norm).rgb * probeWeight;
+#else
         vec3 irradiance = texture(uGlobalIrradianceMap, norm).rgb * globalWeight
                         + texture(uIrradianceMap, norm).rgb * primaryWeight
                         + texture(uSecondaryIrradianceMap, norm).rgb * secondaryWeight;
+#endif
         vec3 reflection = reflect(-viewDir, norm);
         vec3 primaryReflection = reflection;
         vec3 secondaryReflection = reflection;
@@ -565,12 +653,17 @@ void main()
             if (boxDistance > 0.0)
                 secondaryReflection = normalize(FragPos + reflection * boxDistance - uSecondaryProbeCenter);
         }
+#ifdef OVERCORE_SINGLE_PROBE
+        vec3 prefiltered = textureLod(uPrefilteredEnvironment, primaryReflection,
+                                      roughness * uPrefilteredMaxLod).rgb * probeWeight;
+#else
         vec3 prefiltered = textureLod(uGlobalPrefilteredEnvironment, reflection,
                                       roughness * uGlobalPrefilteredMaxLod).rgb * globalWeight
                          + textureLod(uPrefilteredEnvironment, primaryReflection,
                                       roughness * uPrefilteredMaxLod).rgb * primaryWeight
                          + textureLod(uSecondaryPrefilteredEnvironment, secondaryReflection,
                                       roughness * uSecondaryPrefilteredMaxLod).rgb * secondaryWeight;
+#endif
         vec2 brdf = texture(uBrdfLut, vec2(max(dot(norm, viewDir), 0.0), roughness)).rg;
         vec3 specularIbl = prefiltered * (f0 * brdf.x + brdf.y);
         result += (diffuseWeight * irradiance * albedo + specularIbl) * ao;
@@ -617,10 +710,6 @@ void main()
     if (uHasEnvironment == 0 && !uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0)
         result = albedo;
 
-    vec2 emissiveUv = TransformMaterialUv(SelectMaterialUv(uEmissiveCoordinate), uEmissiveTiling, uEmissiveOffset, uEmissiveRotation);
-    vec3 emissiveSample = uHasEmissiveMap != 0
-        ? texture(uMaterial.emissiveMap, emissiveUv).rgb
-        : vec3(1.0);
-    result += uEmissive * emissiveSample * uEmissiveStrength;
+    result += s.emission;
     FragColor = vec4(ApplyFog(result), base.a);
 }

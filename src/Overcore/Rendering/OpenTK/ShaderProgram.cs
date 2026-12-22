@@ -28,10 +28,26 @@ public class ShaderProgram : IDisposable
     public readonly int Handle;
     private bool _disposed;
 
+    /// <summary>
+    /// Whether <see cref="GetUniformLocation"/> logs a uniform it cannot find. A custom shader's variant turns this
+    /// off: an unlit one legitimately optimizes every lighting uniform away.
+    /// </summary>
+    public bool WarnOnMissingUniforms { get; set; } = true;
+
     public ShaderProgram(string vertexSource, string fragmentSource)
     {
         int vertexShader = CompileShader(ShaderType.VertexShader, vertexSource);
-        int fragmentShader = CompileShader(ShaderType.FragmentShader, fragmentSource);
+        int fragmentShader;
+
+        try
+        {
+            fragmentShader = CompileShader(ShaderType.FragmentShader, fragmentSource);
+        }
+        catch
+        {
+            GL.DeleteShader(vertexShader);
+            throw;
+        }
 
         Handle = GL.CreateProgram();
         GL.AttachShader(Handle, vertexShader);
@@ -43,6 +59,9 @@ public class ShaderProgram : IDisposable
         if (linkStatus == 0)
         {
             string info = GL.GetProgramInfoLog(Handle);
+            GL.DeleteProgram(Handle);
+            GL.DeleteShader(vertexShader);
+            GL.DeleteShader(fragmentShader);
             throw new InvalidOperationException($"Program linking failed: {info}");
         }
 
@@ -104,6 +123,7 @@ public class ShaderProgram : IDisposable
         if (compileStatus == 0)
         {
             string info = GL.GetShaderInfoLog(shader);
+            GL.DeleteShader(shader);
             throw new InvalidOperationException($"{type} compilation failed: {info}");
         }
 
@@ -118,7 +138,7 @@ public class ShaderProgram : IDisposable
     public int GetUniformLocation(string name)
     {
         int location = GL.GetUniformLocation(Handle, name);
-        if (location == -1)
+        if (location == -1 && WarnOnMissingUniforms)
         {
             Logger.Warning($"[ShaderProgram] Uniform '{name}' not found or optimized out.");
         }

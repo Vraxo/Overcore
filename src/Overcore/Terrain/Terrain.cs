@@ -2,6 +2,7 @@ using Overcore.Attributes;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Physics;
+using Overcore.Utils;
 using System.Numerics;
 
 namespace Overcore.Terrain;
@@ -32,7 +33,11 @@ public sealed class Terrain : Component
     internal readonly List<int> _columnCells = [];
     internal readonly List<int> _rowCells = [];
 
+    /// <summary>The texture a terrain shows until it is given one.</summary>
+    private const string DefaultTextureName = "White";
+
     internal TerrainData? _data;
+    internal Material _material = new(null, DefaultTextureName);
     internal float _chunkSize = 64f;
     internal bool _generateCollider = true;
     internal bool _castShadows = true;
@@ -144,6 +149,102 @@ public sealed class Terrain : Component
             }
         }
     }
+
+    /// <summary>
+    /// What every chunk is drawn with: textures, tiling, colour and optionally a custom shader. Unity's
+    /// <c>Terrain.materialTemplate</c>. The chunks share it, so a change to it shows on all of them at once, and its
+    /// UVs run from 0 to 1 across the whole terrain.
+    /// </summary>
+    [HideInInspector]
+    public Material Material
+    {
+        get => _material;
+        set
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            if (ReferenceEquals(_material, value))
+            {
+                return;
+            }
+
+            _material = value;
+            ChunkManager.ApplyChunkSettings();
+        }
+    }
+
+    // The material's everyday controls, for the inspector. They are views of Material, which is what a scene saves.
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string BaseColorTextureName
+    {
+        get => _material.TextureName;
+        set
+        {
+            _material.TextureName = string.IsNullOrWhiteSpace(value) ? DefaultTextureName : value;
+            _material.TextureData = null;
+            _material.Texture = null;
+        }
+    }
+
+    /// <summary>How many times the textures repeat across the whole terrain.</summary>
+    public Vector2 TextureTiling
+    {
+        get => _material.TextureTiling;
+        set => _material.TextureTiling = value;
+    }
+
+    public Vector2 TextureOffset
+    {
+        get => _material.TextureOffset;
+        set => _material.TextureOffset = value;
+    }
+
+    [ColorUsage]
+    public Vector4 BaseColorFactor
+    {
+        get => _material.BaseColorFactor;
+        set => _material.BaseColorFactor = value;
+    }
+
+    [DragDropTarget("ASSET_PATH_TEXTURE")]
+    public string NormalTextureName
+    {
+        get => _material.NormalTextureName;
+        set
+        {
+            _material.NormalTextureName = value;
+            _material.NormalTextureData = null;
+            _material.NormalTexture = null;
+        }
+    }
+
+    [Range(0f, 1f, 0.01f)]
+    public float MetallicFactor
+    {
+        get => _material.MetallicFactor;
+        set => _material.MetallicFactor = value;
+    }
+
+    [Range(0.04f, 1f, 0.01f)]
+    public float RoughnessFactor
+    {
+        get => _material.RoughnessFactor;
+        set => _material.RoughnessFactor = value;
+    }
+
+    [DragDropTarget("ASSET_PATH_SHADER")]
+    public string ShaderName
+    {
+        get => _material.ShaderName;
+        set => _material.ShaderName = value ?? string.Empty;
+    }
+
+    /// <summary>The names above, which serialization leaves out in favour of the material itself.</summary>
+    internal static readonly string[] MaterialViewNames =
+    [
+        nameof(BaseColorTextureName), nameof(TextureTiling), nameof(TextureOffset), nameof(BaseColorFactor),
+        nameof(NormalTextureName), nameof(MetallicFactor), nameof(RoughnessFactor), nameof(ShaderName)
+    ];
 
     /// <summary>The generated chunks in row-major order. Empty until the terrain is built.</summary>
     public IReadOnlyList<TerrainMeshChunk> Chunks
