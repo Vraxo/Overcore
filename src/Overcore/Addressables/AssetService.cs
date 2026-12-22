@@ -13,15 +13,22 @@ public class AssetHandle : IDisposable
 {
     private AssetService? _owner;
 
-    internal AssetHandle(AssetService owner, string key, IReadOnlyList<string>? bundleRefs = null)
+    internal AssetHandle(AssetService owner, string key, string cacheKey, IReadOnlyList<string>? bundleRefs = null)
     {
         _owner = owner;
         Key = key;
+        BaseCacheKey = cacheKey;
         BundleRefs = bundleRefs ?? [];
     }
 
     /// <summary>The address or path this handle was loaded with.</summary>
     public string Key { get; }
+
+    /// <summary>Resolved asset key shared by all typed loads of the same asset.</summary>
+    internal string BaseCacheKey { get; }
+
+    /// <summary>Cache key including the loaded value's type, so byte[], string and typed assets never collide.</summary>
+    internal virtual string CacheKey => BaseCacheKey;
 
     /// <summary>Bundle closure kept alive by this handle's cache entry.</summary>
     internal IReadOnlyList<string> BundleRefs { get; }
@@ -32,7 +39,23 @@ public class AssetHandle : IDisposable
     /// <summary>Returns this handle's reference on the asset and its bundles.</summary>
     public virtual void Release()
     {
-        Interlocked.Exchange(ref _owner, null)?.ReleaseHandle(Key);
+        AssetService? owner = Interlocked.Exchange(ref _owner, null);
+        if (owner is null)
+        {
+            return;
+        }
+
+        owner.ReleaseHandle(CacheKey);
+        owner.ReleaseBundles(BundleRefs);
+    }
+
+    /// <summary>
+    /// Drops only the cache reference when ownership of this handle's bundle closure has been
+    /// transferred to a typed handle (as in <c>LoadTextAsync</c>).
+    /// </summary>
+    internal void ReleaseCacheRefOnly()
+    {
+        Interlocked.Exchange(ref _owner, null)?.ReleaseHandle(CacheKey);
     }
 
     public void Dispose() => Release();
@@ -42,12 +65,16 @@ public class AssetHandle : IDisposable
 public sealed class AssetHandle<T> : AssetHandle
 {
     private readonly T _value;
+    private readonly string _cacheKey;
 
-    internal AssetHandle(AssetService owner, string key, T value, IReadOnlyList<string>? bundleRefs = null)
-        : base(owner, key, bundleRefs)
+    internal AssetHandle(AssetService owner, string key, string cacheKey, T value, IReadOnlyList<string>? bundleRefs = null)
+        : base(owner, key, cacheKey, bundleRefs)
     {
         _value = value;
+        _cacheKey = cacheKey;
     }
+
+    internal override string CacheKey => _cacheKey;
 
     public T Value => IsValid
         ? _value
@@ -61,8 +88,8 @@ public sealed class SceneHandle : AssetHandle
     private readonly AssetHandle _sourceHandle;
     private int _released;
 
-    internal SceneHandle(AssetService owner, string key, Scene scene, SceneManager sceneManager, AssetHandle sourceHandle)
-        : base(owner, key)
+    internal SceneHandle(AssetService owner, string key, string cacheKey, Scene scene, SceneManager sceneManager, AssetHandle sourceHandle)
+        : base(owner, key, cacheKey)
     {
         Scene = scene;
         _sceneManager = sceneManager;
@@ -96,10 +123,9 @@ public sealed class SceneHandle : AssetHandle
 /// </remarks>
 public sealed class AssetService : IDisposable
 {
-    private sealed class LoadedAsset(object value, IReadOnlyList<string> bundles)
+    private sealed class LoadedAsset(object value)
     {
         public object Value { get; } = value;
-        public IReadOnlyList<string> Bundles { get; } = bundles;
         public int RefCount { get; set; } = 1;
     }
 
@@ -168,7 +194,7 @@ public sealed class AssetService : IDisposable
         try
         {
             byte[] bytes = await Task.Run(() => ReadBytes(resolved.Path), cancellationToken).ConfigureAwait(false);
-            return CreateHandle<byte[]>(resolved.CacheKey, bytes, bundles);
+            return CreateHandle<byte[]>(TypedKey<byte[]>(resolved.CacheKey), bytes, bundles, address);
         }
         catch
         {
@@ -180,8 +206,19 @@ public sealed class AssetService : IDisposable
     /// <summary>Loads a text asset as UTF-8.</summary>
     public async Task<AssetHandle<string>> LoadTextAsync(string address, CancellationToken cancellationToken = default)
     {
-        using AssetHandle<byte[]> bytes = await LoadBytesAsync(address, cancellationToken);
-        return CreateHandle<string>(bytes.Key, Encoding.UTF8.GetString(bytes.Value), bytes.BundleRefs);
+        AssetHandle<byte[]> bytes = await LoadBytesAsync(address, cancellationToken);
+        try
+        {
+            return CreateHandle<string>(
+                TypedKey<string>(bytes.BaseCacheKey),
+                Encoding.UTF8.GetString(bytes.Value),
+                bytes.BundleRefs,
+                address);
+        }
+        finally
+        {
+            bytes.ReleaseCacheRefOnly();
+        }
     }
 
     /// <summary>Loads a typed asset. Built-in types: <c>byte[]</c>, <c>string</c>, <c>PrefabAsset</c>,
@@ -195,10 +232,17 @@ public sealed class AssetService : IDisposable
             return (AssetHandle<T>)(object)await LoadBytesAsync(address, cancellationToken);
         }
 
-        using AssetHandle<byte[]> bytes = await LoadBytesAsync(address, cancellationToken);
-        string path = Resolve(address).Path;
-        T value = (T)Deserialize(typeof(T), bytes.Value, path, bytes.Key);
-        return CreateHandle<T>(bytes.Key, value, bytes.BundleRefs);
+        AssetHandle<byte[]> bytes = await LoadBytesAsync(address, cancellationToken);
+        try
+        {
+            string path = Resolve(address).Path;
+            T value = (T)Deserialize(typeof(T), bytes.Value, path, address);
+            return CreateHandle<T>(TypedKey<T>(bytes.BaseCacheKey), value, bytes.BundleRefs, address);
+        }
+        finally
+        {
+            bytes.ReleaseCacheRefOnly();
+        }
     }
 
     /// <summary>Loads a prefab hierarchy as detached roots.</summary>
@@ -230,7 +274,7 @@ public sealed class AssetService : IDisposable
             Scene scene = await manager.LoadSceneFromYamlAsync(resolved.Path, yaml.Value, mode, cancellationToken)
                 ?? throw new InvalidOperationException($"Could not open scene '{address}'.");
 
-            return new SceneHandle(this, resolved.CacheKey, scene, manager, yaml);
+            return new SceneHandle(this, address, resolved.CacheKey, scene, manager, yaml);
         }
         catch
         {
@@ -248,7 +292,8 @@ public sealed class AssetService : IDisposable
             {
                 return _cache
                     .Where(pair => pair.Value.RefCount > 0)
-                    .Select(pair => pair.Key)
+                    .Select(pair => pair.Key.Split('|')[0])
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
                     .OrderBy(k => k, StringComparer.OrdinalIgnoreCase)
                     .ToList();
             }
@@ -270,16 +315,32 @@ public sealed class AssetService : IDisposable
     /// <summary>Releases every live handle and unloads all streamed bundles.</summary>
     public void ReleaseAll()
     {
-        List<LoadedAsset> entries;
         lock (_sync)
         {
-            entries = [.. _cache.Values];
             _cache.Clear();
         }
 
-        foreach (LoadedAsset entry in entries)
+        List<string> bundleNames;
+        lock (_sync)
         {
-            ReleaseBundles(entry.Bundles);
+            bundleNames = [.. _bundles.Keys];
+        }
+
+        foreach (string name in bundleNames)
+        {
+            // Each live handle held its own acquisition; drop them all.
+            while (true)
+            {
+                lock (_sync)
+                {
+                    if (!_bundles.ContainsKey(name))
+                    {
+                        break;
+                    }
+                }
+
+                ReleaseBundle(name);
+            }
         }
     }
 
@@ -486,7 +547,7 @@ public sealed class AssetService : IDisposable
         }
     }
 
-    private void ReleaseBundles(IReadOnlyList<string> bundles)
+    internal void ReleaseBundles(IReadOnlyList<string> bundles)
     {
         for (int index = bundles.Count - 1; index >= 0; index--)
         {
@@ -525,26 +586,27 @@ public sealed class AssetService : IDisposable
         }
     }
 
-    private AssetHandle<T> CreateHandle<T>(string key, T value, IReadOnlyList<string> bundles)
+    private static string TypedKey<T>(string baseKey) => baseKey + "|" + typeof(T).FullName;
+
+    private AssetHandle<T> CreateHandle<T>(string cacheKey, T value, IReadOnlyList<string> bundles, string displayKey)
     {
         lock (_sync)
         {
-            if (_cache.TryGetValue(key, out LoadedAsset? existing))
+            if (_cache.TryGetValue(cacheKey, out LoadedAsset? existing))
             {
                 existing.RefCount++;
+                return new AssetHandle<T>(this, displayKey, cacheKey, (T)existing.Value, bundles);
             }
-            else
-            {
-                _cache[key] = new LoadedAsset(value!, bundles);
-            }
+
+            // Bundle ownership lives on the handles, not on the cache entry.
+            _cache[cacheKey] = new LoadedAsset(value!);
         }
 
-        return new AssetHandle<T>(this, key, value, bundles);
+        return new AssetHandle<T>(this, displayKey, cacheKey, value, bundles);
     }
 
     internal void ReleaseHandle(string key)
     {
-        LoadedAsset? removed;
         lock (_sync)
         {
             if (!_cache.TryGetValue(key, out LoadedAsset? entry))
@@ -558,10 +620,7 @@ public sealed class AssetService : IDisposable
             }
 
             _cache.Remove(key);
-            removed = entry;
         }
-
-        ReleaseBundles(removed.Bundles);
     }
 
     public void Dispose()

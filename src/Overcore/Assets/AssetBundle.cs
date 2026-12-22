@@ -159,12 +159,6 @@ public class AssetBundle : IDisposable
         using var stream = File.Create(outputPath);
         using var writer = new BinaryWriter(stream, Encoding.UTF8);
 
-        writer.Write(Magic.ToCharArray());
-        writer.Write(Version1);
-
-        long indexStart = stream.Position;
-        writer.Write(0); // patched below
-
         List<string> files = Directory.GetFiles(rootDirectory, "*", SearchOption.AllDirectories)
             .Where(f =>
             {
@@ -193,33 +187,47 @@ public class AssetBundle : IDisposable
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        List<(string Key, long Offset, long Size)> entries = [];
+        writer.Write(Magic.ToCharArray());
+        writer.Write(Version1);
+        writer.Write(files.Count);
+
+        long indexStart = stream.Position;
 
         foreach (string file in files)
         {
+            string relPath = Path.GetRelativePath(rootDirectory, file).Replace('\\', '/');
+            writer.Write(relPath);
+            writer.Write((long)0);
+            writer.Write((long)0);
+        }
+
+        List<(long Offset, long Size)> entries = [];
+
+        foreach (string file in files)
+        {
+            long offset = stream.Position;
             try
             {
-                long offset = stream.Position;
-                byte[] bytes = File.ReadAllBytes(file);
-                stream.Write(bytes, 0, bytes.Length);
-                entries.Add((Path.GetRelativePath(rootDirectory, file).Replace('\\', '/'), offset, bytes.Length));
+                using var fs = File.OpenRead(file);
+                fs.CopyTo(stream);
+                entries.Add((offset, fs.Length));
             }
             catch (Exception ex)
             {
                 Logger.Warning($"[AssetBundle] Failed to pack '{file}': {ex.Message}");
-                entries.Add((Path.GetRelativePath(rootDirectory, file).Replace('\\', '/'), stream.Position, 0));
+                entries.Add((offset, 0));
             }
         }
 
         long finalPosition = stream.Position;
         stream.Position = indexStart;
-        writer.Write(entries.Count);
 
-        foreach ((string key, long offset, long size) in entries)
+        for (int i = 0; i < files.Count; i++)
         {
-            writer.Write(key);
-            writer.Write(offset);
-            writer.Write(size);
+            string relPath = Path.GetRelativePath(rootDirectory, files[i]).Replace('\\', '/');
+            writer.Write(relPath);
+            writer.Write(entries[i].Offset);
+            writer.Write(entries[i].Size);
         }
 
         stream.Position = finalPosition;
