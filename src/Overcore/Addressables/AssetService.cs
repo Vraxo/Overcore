@@ -407,10 +407,18 @@ public sealed class AssetService : IDisposable
 
         if (path.Length > 0 && !path.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
         {
-            // A bundle may hold the asset even when no loose file exists on disk.
-            if (Catalog is not null || ProjectFiles.HasFile(path))
+            // Addresses may omit the leading "Assets/" that catalog paths carry.
+            string[] candidates = path.StartsWith("Assets/", StringComparison.OrdinalIgnoreCase)
+                ? [path]
+                : [path, "Assets/" + path];
+
+            foreach (string candidate in candidates)
             {
-                return new ResolvedAsset(path, string.Empty, AddressCatalog.Normalize(address), string.Empty, path);
+                // A bundle may hold the asset even when no loose file exists on disk.
+                if (Catalog is not null || ProjectFiles.HasFile(candidate))
+                {
+                    return new ResolvedAsset(candidate, string.Empty, AddressCatalog.Normalize(address), string.Empty, candidate);
+                }
             }
         }
 

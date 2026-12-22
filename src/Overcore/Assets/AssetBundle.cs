@@ -181,7 +181,9 @@ public class AssetBundle : IDisposable
                     return false;
                 }
 
-                if (fileName.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
+                if (f.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar) ||
+                    f.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) ||
+                    f.Contains(".git"))
                 {
                     return false;
                 }

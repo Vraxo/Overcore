@@ -133,6 +133,16 @@ public static class ProjectFiles
             return fullPath;
         }
 
+        // Addresses often omit the conventional "Assets/" folder.
+        if (!searchPath.Replace('\\', '/').StartsWith("Assets/", StringComparison.OrdinalIgnoreCase))
+        {
+            string assetsPath = Path.GetFullPath(Path.Combine(root, "Assets", searchPath));
+            if (File.Exists(assetsPath))
+            {
+                return assetsPath;
+            }
+        }
+
         // Fuzzy search
         if (!Path.HasExtension(fullPath))
         {

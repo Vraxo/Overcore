@@ -153,8 +153,6 @@ public static class AddressablesBuilder
                         : AssetMeta.StableFromPath(fullPath);
                     material.Append(path).Append(':').Append(guid).Append(':')
                         .Append(new FileInfo(fullPath).Length).Append('\n');
-
-                    bundleByPath[path] = stem;
                 }
 
                 string contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(material.ToString())))[..12].ToLowerInvariant();
@@ -164,6 +162,11 @@ public static class AddressablesBuilder
                 {
                     // Extremely unlikely hash collision: disambiguate deterministically.
                     bundleName = $"{stem}-{contentHash}-{bundleFiles.Count}.pak";
+                }
+
+                foreach (string path in payload.Keys)
+                {
+                    bundleByPath[path] = bundleName;
                 }
 
                 bundleFiles[bundleName] = payload;

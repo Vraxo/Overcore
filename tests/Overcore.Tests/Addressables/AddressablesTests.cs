@@ -230,6 +230,7 @@ public sealed class AddressablesTests : IDisposable
         WriteAsset("Assets/Scenes/Base.yaml", "GameObjects:\n- Name: BaseObject\n");
         WriteAsset("Assets/Scenes/AddOn.yaml", "GameObjects:\n- Name: AddOnObject\n");
 
+        ProjectFiles.ProjectRoot = _root;
         using SceneManager manager = new() { SceneLoader = new SceneLoader(new TestResourceManager()) };
         Scene? baseScene = await manager.LoadSceneAsync("Assets/Scenes/Base.yaml");
         baseScene.Should().NotBeNull();
