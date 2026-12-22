@@ -1,4 +1,4 @@
-﻿using YamlDotNet.Serialization;
+using YamlDotNet.Serialization;
 using YamlDotNet.Serialization.NamingConventions;
 
 namespace OvercoreEditor;
@@ -8,6 +8,9 @@ public class Project
     public string Name { get; set; } = "MyGame";
     public string StartScene { get; set; } = "Main.yaml";
     public bool PackAssets { get; set; } = false;
+
+    /// <summary>Build split Addressables bundles + content_catalog.yaml instead of one flat Assets.pak.</summary>
+    public bool UseAddressables { get; set; } = false;
 
     [YamlIgnore]
     public string RootPath { get; set; } = string.Empty;

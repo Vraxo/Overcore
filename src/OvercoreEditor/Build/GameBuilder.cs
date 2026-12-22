@@ -1,3 +1,4 @@
+using Overcore.Addressables;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Scripting;
@@ -24,7 +25,7 @@ public static class GameBuilder
         }
 
         Logger.Info($"[GameBuilder] Starting build process for '{project.Name}'...");
-        Logger.Info($"[GameBuilder] Mode: {(project.PackAssets ? "Packed (Assets.pak)" : "Loose Files")}");
+        Logger.Info($"[GameBuilder] Mode: {(project.UseAddressables ? "Addressables (split bundles)" : project.PackAssets ? "Packed (Assets.pak)" : "Loose Files")}");
 
         string gameName = SanitizeGameName(project.Name);
 
@@ -45,8 +46,12 @@ public static class GameBuilder
 
                 CopyEngineResources(outputDir);
 
-                // Asset Handling: Pack or Copy
-                if (project.PackAssets)
+                // Asset Handling: split bundles, one flat pack, or loose files
+                if (project.UseAddressables)
+                {
+                    BuildAddressables(project, outputDir);
+                }
+                else if (project.PackAssets)
                 {
                     PackAssets(project, outputDir);
                 }
@@ -72,6 +77,24 @@ public static class GameBuilder
         Logger.Info("[GameBuilder] Packing assets into Assets.pak...");
         string pakPath = Path.Combine(outputDir, "Assets.pak");
         AssetBundle.Create(pakPath, project.RootPath);
+    }
+
+    private static void BuildAddressables(Project project, string outputDir)
+    {
+        Logger.Info("[GameBuilder] Building split content-addressable bundles...");
+        BundleBuildResult result = AddressablesBuilder.Build(new BundleBuildOptions
+        {
+            ProjectRoot = project.RootPath,
+            OutputDirectory = outputDir,
+            MaxBundleSizeMb = 64
+        });
+
+        foreach (string warning in result.Warnings)
+        {
+            Logger.Warning($"[Addressables] {warning}");
+        }
+
+        Logger.Info($"[Addressables] {result.BundleCount} bundles for {result.AssetCount} assets; catalog: {AddressCatalog.FileName}");
     }
 
     // ... (SanitizeGameName, PublishRuntime, CleanupBuildArtifacts, CompileScripts, CopyEngineResources remain unchanged) ...

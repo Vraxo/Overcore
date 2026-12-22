@@ -24,6 +24,9 @@ public sealed class ProjectConfig
 
     public bool PackAssets { get; set; }
 
+    /// <summary>When true, the build emits split content-addressable bundles and a content catalog.</summary>
+    public bool UseAddressables { get; set; }
+
     /// <summary>Absolute path of the project folder. Not part of the file.</summary>
     [YamlIgnore]
     public string RootPath { get; set; } = string.Empty;

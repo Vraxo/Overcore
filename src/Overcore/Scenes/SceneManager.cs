@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Core.Physics;
 using Overcore.Serialization;
+using Overcore.Utils;
 
 namespace Overcore.Core;
 
@@ -25,6 +26,7 @@ public class SceneManager : IDisposable
 {
     private readonly List<Scene> _openScenes = [];
     private readonly List<GameObject> _persistentObjects = [];
+    private bool _started;
 
     public event Action<Scene> OnActiveSceneChanged;
 
@@ -43,11 +45,16 @@ public class SceneManager : IDisposable
     /// </summary>
     public SceneLoader? SceneLoader { get; set; }
 
-    public Camera? MainCamera => ActiveScene?.MainCamera;
-    public Skybox? Skybox => ActiveScene?.Skybox;
-    public SceneFog? Fog => ActiveScene?.Fog;
-    public IEnumerable<GameObject> GameObjects => ActiveScene?.GameObjects ?? Enumerable.Empty<GameObject>();
-    public IEnumerable<Light> Lights => ActiveScene?.Lights ?? Enumerable.Empty<Light>();
+    // Additive scenes contribute to the running world: the active scene wins for global settings,
+    // and any open scene supplies a fallback when the active one has none.
+    public Camera? MainCamera => ActiveScene?.MainCamera
+        ?? _openScenes.Select(s => s.MainCamera).FirstOrDefault(c => c is not null);
+    public Skybox? Skybox => ActiveScene?.Skybox
+        ?? _openScenes.Select(s => s.Skybox).FirstOrDefault(s => s is not null);
+    public SceneFog? Fog => ActiveScene?.Fog
+        ?? _openScenes.Select(s => s.Fog).FirstOrDefault(f => f is not null);
+    public IEnumerable<GameObject> GameObjects => _openScenes.SelectMany(s => s.GameObjects);
+    public IEnumerable<Light> Lights => _openScenes.SelectMany(s => s.Lights);
 
     public SceneManager()
     {
@@ -219,6 +226,116 @@ public class SceneManager : IDisposable
     }
 
     /// <summary>
+    /// Loads a scene file asynchronously, either replacing the active scene or adding to it — Unity's
+    /// <c>SceneManager.LoadSceneAsync</c>. The YAML is read on a thread-pool thread and the objects are
+    /// constructed on the caller's thread.
+    /// </summary>
+    public async Task<Scene?> LoadSceneAsync(
+        string scenePath,
+        LoadSceneMode mode = LoadSceneMode.Single,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(scenePath);
+
+        if (SceneLoader is null)
+        {
+            Logger.Error("[SceneManager] No scene loader is set, so no scene can be loaded.");
+            return null;
+        }
+
+        string? yaml = await Task.Run(() =>
+        {
+            using Stream? stream = ProjectFiles.Open(scenePath);
+            if (stream is null)
+            {
+                return null;
+            }
+
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }, cancellationToken);
+
+        if (yaml is null)
+        {
+            Logger.Error($"[SceneManager] Scene not found: {scenePath}");
+            return null;
+        }
+
+        return await LoadSceneFromYamlAsync(scenePath, yaml, mode, cancellationToken);
+    }
+
+    /// <summary>
+    /// Opens already-read scene YAML in <paramref name="mode"/>. This is what <see cref="Overcore.Addressables.AssetService"/>
+    /// uses so a buffered scene can be opened without reading its file twice.
+    /// </summary>
+    public Task<Scene?> LoadSceneFromYamlAsync(
+        string scenePath,
+        string yamlContent,
+        LoadSceneMode mode = LoadSceneMode.Single,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (SceneLoader is null)
+        {
+            Logger.Error("[SceneManager] No scene loader is set, so no scene can be loaded.");
+            return Task.FromResult<Scene?>(null);
+        }
+
+        List<GameObject> loaded = SceneLoader.LoadSceneFromYaml(yamlContent);
+        if (loaded.Count == 0)
+        {
+            return Task.FromResult<Scene?>(null);
+        }
+
+        if (mode == LoadSceneMode.Single)
+        {
+            Scene? previous = ActiveScene;
+            if (previous is not null)
+            {
+                foreach (GameObject keep in _persistentObjects.ToList())
+                {
+                    previous.DetachGameObject(keep);
+                    keep.Transform.Parent = null!;
+                }
+
+                UnloadScene(previous);
+            }
+        }
+
+        Scene scene = new(scenePath, loaded);
+        OpenScene(scene);
+
+        if (mode == LoadSceneMode.Single)
+        {
+            foreach (GameObject keep in _persistentObjects)
+            {
+                keep.AssignScene(scene);
+                scene.AddGameObject(keep);
+            }
+        }
+
+        if (_started)
+        {
+            StartScene(scene);
+        }
+
+        return Task.FromResult<Scene?>(scene);
+    }
+
+    /// <summary>Unity-shaped async unload; scene teardown itself is synchronous so state is consistent at once.</summary>
+    public Task<bool> UnloadSceneAsync(Scene scene) => Task.FromResult(UnloadScene(scene));
+
+    private void StartScene(Scene scene)
+    {
+        scene.Start(PhysicsSystem, AudioSystem);
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(
+            ActiveScene,
+            ActiveScene?.GameObjects ?? Enumerable.Empty<GameObject>());
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
+    }
+
+    /// <summary>
     /// Keeps an object when its scene is unloaded, Unity's <c>DontDestroyOnLoad</c>: it is carried into whichever
     /// scene is loaded next instead of going away with the one it was in.
     /// </summary>
@@ -255,8 +372,16 @@ public class SceneManager : IDisposable
 
     public void Start()
     {
-        // Start only the active scene when entering play mode.
-        ActiveScene?.Start(PhysicsSystem, AudioSystem);
+        _started = true;
+
+        // Start every open scene when entering play mode, including additively loaded ones.
+        foreach (Scene scene in _openScenes.ToList())
+        {
+            if (!scene.IsStarted)
+            {
+                scene.Start(PhysicsSystem, AudioSystem);
+            }
+        }
     }
 
     /// <summary>
@@ -276,7 +401,15 @@ public class SceneManager : IDisposable
 
         AudioSystem.Update(ActiveScene, Time.UnscaledDeltaTime);
 
-        ActiveScene?.Update(scaledDeltaTime);
+        // Snapshot the scene list: a script may load or unload a scene mid-frame.
+        foreach (Scene scene in _openScenes.ToList())
+        {
+            // Edit mode ticks every open scene with suspended scripts; play mode ticks started ones.
+            if (scene.IsStarted || !_started)
+            {
+                scene.Update(scaledDeltaTime);
+            }
+        }
     }
 
     /// <summary>
@@ -293,6 +426,7 @@ public class SceneManager : IDisposable
         _openScenes.Clear();
         _persistentObjects.Clear();
         ActiveScene = null;
+        _started = false;
         PendingDestruction.Clear();
 
         // Terrain chunks live outside Scene.GameObjects, so the scene cannot reach them. Destroy them while the

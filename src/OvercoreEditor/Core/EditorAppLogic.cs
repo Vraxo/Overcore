@@ -2,6 +2,7 @@ using Overcore;
 using Overcore.Core.Logging;
 using Overcore.Serialization;
 using Overcore.Utils;
+using OvercoreEditor.Assets;
 using OvercoreEditor.UI;
 using OvercoreEditor.UI.Viewport;
 using OvercoreEditor.Undo;
@@ -27,6 +28,7 @@ public class EditorAppLogic : IDisposable
     private ContentBrowserPanel? _contentBrowserPanel;
     private Project? _contentBrowserProject;
     private ConsolePanel _consolePanel;
+    private AddressablesPanel? _addressablesPanel;
 
     private bool _imGuizmoInitialized;
     private bool _dockLayoutChecked;
@@ -72,6 +74,11 @@ public class EditorAppLogic : IDisposable
         _menuBar.ResetLayoutRequested += () => _resetDockLayout = true;
         _menuBar.InputDebuggerRequested += () => _contentBrowserPanel?.ShowInputDebugger();
         _menuBar.AudioMixerRequested += () => _contentBrowserPanel?.ShowAudioMixer();
+        _menuBar.AddressablesRequested += () =>
+        {
+            _addressablesPanel ??= new AddressablesPanel(_editor);
+            _addressablesPanel.Show();
+        };
         _toolbar = new Toolbar(_editor, _textureManager);
         _viewportPanel = new ViewportPanel(_editor, _history);
         _hierarchyPanel = new HierarchyPanel(_editor);
@@ -125,6 +132,7 @@ public class EditorAppLogic : IDisposable
         _consolePanel.Draw();
         _contentBrowserPanel.Draw();
         _inspectorPanel.DrawInspectorPanel();
+        _addressablesPanel?.Draw();
     }
 
     private void InitializeImGuizmoOnce()
