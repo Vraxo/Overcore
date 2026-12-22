@@ -62,19 +62,22 @@ Events: `Messaged(kind, text)` mirrors Lootopia's HUD feed (`hit`, `elim`, `dama
 `HIT BY A PLAYER · 26`), plus `Fired`, `HitConfirmed` (offline), `Damaged`, `MatchFinished`,
 `Reloaded` (weapon-dip hook) and `Notice`.
 
-## The playable island template
+## The Lootopia template
 
-The **Lootopia island** project template assembles all of the above into a running scene:
+The **Lootopia** project template assembles all of the above into a running scene:
 one `Player` object with `LootopiaIslandBuilder` (builds terrain/props/pickups/storm/fog/
 HUD/minimap in code, adds session+match+effects and a `NetworkManager` aimed at
-`ws://127.0.0.1:4173/play`) and `LootopiaPlayerController` (third-person camera, Lootopia
+`ws://127.0.0.1:4173/play`), `LootopiaPlayerController` (third-person camera, Lootopia
 movement tiers — walk 8 / sprint 12.5 / ADS 4.2 / crouch 3.8 / slide 14.5 m/s, jump 8.8
 under gravity 22, island bound 78 m — firing through the match along the camera, and
-feeding the minimap markers and storm wall from session/match state). Controls: WASD +
-mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload, 1/2/3
-weapons, E pickup, M map. Offline it still works against the builder's three practice
-dummies. The island top is flat and figures are capsule primitives; see the template
-README for scope notes.
+feeding the minimap markers and storm wall from session/match state), and
+`LootopiaRiggedAvatar` (imports the bundled CC0 UAL mannequin, hides the builder's capsule
+Body/Gun, and poses the mannequin from the controller's velocity sector and camera aim —
+`BlendTree2D` locomotion plus the aim.ts `RigBuilder` rig, docs/rigging.md §5). Controls:
+WASD + mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload,
+1/2/3 weapons, E pickup, M map. Offline it still works against the builder's three practice
+dummies. The island top is flat; the player figure is the imported mannequin and the
+dummies remain capsule primitives. See the template README for scope notes.
 
 ## Deliberate scope
 
@@ -82,5 +85,5 @@ README for scope notes.
   not invent; offline prediction takes caller-supplied `LootopiaTarget`s instead.
 - **Loot is client-local**, as in Lootopia: the server has no loot entities, pickup state is
   not synchronized, and potion shield is a client mirror (the server's shield stays its own).
-- **Weapon viewmodels stay with the rig prototype** — `Reloaded`/`Fired` are the hooks where
-  its kick/dip animation belongs; effects here cover flashes and tracers only.
+- **Weapon viewmodels are future work on the rig** — `Reloaded`/`Fired` are the hooks where
+  the kick/dip animation belongs; effects here cover flashes and tracers only.

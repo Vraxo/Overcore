@@ -37,6 +37,24 @@ public class LootopiaPlayerController : Script
 
     public float CameraHeight { get; set; } = 1.7f;
 
+    /// <summary>World velocity after the last <see cref="Update"/> (movement tiers + jump arc). Read by rigs/avatars posing the body.</summary>
+    public Vector3 CurrentVelocity { get; private set; }
+
+    /// <summary>Camera aim direction (unit, pitched) from the last <see cref="Update"/> — the same vector shots are fired along.</summary>
+    public Vector3 CurrentAimDirection { get; private set; } = new(0f, 0f, -1f);
+
+    /// <summary>True while aiming (RMB) after the last <see cref="Update"/> (forced off while sliding, as in the store).</summary>
+    public bool IsAimingNow { get; private set; }
+
+    /// <summary>True after the last <see cref="Update"/> while crouch-toggled or sliding.</summary>
+    public bool IsCrouchedNow { get; private set; }
+
+    /// <summary>True after the last <see cref="Update"/> while a slide is running.</summary>
+    public bool IsSlidingNow { get; private set; }
+
+    /// <summary>True after the last <see cref="Update"/> while off the ground (jumping/falling).</summary>
+    public bool IsAirborneNow { get; private set; }
+
     private LootopiaMatch? _match;
     private LootopiaSession? _session;
     private GameObject? _cameraObject;
@@ -188,6 +206,14 @@ public class LootopiaPlayerController : Script
                 }
             }
         }
+
+        // Readouts for rigs/avatars posing this body (the same values fed to the session below).
+        CurrentVelocity = new Vector3(_velocity.X, _velocityY, _velocity.Y);
+        CurrentAimDirection = forward3;
+        IsAimingNow = aiming;
+        IsCrouchedNow = crouched;
+        IsSlidingNow = sliding;
+        IsAirborneNow = !_grounded;
 
         if (_session is not null)
         {

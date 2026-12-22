@@ -6,14 +6,15 @@ namespace Overcore.Networking;
 /// <summary>
 /// Drives one remote player's avatar from its <see cref="LootopiaPeerReplica"/>: the replicated
 /// movement sector and speed become the Animator's <c>MoveX</c>/<c>MoveY</c> (the
-/// freeform-directional BlendTree2D ring from the Lootopia rig prototype), and the replicated
+/// freeform-directional BlendTree2D ring <see cref="LootopiaRiggedAvatar"/> builds), and the replicated
 /// pose flags become same-named bool parameters. Parameters the avatar's controller does not
 /// declare are ignored by the Animator, so a locomotion-only controller needs just MoveX/MoveY.
 /// The session adds and binds this component to template clones; added by hand in the editor, it
 /// finds its replica by <see cref="PeerId"/> in the active <see cref="LootopiaSession"/>.
-/// Dead peers hide, as Lootopia hides eliminated actors. Aim posing beyond locomotion (the
-/// MultiAim rig) is left to the avatar's own rig script reading the replica — see
-/// docs/networking.md.
+/// Dead peers hide, as Lootopia hides eliminated actors. Aim posing beyond locomotion is
+/// the avatar rig's own business: <see cref="LootopiaRiggedAvatar"/> on the same object
+/// poses its hip-fire floor ahead of facing (or follows an AIAimTarget); replica-driven
+/// aim direction is left to the avatar — see docs/networking.md.
 /// </summary>
 public sealed class LootopiaRemoteAvatar : Script
 {
