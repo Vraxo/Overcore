@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Utils;
 using System.Numerics;
 
 namespace Overcore.Networking;
@@ -16,6 +17,7 @@ namespace Overcore.Networking;
 /// is just the player object carrying this builder and the
 /// <see cref="LootopiaPlayerController"/>. Distances and colours follow Lootopia's island
 /// (88 m radius, pickups at (0, 6) / (29, 18) / (−30, −20), snowy region at (36, −32)).
+/// A project that has <see cref="GrassShader"/>, as the template does, also gets a meadow.
 /// </summary>
 public class LootopiaIslandBuilder : Script
 {
@@ -28,7 +30,11 @@ public class LootopiaIslandBuilder : Script
     /// <summary>Seed for the deterministic tree/rock scatter (same island every run).</summary>
     public int Seed { get; set; } = 4173;
 
+    /// <summary>The project's grass shader. Without the file there is no meadow.</summary>
+    public string GrassShader { get; set; } = "Shaders/grass.glsl";
+
     private bool _built;
+    private Material? _grass;
 
     public override void Start()
     {
@@ -40,6 +46,14 @@ public class LootopiaIslandBuilder : Script
 
         _built = true;
         Build();
+    }
+
+    public override void Update(float deltaTime)
+    {
+        base.Update(deltaTime);
+
+        // The grass parts around whoever carries this builder, which is the player.
+        _grass?.SetShaderParameter("playerPosition", Transform.WorldPosition);
     }
 
     private void Build()
@@ -157,6 +171,8 @@ public class LootopiaIslandBuilder : Script
             rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
         }
 
+        BuildMeadow(island);
+
         // --- gameplay objects ----------------------------------------------------
         foreach ((PickupKind kind, Vector3 spot) in new[]
         {
@@ -188,6 +204,7 @@ public class LootopiaIslandBuilder : Script
             Intensity = 2.2f,
             AmbientStrength = 0.45f,
         });
+        _grass?.SetShaderParameter("sunDirection", -sunObject.Transform.Forward);
 
         GameObject cameraObject = Root(scene, "Camera");
         cameraObject.Transform.Position = new Vector3(0f, 2f, -5f);
@@ -220,6 +237,26 @@ public class LootopiaIslandBuilder : Script
 
         BuildHud(scene, match);
         match.StartMatch();
+    }
+
+    private void BuildMeadow(GameObject island)
+    {
+        using (Stream? shader = ProjectFiles.Open(GrassShader))
+        {
+            if (shader is null)
+            {
+                return;
+            }
+        }
+
+        // One material for every patch. White, so the tufts' own vertex colours are what shows.
+        _grass = new Material(null, "White") { ShaderName = GrassShader, DoubleSided = true };
+        GameObject meadow = Child("Meadow", island);
+        foreach (Mesh patch in LootopiaGrass.Build(Seed, NearMountain))
+        {
+            GameObject grass = MeshActor(meadow, "Grass", patch, _grass, Vector3.Zero);
+            grass.GetComponent<MeshRenderer>()!.CastShadows = ShadowCastingMode.Off;
+        }
     }
 
     private void BuildHud(Scene? scene, LootopiaMatch match)

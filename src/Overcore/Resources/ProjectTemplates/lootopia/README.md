@@ -17,6 +17,10 @@ now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI la
 (`AIController` + `LootopiaBotController` posts the sector/aim the rig reads) and with
 networked remotes (`LootopiaRemoteAvatar` drives the same Animator parameters).
 
+The meadow is drawn by `Shaders/grass.glsl`, a custom shader (docs/shaders.md): edit it while the
+game runs to change how the grass sways, parts around you and shades. Delete the file and the island
+has no grass.
+
 To run it as a match server, add a `NetworkManager` (URL `ws://127.0.0.1:4173/play` inside
 the builder) or set `LootopiaSession` values on the Player after Play.
 
