@@ -105,9 +105,10 @@ public readonly record struct CascadeFit(
 /// <remarks>
 /// <para>
 /// Two published conventions meet here and both are easy to get backwards, so both are named in the code that assumes
-/// them. The light's direction <em>to</em> the light is <c>Vector3.Transform(-Vector3.UnitZ, rotation)</c> — the same
-/// vector <c>scene.frag</c> dots the surface normal against, and the same one the renderer negates when it uploads
-/// <c>uDirLight.direction</c>; <see cref="DirectionToLight"/> is the one place that is written down.
+/// them. A light shines along its forward axis, local <c>-Z</c>, so the direction <em>to</em> it is
+/// <c>Vector3.Transform(Vector3.UnitZ, rotation)</c>: the renderer negates <c>Transform.Forward</c> to upload
+/// <c>uDirLight.direction</c>, and <c>scene.frag</c> dots the surface normal against that.
+/// <see cref="DirectionToLight"/> is the one place that is written down.
 /// <see cref="Matrix4x4.CreateOrthographicOffCenter"/> is right-handed and takes positive plane distances, so the NDC
 /// depth it produces rises from the near plane to the far one in the range <c>[0, 1]</c> — the Direct3D convention, not
 /// OpenGL's <c>[-1, 1]</c>. The depth <em>texture</em> therefore holds <c>[(0 + 1) / 2, (1 + 1) / 2]</c>, because the
@@ -134,7 +135,8 @@ public static class LightSpaceFit
     private const float VerticalTolerance = 0.999f;
 
     /// <summary>
-    /// The direction <em>to</em> a light of this rotation: the object's local <c>-Z</c>, normalized.
+    /// The direction <em>to</em> a light of this world rotation: the object's local <c>+Z</c>, normalized. The light
+    /// itself shines the other way, along <c>-Z</c>.
     /// </summary>
     /// <remarks>
     /// A zero-length result — a rotation that produced a degenerate vector — falls back to straight up. A NaN here
@@ -143,7 +145,7 @@ public static class LightSpaceFit
     /// </remarks>
     public static Vector3 DirectionToLight(Quaternion lightRotation)
     {
-        Vector3 direction = Vector3.Transform(-Vector3.UnitZ, lightRotation);
+        Vector3 direction = Vector3.Transform(Vector3.UnitZ, lightRotation);
 
         return direction.LengthSquared() > 1e-12f ? Vector3.Normalize(direction) : Vector3.UnitY;
     }

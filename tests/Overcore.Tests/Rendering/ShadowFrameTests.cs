@@ -237,6 +237,24 @@ public class ShadowFrameTests
         frame.LightDirection.Z.Should().BeApproximately(-toLight.Z, 0.001f);
     }
 
+    [Fact]
+    public void TheShadowLightTravelsTheWayTheSunPoints()
+    {
+        // The lit pass shines the sun along its forward axis, so the maps have to be drawn looking the same way. The
+        // pitch is on the parent, because it is the world rotation that counts.
+        GameObject parent = new("pivot");
+        parent.Transform.Rotation = System.Numerics.Quaternion.CreateFromAxisAngle(
+            System.Numerics.Vector3.UnitX,
+            -MathF.PI / 4f);
+        GameObject gameObject = CascadingLight();
+        gameObject.Transform.Parent = parent.Transform;
+
+        ShadowFrame frame = ShadowFrame.Build([parent, gameObject], Camera(), 16f / 9f);
+
+        frame.LightDirection.Y.Should().BeLessThan(-0.7f, "this sun is above the horizon");
+        System.Numerics.Vector3.Distance(frame.LightDirection, gameObject.Transform.Forward).Should().BeLessThan(0.001f);
+    }
+
     // ---------------------------------------------------------------- resolution
 
     [Fact]

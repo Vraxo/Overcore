@@ -119,7 +119,9 @@ public sealed class ShadowFrame
         CascadeRange[] ranges = directional is null ? [] : settings.Ranges(camera.NearClipPlane);
         CascadeFit[] fits = new CascadeFit[ranges.Length];
         Vector3[] corners = new Vector3[ranges.Length * 8];
-        Vector3 directionToLight = directional is null ? Vector3.UnitY : NormalizeDirection(directional.Transform.Forward);
+        Vector3 directionToLight = directional is null
+            ? Vector3.UnitY
+            : LightSpaceFit.DirectionToLight(directional.Transform.WorldRotation);
 
         if (directional is not null)
         {

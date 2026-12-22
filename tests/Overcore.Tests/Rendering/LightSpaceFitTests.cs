@@ -226,22 +226,20 @@ public class LightSpaceFitTests
     // ---------------------------------------------------------------- the direction convention
 
     [Fact]
-    public void TheLightTravelsAwayFromTheSun()
+    public void ALightShiningDownHasItsSunOverhead()
     {
-        // The renderer uploads "direction to light" to the shader; the fit needs where the light *goes*. Getting this
-        // backwards points every shadow away from the sun, which looks correct in a scene with one caster.
-        Quaternion facingDown = Quaternion.CreateFromAxisAngle(Vector3.UnitX, MathF.PI / 2f);
+        // The sun is where the light comes from, opposite to the way it points. Returning the forward axis here draws
+        // every shadow map from underneath the floor, and nothing on the floor is ever in shadow.
+        Quaternion facingDown = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -MathF.PI / 2f);
 
-        Vector3 toLight = LightSpaceFit.DirectionToLight(facingDown);
-
-        // The object's own -Z, as scene.frag dots against.
-        Approximately(Vector3.Transform(toLight, Quaternion.Inverse(facingDown)), -Vector3.UnitZ).Should().BeTrue();
+        Approximately(Vector3.Transform(-Vector3.UnitZ, facingDown), -Vector3.UnitY).Should().BeTrue("it points down");
+        Approximately(LightSpaceFit.DirectionToLight(facingDown), Vector3.UnitY).Should().BeTrue();
     }
 
     [Fact]
-    public void AZeroRotationLooksStraightDownTheForwardAxis()
+    public void AZeroRotationPutsTheSunBehindTheForwardAxis()
     {
-        Approximately(LightSpaceFit.DirectionToLight(Quaternion.Identity), -Vector3.UnitZ).Should().BeTrue();
+        Approximately(LightSpaceFit.DirectionToLight(Quaternion.Identity), Vector3.UnitZ).Should().BeTrue();
     }
 
     [Fact]

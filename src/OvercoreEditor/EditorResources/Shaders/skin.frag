@@ -357,7 +357,7 @@ float ShadowFactor(vec3 worldPos, vec3 normal)
         return 1.0;
     }
 
-    float ndotl = max(dot(normal, -normalize(uDirLight.direction)), 0.0);
+    float ndotl = max(dot(normal, normalize(uDirLight.direction)), 0.0);
 
     // The normal offset: move the sample off the surface along its own normal before projecting it. This is the bias
     // that fixes acne on a curved surface without detaching the shadow at the contact point.
