@@ -5,6 +5,7 @@ using Overcore.Core.Logging;
 using Overcore.Rendering.OpenTK;
 using Overcore.RenderingInterface;
 using Overcore.Serialization;
+using Overcore.Utils;
 using OvercoreEditor.Core;
 using OvercoreEditor.Undo;
 
@@ -54,6 +55,12 @@ public class Editor : Engine
     {
         var previousProject = ProjectManager.CurrentProject;
         ProjectManager.LoadProject(projectRoot);
+
+        // Addressables resolves against the current project (loose editor simulation or built catalog).
+        ProjectFiles.ClearBundles();
+        AssetService.Initialize(projectRoot);
+        AssetService.ResourceManager = ResourceManager;
+        AssetService.SceneManager = SceneManager;
 
         // Projects selected after startup need the same script and scene setup as
         // projects loaded from the command line or the last-project setting.

@@ -1,4 +1,5 @@
 using Overcore;
+using Overcore.Addressables;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
@@ -151,15 +152,38 @@ internal sealed class EditorSessionScene
     {
         failure = string.Empty;
 
+        AssetHandle<string>? sceneBundleHandle = null;
         if (_session._scene.ProjectRoot is { } projectRoot)
         {
             // Asset paths in the scene are relative to the project, and a packaged project keeps them in
-            // Assets.pak, so both have to be pointed at the project folder before the scene is read.
+            // Assets.pak or split bundles, so both have to be pointed at the project folder first.
             ProjectFiles.ProjectRoot = projectRoot;
             ProjectFiles.Initialize(projectRoot);
+            _session.AssetService.Initialize(projectRoot);
+            _session.AssetService.ResourceManager = _session.ResourceManager;
+            _session.AssetService.SceneManager = _session.SceneManager;
+
+            // For split-bundle builds, acquire the scene's bundle and its dependency closure before
+            // SceneLoader reads the scene and its references. Loose projects fall through to disk.
+            string relative = Path.GetRelativePath(projectRoot, path).Replace('\\', '/');
+            try
+            {
+                sceneBundleHandle = _session.AssetService.LoadTextAsync(relative).GetAwaiter().GetResult();
+            }
+            catch (FileNotFoundException)
+            {
+            }
         }
 
-        List<GameObject> objects = _session.SceneLoader.LoadScene(path);
+        List<GameObject> objects;
+        try
+        {
+            objects = _session.SceneLoader.LoadScene(path);
+        }
+        finally
+        {
+            sceneBundleHandle?.Release();
+        }
 
         // An empty scene and a file that is not a scene both load as no objects, and they are not the same
         // thing: the first is a project with nothing in it yet, the second is a broken start scene.

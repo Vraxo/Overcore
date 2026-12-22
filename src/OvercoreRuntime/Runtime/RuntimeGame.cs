@@ -14,6 +14,7 @@ public class RuntimeGame : Engine
 {
     private const string GameScriptsDll = "GameScripts.dll";
     private const string ConfigFile = "project.yaml";
+    private Overcore.Addressables.SceneHandle? _startSceneHandle;
 
     public RuntimeGame() : base("Overcore Game", true, GraphicsAPI.OpenTK)
     {
@@ -21,8 +22,11 @@ public class RuntimeGame : Engine
 
     protected override void LoadContent()
     {
-        // Initialize Virtual File System
+        // Initialize Virtual File System and the Addressables catalog (if the build shipped split bundles).
         ProjectFiles.Initialize(AppContext.BaseDirectory);
+        AssetService.Initialize(AppContext.BaseDirectory);
+        AssetService.ResourceManager = ResourceManager;
+        AssetService.SceneManager = SceneManager;
 
         ResourceManager.LoadInitialAssets();
         RegisterInternalComponents();
@@ -93,12 +97,25 @@ public class RuntimeGame : Engine
             catch { }
         }
 
-        // ProjectFiles.Open finds it in pack or disk
+        // Loading through AssetService acquires the start scene's bundle (and its dependency closure)
+        // for split-bundle builds, and falls back to disk for loose and legacy Assets.pak builds.
         Logger.Info($"[Runtime] Loading scene: {startScenePath}");
-        var gameObjects = SceneLoader.LoadScene(startScenePath);
-        var scene = new Scene(startScenePath, gameObjects);
-        SceneManager.OpenScene(scene);
-        SceneManager.Start();
+        try
+        {
+            _startSceneHandle = AssetService.LoadSceneAsync(startScenePath, LoadSceneMode.Single)
+                .GetAwaiter().GetResult();
+
+            if (_startSceneHandle is null)
+            {
+                Logger.Error($"[Runtime] Could not load start scene '{startScenePath}'.");
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            Logger.Error($"[Runtime] Failed to load start scene '{startScenePath}': {ex.Message}");
+            return;
+        }
 
         // A standalone game always advances, so generated terrain collision belongs in the world from the start.
         Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);

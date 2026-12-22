@@ -1,3 +1,4 @@
+using Overcore.Addressables;
 using Overcore.Components;
 using Overcore.Core.Logging;
 using Overcore.Rendering;
@@ -17,6 +18,7 @@ public abstract class Engine
     public readonly IResourceManager ResourceManager;
     public readonly SceneLoader SceneLoader;
     public readonly SceneManager SceneManager;
+    public readonly AssetService AssetService;
     public IRenderer Renderer { get; }
 
     protected GameObject? SelectedGameObject { get; set; }
@@ -87,6 +89,12 @@ public abstract class Engine
         {
             SceneLoader = SceneLoader
         };
+        AssetService = new AssetService
+        {
+            ResourceManager = ResourceManager,
+            SceneManager = SceneManager
+        };
+        AssetService.Initialize(AppContext.BaseDirectory);
 
         // Game loop is created last, as it depends on the Update/Draw methods
         _gameLoop = new(_gameWindow, Update, Draw);
@@ -245,6 +253,7 @@ public abstract class Engine
 
     private void DisposeResources()
     {
+        AssetService.Dispose();
         SceneManager.Dispose();
         _backend.Dispose();
     }

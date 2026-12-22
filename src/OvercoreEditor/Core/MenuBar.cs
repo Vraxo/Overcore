@@ -18,6 +18,7 @@ public class MenuBar
     public event Action? ResetLayoutRequested;
     public event Action? InputDebuggerRequested;
     public event Action? AudioMixerRequested;
+    public event Action? AddressablesRequested;
 
     public MenuBar(Editor editor, SceneSerializer sceneSerializer, HistoryManager history)
     {
@@ -72,6 +73,13 @@ public class MenuBar
                 if (ImGui.MenuItem("Pack Assets on Build", "", ref pack))
                 {
                     _editor.ProjectManager.CurrentProject.PackAssets = pack;
+                    _editor.ProjectManager.CurrentProject.Save();
+                }
+
+                bool addressables = _editor.ProjectManager.CurrentProject.UseAddressables;
+                if (ImGui.MenuItem("Split Bundles on Build (Addressables)", "", ref addressables))
+                {
+                    _editor.ProjectManager.CurrentProject.UseAddressables = addressables;
                     _editor.ProjectManager.CurrentProject.Save();
                 }
 
@@ -132,6 +140,7 @@ public class MenuBar
         {
             if (ImGui.MenuItem("Input Debugger")) InputDebuggerRequested?.Invoke();
             if (ImGui.MenuItem("Audio Mixer")) AudioMixerRequested?.Invoke();
+            if (ImGui.MenuItem("Addressables...")) AddressablesRequested?.Invoke();
             if (ImGui.MenuItem("Reset Layout"))
             {
                 ResetLayoutRequested?.Invoke();

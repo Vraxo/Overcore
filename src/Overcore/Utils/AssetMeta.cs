@@ -105,7 +105,7 @@ public static class AssetMeta
     private static string SidecarPath(string filePath) => filePath + Suffix;
 
     /// <summary>A guid that is the same for the same path on every run, for assets with no sidecar to read.</summary>
-    private static string StableFromPath(string filePath)
+    public static string StableFromPath(string filePath)
     {
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(filePath)));
         return Convert.ToHexString(hash)[..32].ToLowerInvariant();
