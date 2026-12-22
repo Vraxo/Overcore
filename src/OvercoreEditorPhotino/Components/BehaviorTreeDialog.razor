@@ -1,0 +1,386 @@
+@using Overcore.AI
+@inject EditorHostService Host
+
+@if (Visible)
+{
+    <div class="dialog-scrim"></div>
+    <section class="dialog behavior-tree-dialog" role="dialog" aria-modal="true" aria-labelledby="behavior-tree-title">
+        <h2 id="behavior-tree-title" class="dialog-title">Behavior Tree</h2>
+        @if (_tree is not null)
+        {
+            <p class="dialog-text">@_loadedPath @(_dirty ? "*" : "")</p>
+            <p class="dialog-hint">
+                Structured editor for <code>.behavior</code> YAML (docs/ai.md). Edits are in-memory until Save;
+                file saves are separate from scene Undo. Built-in node types only — code-built custom nodes have no file form.
+            </p>
+
+            <div class="btree-row">
+                <label>Tree name</label>
+                <input class="dialog-input" value="@_tree.Name" @onchange="ChangeTreeName" />
+            </div>
+            <div class="btree-row">
+                <label>Description</label>
+                <input class="dialog-input" value="@_tree.Description" @onchange="ChangeDescription" />
+            </div>
+
+            <details open>
+                <summary>Blackboard schema</summary>
+                @for (int i = 0; i < _tree.BlackboardSchema.Count; i++)
+                {
+                    int idx = i;
+                    BlackboardEntryDefinition entry = _tree.BlackboardSchema[i];
+                    <div class="btree-row">
+                        <input class="dialog-input" value="@entry.Key" title="Key"
+                               @onchange="e => ReplaceEntry(idx, WithKey(entry, Text(e)))" />
+                        <select class="dialog-input btree-type" value="@entry.Type.ToString()" title="Type"
+                                @onchange="e => ReplaceEntry(idx, WithType(entry, ParseEntryType(e)))">
+                            @foreach (string typeName in Enum.GetNames<BlackboardValueType>())
+                            {
+                                <option value="@typeName">@typeName</option>
+                            }
+                        </select>
+                        @switch (entry.Type)
+                        {
+                            case BlackboardValueType.Float:
+                                <input type="number" step="any" class="dialog-input btree-num" title="Default"
+                                       value="@entry.FloatDefault.ToString(CultureInfo.InvariantCulture)"
+                                       @onchange="e => ReplaceEntry(idx, WithFloat(entry, ParseFloat(e)))" />
+                                break;
+                            case BlackboardValueType.Int:
+                                <input type="number" step="1" class="dialog-input btree-num" title="Default"
+                                       value="@entry.IntDefault.ToString(CultureInfo.InvariantCulture)"
+                                       @onchange="e => ReplaceEntry(idx, WithInt(entry, ParseInt(e)))" />
+                                break;
+                            case BlackboardValueType.Bool:
+                                <input type="checkbox" checked="@entry.BoolDefault" title="Default"
+                                       @onchange="e => ReplaceEntry(idx, WithBool(entry, Truth(e)))" />
+                                break;
+                            case BlackboardValueType.String:
+                                <input class="dialog-input" title="Default" value="@entry.StringDefault"
+                                       @onchange="e => ReplaceEntry(idx, WithString(entry, Text(e)))" />
+                                break;
+                            case BlackboardValueType.Vector3:
+                                <input class="dialog-input" title="Default (x, y, z)"
+                                       value="@FormatVector(entry.VectorDefault)"
+                                       @onchange="e => ReplaceEntry(idx, WithVector(entry, ParseVector(e)))" />
+                                break;
+                            default:
+                                <span class="dialog-hint" title="Object defaults are always unset">—</span>
+                                break;
+                        }
+                        <button type="button" class="editor-button" title="Remove entry" @onclick="() => RemoveEntry(idx)">✕</button>
+                    </div>
+                }
+                <button type="button" class="editor-button" @onclick="AddEntry">Add blackboard key</button>
+            </details>
+
+            <details open>
+                <summary>Root node</summary>
+                <BehaviorTreeNodeEditor Node="_tree.Root" Replaced="ReplaceRoot" Changed="MarkDirty" />
+            </details>
+
+            <div class="dialog-actions">
+                <button type="button" class="editor-button primary" @onclick="Save">Save Behavior Tree</button>
+                <button type="button" class="editor-button" @onclick="Reload">Reload / Discard Draft</button>
+            </div>
+        }
+        else
+        {
+            <p class="dialog-text">Create a Behavior Tree in the Content Browser, or double-click a <code>.behavior</code> file to edit it.</p>
+        }
+        @if (_status.Length > 0)
+        {
+            <p class="dialog-hint" role="status">@_status</p>
+        }
+        <div class="dialog-actions">
+            <button type="button" class="editor-button" @onclick="() => OnClose.InvokeAsync()">Close (keep draft)</button>
+        </div>
+    </section>
+}
+
+@code {
+    [Parameter] public bool Visible { get; set; }
+    [Parameter] public string? AssetPath { get; set; }
+    [Parameter] public string? InitialError { get; set; }
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private BehaviorTree? _tree;
+    private string? _loadedPath;
+    private string? _loadedFullPath;
+    private string? _loadedRoot;
+    private string _status = "";
+    private bool _dirty;
+
+    protected override void OnParametersSet()
+    {
+        if (!Visible)
+        {
+            return;
+        }
+
+        if (InitialError is not null)
+        {
+            _status = InitialError;
+        }
+
+        if (Host.ProjectRoot != _loadedRoot)
+        {
+            _loadedRoot = Host.ProjectRoot;
+            _tree = null;
+            _loadedPath = null;
+            _loadedFullPath = null;
+            _dirty = false;
+        }
+
+        if (AssetPath is not null && AssetPath != _loadedPath)
+        {
+            if (_dirty)
+            {
+                _status = "Save or Reload the current draft before opening another behavior tree.";
+            }
+            else
+            {
+                _loadedPath = AssetPath;
+                Reload();
+            }
+        }
+    }
+
+    private void Reload()
+    {
+        if (_loadedPath is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _loadedFullPath = Resolve(_loadedPath);
+            _tree = BehaviorTreeAsset.Load(_loadedFullPath);
+            _dirty = false;
+            _status = "Reloaded.";
+        }
+        catch (Exception exception)
+        {
+            _tree = null;
+            _status = exception.Message;
+        }
+    }
+
+    private void Save()
+    {
+        if (_tree is null || _loadedFullPath is null)
+        {
+            return;
+        }
+
+        try
+        {
+            BehaviorTreeAsset.Save(_loadedFullPath, _tree);
+            _dirty = false;
+            _status = "Saved.";
+        }
+        catch (Exception exception)
+        {
+            _status = exception.Message;
+        }
+    }
+
+    private string Resolve(string relativePath)
+    {
+        string? root = Host.ProjectRoot;
+        if (root is null)
+        {
+            throw new InvalidOperationException("No project is open.");
+        }
+
+        string rootFull = Path.GetFullPath(root);
+        string full = Path.GetFullPath(Path.IsPathRooted(relativePath) ? relativePath : Path.Combine(rootFull, relativePath));
+        string relative = Path.GetRelativePath(rootFull, full);
+        if (Path.IsPathRooted(relative) || relative == ".."
+            || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+            || !full.EndsWith(BehaviorTreeAsset.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Choose a .behavior file inside the open project.");
+        }
+
+        return full;
+    }
+
+    private Task MarkDirty()
+    {
+        _dirty = true;
+        StateHasChanged();
+        return Task.CompletedTask;
+    }
+
+    private Task ReplaceRoot(BTNode newRoot)
+    {
+        if (_tree is not null)
+        {
+            _tree.Root = newRoot;
+        }
+
+        return MarkDirty();
+    }
+
+    private void ChangeTreeName(ChangeEventArgs e)
+    {
+        if (_tree is null)
+        {
+            return;
+        }
+
+        string text = Text(e);
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            _tree.Name = text;
+        }
+
+        _ = MarkDirty();
+    }
+
+    private void ChangeDescription(ChangeEventArgs e)
+    {
+        if (_tree is null)
+        {
+            return;
+        }
+
+        _tree.Description = Text(e);
+        _ = MarkDirty();
+    }
+
+    private void AddEntry()
+    {
+        if (_tree is null)
+        {
+            return;
+        }
+
+        string key = "NewKey";
+        for (int suffix = 1; _tree.BlackboardSchema.Any(entry => entry.Key == key); suffix++)
+        {
+            key = $"NewKey{suffix}";
+        }
+
+        _tree.BlackboardSchema.Add(BlackboardEntryDefinition.Float(key));
+        _ = MarkDirty();
+    }
+
+    private void RemoveEntry(int index)
+    {
+        if (_tree is not null && index >= 0 && index < _tree.BlackboardSchema.Count)
+        {
+            _tree.BlackboardSchema.RemoveAt(index);
+        }
+
+        _ = MarkDirty();
+    }
+
+    private void ReplaceEntry(int index, BlackboardEntryDefinition entry)
+    {
+        if (_tree is not null && index >= 0 && index < _tree.BlackboardSchema.Count)
+        {
+            _tree.BlackboardSchema[index] = entry;
+        }
+
+        _ = MarkDirty();
+    }
+
+    private static BlackboardEntryDefinition CopyEntry(BlackboardEntryDefinition entry) => new(entry.Key, entry.Type)
+    {
+        FloatDefault = entry.FloatDefault,
+        IntDefault = entry.IntDefault,
+        BoolDefault = entry.BoolDefault,
+        StringDefault = entry.StringDefault,
+        VectorDefault = entry.VectorDefault,
+        ObjectDefault = entry.ObjectDefault,
+    };
+
+    private static BlackboardEntryDefinition WithKey(BlackboardEntryDefinition entry, string key) =>
+        string.IsNullOrWhiteSpace(key) ? entry : new BlackboardEntryDefinition(key, entry.Type)
+        {
+            FloatDefault = entry.FloatDefault,
+            IntDefault = entry.IntDefault,
+            BoolDefault = entry.BoolDefault,
+            StringDefault = entry.StringDefault,
+            VectorDefault = entry.VectorDefault,
+            ObjectDefault = entry.ObjectDefault,
+        };
+
+    private static BlackboardEntryDefinition WithType(BlackboardEntryDefinition entry, BlackboardValueType type) =>
+        new(entry.Key, type)
+        {
+            FloatDefault = type == BlackboardValueType.Float ? entry.FloatDefault : 0f,
+            IntDefault = type == BlackboardValueType.Int ? entry.IntDefault : 0,
+            BoolDefault = type == BlackboardValueType.Bool && entry.BoolDefault,
+            StringDefault = type == BlackboardValueType.String ? entry.StringDefault : string.Empty,
+            VectorDefault = type == BlackboardValueType.Vector3 ? entry.VectorDefault : Vector3.Zero,
+        };
+
+    private static BlackboardEntryDefinition WithFloat(BlackboardEntryDefinition entry, float value)
+    {
+        BlackboardEntryDefinition copy = CopyEntry(entry);
+        copy.FloatDefault = value;
+        return copy;
+    }
+
+    private static BlackboardEntryDefinition WithInt(BlackboardEntryDefinition entry, int value)
+    {
+        BlackboardEntryDefinition copy = CopyEntry(entry);
+        copy.IntDefault = value;
+        return copy;
+    }
+
+    private static BlackboardEntryDefinition WithBool(BlackboardEntryDefinition entry, bool value)
+    {
+        BlackboardEntryDefinition copy = CopyEntry(entry);
+        copy.BoolDefault = value;
+        return copy;
+    }
+
+    private static BlackboardEntryDefinition WithString(BlackboardEntryDefinition entry, string value)
+    {
+        BlackboardEntryDefinition copy = CopyEntry(entry);
+        copy.StringDefault = value;
+        return copy;
+    }
+
+    private static BlackboardEntryDefinition WithVector(BlackboardEntryDefinition entry, Vector3 value)
+    {
+        BlackboardEntryDefinition copy = CopyEntry(entry);
+        copy.VectorDefault = value;
+        return copy;
+    }
+
+    private static string FormatVector(Vector3 value) =>
+        $"{value.X.ToString(CultureInfo.InvariantCulture)}, {value.Y.ToString(CultureInfo.InvariantCulture)}, {value.Z.ToString(CultureInfo.InvariantCulture)}";
+
+    private static Vector3 ParseVector(ChangeEventArgs e)
+    {
+        string[] parts = Text(e).Split(',');
+        if (parts.Length == 3
+            && float.TryParse(parts[0].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+            && float.TryParse(parts[1].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+            && float.TryParse(parts[2].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float z))
+        {
+            return new Vector3(x, y, z);
+        }
+
+        return Vector3.Zero;
+    }
+
+    private static BlackboardValueType ParseEntryType(ChangeEventArgs e) =>
+        Enum.TryParse<BlackboardValueType>(Text(e), ignoreCase: true, out BlackboardValueType type) ? type : BlackboardValueType.Float;
+
+    private static string Text(ChangeEventArgs e) => e.Value?.ToString() ?? string.Empty;
+
+    private static bool Truth(ChangeEventArgs e) => e.Value is true || string.Equals(Text(e), "true", StringComparison.OrdinalIgnoreCase);
+
+    private static float ParseFloat(ChangeEventArgs e) =>
+        float.TryParse(Text(e), NumberStyles.Float, CultureInfo.InvariantCulture, out float value) ? value : 0f;
+
+    private static int ParseInt(ChangeEventArgs e) =>
+        int.TryParse(Text(e), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value) ? value : 0;
+}

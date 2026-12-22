@@ -127,4 +127,40 @@ public sealed class BehaviorTreeAssetTests : IDisposable
         BehaviorTreeAsset.Load(path).Name.Should().Be("Renamed");
         File.ReadAllText(path).Should().Contain("Name: Renamed");
     }
+
+    [Fact]
+    public void SerializeDeserialize_RoundTripsThroughTextAlone()
+    {
+        // The editor panels validate drafts in memory: text in, tree out, no file involved.
+        string yaml = BehaviorTreeAsset.Serialize(SampleTree());
+        BehaviorTree tree = BehaviorTreeAsset.Deserialize(yaml);
+
+        tree.Name.Should().Be("Patrol");
+        tree.Description.Should().Be("Walks between two points and idles.");
+        tree.Root.Should().BeOfType<BTSelector>();
+
+        Action parse = () => BehaviorTreeAsset.Deserialize("Name: Empty\n");
+        parse.Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
+    public void Create_WritesALoadableTemplateWithMeta()
+    {
+        string path = PathFor("NewBehavior.behavior");
+        BehaviorTree tree = BehaviorTreeAsset.Create(path);
+
+        tree.Name.Should().Be("NewBehavior");
+        File.Exists(path).Should().BeTrue();
+        File.Exists(path + ".tmp").Should().BeFalse("the atomic save moves its tmp file into place");
+        File.Exists(path + AssetMeta.Suffix).Should().BeTrue();
+
+        BehaviorTree loaded = BehaviorTreeAsset.Load(path);
+        loaded.Root.Should().BeOfType<BTSelector>();
+        BTSelector selector = (BTSelector)loaded.Root;
+        selector.Children.Should().HaveCount(2);
+        selector.Children[0].Should().BeOfType<BTSequence>();
+        selector.Children[1].Should().BeOfType<WaitTask>();
+        loaded.BlackboardSchema.Select(entry => entry.Key)
+            .Should().Equal("Target", "TargetKnown", "MoveDestination");
+    }
 }

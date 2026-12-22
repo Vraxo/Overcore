@@ -1,9 +1,10 @@
 # AI: BehaviorTree, Blackboard & Perception
 
-> **Status: runtime implemented.** `AIController`, `AIPerception` (sight + hearing) and
+> **Status: runtime + editors implemented.** `AIController`, `AIPerception` (sight + hearing) and
 > `AIAimTarget` components, the `BehaviorTree`/`Blackboard` runtime, `.behavior` YAML assets,
-> and the Lootopia bot behavior built on them. There is no editor graph yet — trees are
-> authored as YAML or in C# (§7).
+> the Lootopia bot behavior built on them, and editor support in both editors (§6). There is no
+> freeform graph canvas yet — editing is a structured tree (web editor) or validated YAML
+> (native editor) (§7).
 
 Overcore had the legs of game AI and not the brain: `NavMeshSurface` bakes a navmesh and
 `NavMeshAgent` steers along it, but nothing decided *where to go, when to aim, or what it could
@@ -167,10 +168,23 @@ Root:
 Parameters ride as invariant-culture text so the format stays open to new fields without a
 version bump per knob; unknown node/decorator/service types fail loudly on load.
 
+**Editing.** Both content browsers know the extension: *Create Behavior Tree* writes a starter
+tree (`BehaviorTreeAsset.Create` — chase-while-known, else idle), and double-clicking one opens
+its editor. The **web editor** gets the structured dialog (`BehaviorTreeDialog` +
+`BehaviorTreeNodeEditor`): tree name/description, a blackboard-schema grid (key, type, default),
+and the node hierarchy itself — type and parameter fields per node (edits replace the node,
+since runtime parameters are get-only), children add/remove/reorder, services on composites,
+decorators with invert/abort-running. The **native editor** gets the YAML panel
+(`BehaviorTreePanel`, the Input Actions pattern): text draft, runtime-parser validation, save
+through the asset writer so the `.meta` guid survives. `BehaviorTreeAsset.Serialize` /
+`Deserialize` are the in-memory pair both editors validate against.
+
 ## 7. Honest gaps
 
-- **No editor graph.** Trees are YAML or C#; a visual editor would sit on the same asset type,
-  the way the AnimatorController's runtime preceded its authoring.
+- **No freeform graph canvas (yet).** The web editor edits the hierarchy as an indented tree and
+  the native editor as validated YAML; neither lays nodes out on a canvas. The asset carries no
+  layout positions today — a canvas would add them as optional document fields, the way the
+  AnimatorController's runtime preceded its authoring.
 - **Hearing is range-only, and senses are fed by hand.** `ReportSound` scales by loudness and
   memory, but walls occlude nothing and no component emits sounds for you — a weapon script (or a
   footstep system) calls `ReportSound` when it fires/steps. There is also no EQS-style query

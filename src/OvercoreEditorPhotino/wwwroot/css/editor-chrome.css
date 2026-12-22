@@ -257,6 +257,48 @@
     color: var(--theme-foreground-hover);
 }
 
+/* Behavior-tree structured editor (BehaviorTreeDialog / BehaviorTreeNodeEditor): rows of
+   compact inputs, children indented by the component's inline margin. */
+.behavior-tree-dialog .dialog-input {
+    width: auto;
+}
+
+.btree-node {
+    border-left: var(--theme-border-width) solid var(--theme-input-outline);
+    padding: 4px 0 4px 8px;
+    margin: 4px 0;
+}
+
+.btree-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 4px 0;
+}
+
+.btree-row label {
+    color: var(--theme-accent-gray);
+    font-size: var(--theme-font-small);
+}
+
+.btree-type {
+    width: 150px;
+}
+
+.btree-name {
+    width: 180px;
+}
+
+.btree-num {
+    width: 90px;
+}
+
+.btree-services,
+.btree-decorators {
+    margin-top: 6px;
+}
+
 .dialog-hint {
     margin: 0;
     color: var(--theme-accent-gray);

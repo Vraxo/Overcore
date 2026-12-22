@@ -36,14 +36,36 @@ public static class BehaviorTreeAsset
         .WithTypeConverter(new Vector3YamlTypeConverter())
         .Build();
 
-    /// <summary>Writes a tree to <paramref name="filePath"/>, plus its <c>.meta</c> sidecar.</summary>
+    /// <summary>Writes a tree to <paramref name="filePath"/> (tmp file + move, so a crash mid-save cannot tear the asset), plus its <c>.meta</c> sidecar.</summary>
     public static void Save(string filePath, BehaviorTree tree)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
         ArgumentNullException.ThrowIfNull(tree);
 
-        File.WriteAllText(filePath, Serializer.Serialize(BehaviorTreeDocument.From(tree)), new UTF8Encoding(false));
+        string tmpPath = filePath + ".tmp";
+        File.WriteAllText(tmpPath, Serialize(tree), new UTF8Encoding(false));
+        File.Move(tmpPath, filePath, overwrite: true);
         AssetMeta.GetOrCreate(filePath);
+    }
+
+    /// <summary>The YAML text for a tree — what <see cref="Save"/> writes, without touching disk. Editor panels validate drafts with it round-tripped.</summary>
+    public static string Serialize(BehaviorTree tree)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        return Serializer.Serialize(BehaviorTreeDocument.From(tree));
+    }
+
+    /// <summary>Parses a tree from YAML text (<see cref="Serialize"/>'s counterpart; <see cref="Load"/> is the file form).</summary>
+    public static BehaviorTree Deserialize(string yaml)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(yaml);
+        BehaviorTreeDocument? document = Deserializer.Deserialize<BehaviorTreeDocument>(yaml);
+        if (document is null || document.Root is null)
+        {
+            throw new InvalidOperationException("Not a behavior tree asset (no root node).");
+        }
+
+        return document.Build();
     }
 
     /// <summary>Reads a tree from a <c>.behavior</c> file, stamping the file's identity onto it.</summary>
@@ -64,6 +86,39 @@ public static class BehaviorTreeAsset
             tree.AssetGuid = guid;
         }
 
+        return tree;
+    }
+
+    /// <summary>
+    /// The starter tree editors create: chase the perception <c>Target</c> while it is known
+    /// (abort-running decorator, service-tracked destination, MoveTo), otherwise idle on a Wait —
+    /// the patrol shape from <c>docs/ai.md</c> §6.
+    /// </summary>
+    public static BehaviorTree CreateTemplate(string name)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+
+        MoveToTask moveTo = new(vectorKey: "MoveDestination", acceptRadius: 0.5f);
+        BTSequence chase = new(moveTo);
+        chase.WithService(new MoveTargetService("Target", "MoveDestination"));
+        chase.WithDecorator(new BlackboardBoolDecorator("TargetKnown", expected: true) { AbortRunning = true });
+
+        BehaviorTree tree = new(name, new BTSelector(chase, BT.Wait(0.5f)))
+        {
+            Description = "Chases the perceived Target; idles when nothing is known.",
+        };
+        tree.BlackboardSchema.Add(BlackboardEntryDefinition.Object("Target"));
+        tree.BlackboardSchema.Add(BlackboardEntryDefinition.Bool("TargetKnown"));
+        tree.BlackboardSchema.Add(BlackboardEntryDefinition.Vector("MoveDestination"));
+        return tree;
+    }
+
+    /// <summary>Writes a fresh template tree to <paramref name="filePath"/> (name defaults to the file name) and returns it.</summary>
+    public static BehaviorTree Create(string filePath, string? name = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+        BehaviorTree tree = CreateTemplate(name ?? Path.GetFileNameWithoutExtension(filePath));
+        Save(filePath, tree);
         return tree;
     }
 }

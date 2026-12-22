@@ -1,3 +1,4 @@
+using Overcore.AI;
 using Overcore.Components;
 using Overcore.Audio;
 using Overcore.InputSystem;
@@ -23,6 +24,7 @@ public class ContentBrowserPanel : IDisposable
     private readonly EditorTextureManager _textureManager;
     private string _currentDirectory;
     private readonly InputActionsPanel _inputActions = new();
+    private readonly BehaviorTreePanel _behaviorTree = new();
     private readonly AudioMixerPanel _audioMixer = new();
     public void ShowInputDebugger() => _inputActions.ShowDebugger();
     public void ShowAudioMixer() => _audioMixer.Show();
@@ -65,6 +67,7 @@ public class ContentBrowserPanel : IDisposable
 
         ImGui.End();
         _inputActions.Draw(_editor.ProjectManager.CurrentProject?.RootPath ?? _currentDirectory);
+        _behaviorTree.Draw(_editor.ProjectManager.CurrentProject?.RootPath ?? _currentDirectory);
         _audioMixer.Draw();
     }
 
@@ -88,6 +91,18 @@ public class ContentBrowserPanel : IDisposable
             catch (Exception exception) { Logger.Error($"[Input] {exception.Message}"); }
         }
         if (ImGui.MenuItem("Input Debugger...")) _inputActions.ShowDebugger();
+        if (ImGui.MenuItem("Create Behavior Tree"))
+        {
+            try
+            {
+                string root = _editor.ProjectManager.CurrentProject!.RootPath;
+                string path = Path.Combine(_currentDirectory, "BehaviorTree" + BehaviorTreeAsset.Extension);
+                for (int suffix = 1; File.Exists(path); suffix++) path = Path.Combine(_currentDirectory, $"BehaviorTree {suffix}" + BehaviorTreeAsset.Extension);
+                BehaviorTreeAsset.Create(path);
+                _behaviorTree.Open(root, path);
+            }
+            catch (Exception exception) { Logger.Error($"[BehaviorTree] {exception.Message}"); }
+        }
         if (ImGui.MenuItem("Create Audio Mixer"))
         {
             string path = Path.Combine(_currentDirectory, "MainMixer" + AudioMixerAsset.Extension);
@@ -295,6 +310,10 @@ public class ContentBrowserPanel : IDisposable
         else if (path.EndsWith(InputActionAsset.Extension, StringComparison.OrdinalIgnoreCase))
         {
             _inputActions.Open(_editor.ProjectManager.CurrentProject!.RootPath, path);
+        }
+        else if (path.EndsWith(BehaviorTreeAsset.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            _behaviorTree.Open(_editor.ProjectManager.CurrentProject!.RootPath, path);
         }
         else if (path.EndsWith(AudioMixerAsset.Extension, StringComparison.OrdinalIgnoreCase))
         {
