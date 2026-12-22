@@ -1,1 +1,3 @@
-name: Lootopia
+Name: Lootopia
+StartScene: Scenes/Main.yaml
+PackAssets: false
