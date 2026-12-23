@@ -219,6 +219,9 @@ public sealed class RenderList
     /// <summary>The runs to submit, in submission order.</summary>
     public IReadOnlyList<RenderRun> Runs => _runs;
 
+    /// <summary>The script-submitted runs (§8 increment 6), in submission order.</summary>
+    public IReadOnlyList<ScriptRun> ScriptRuns => _scriptRuns;
+
     /// <summary>Every submitted instance across all runs.</summary>
     public int TotalInstances { get; private set; }
 

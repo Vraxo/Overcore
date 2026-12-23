@@ -17,8 +17,8 @@ public partial class VeldridRenderer : IRenderer
     private SkyboxRenderer _skyboxRenderer;
     private ResolveRenderer _resolveRenderer;
     private FinalPassRenderer _finalPassRenderer;
-    private readonly GtaoRenderer _gtaoRenderer;
-    private readonly DofRenderer _dofRenderer;
+    private GtaoRenderer _gtaoRenderer;
+    private DofRenderer _dofRenderer;
     private BloomRenderer _bloomRenderer;
     private VeldridUIRenderer _uiRenderer;
     private readonly IResourceManager _resourceManager;

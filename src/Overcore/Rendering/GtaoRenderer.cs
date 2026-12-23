@@ -79,7 +79,7 @@ public class GtaoRenderer : IDisposable
             AddressModeU = SamplerAddressMode.Clamp,
             AddressModeV = SamplerAddressMode.Clamp,
             AddressModeW = SamplerAddressMode.Clamp,
-            Filter = SamplerFilter.MinNearest_MagNearest_MipPoint
+            Filter = SamplerFilter.MinPoint_MagPoint_MipPoint
         });
 
         (_vertexShader, _fragmentShader) = LoadShaders(factory);

@@ -128,7 +128,7 @@ public class SceneRenderer : IDisposable
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _lightingBuffer = factory.CreateBuffer(new BufferDescription(7 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
-            BufferUsage.StructuredBuffer | BufferUsage.Dynamic));
+            BufferUsage.StructuredBufferReadOnly | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(
             ((LocalShadowMatrixData.MatrixCount * 4) + (LocalShadowAtlas.MaxLights * 2) + LocalShadowAtlas.MaxFaces + 1) * 16,
@@ -139,7 +139,7 @@ public class SceneRenderer : IDisposable
             new ResourceLayoutElementDescription("LightingProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("ShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("LocalShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
-            new ResourceLayoutElementDescription("TiledLights", ResourceKind.StructuredBuffer, ShaderStages.Fragment)));
+            new ResourceLayoutElementDescription("TiledLights", ResourceKind.StructuredBufferReadOnly, ShaderStages.Fragment)));
         _environmentLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("IrradianceTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("IrradianceSampler", ResourceKind.Sampler, ShaderStages.Fragment),

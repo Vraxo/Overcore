@@ -180,7 +180,7 @@ public sealed class OcclusionGrid
     private Vector3 CornerRay(int x, int y) => _cornerRays[y * (_resolutionX + 1) + x];
 
     private Vector3 RayFromNdc(float ndcX, float ndcY, Matrix4x4 viewToWorld) =>
-        Vector3.Normalize(Vector3.TransformDirection(
+        Vector3.Normalize(Vector3.TransformNormal(
             new Vector3(ndcX * _tanHalfFovX, ndcY * _tanHalfFovY, -1f), viewToWorld));
 
     private bool ContainsEye(in BoundingBox bounds) =>

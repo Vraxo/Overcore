@@ -162,11 +162,11 @@ internal sealed class SceneRendererRenderPass
         {
             if (run.IsInstanced)
             {
-                VeldridMeshRendererData data = backendDataProvider(run.First.Renderer);
+                VeldridMeshRendererData instancedData = backendDataProvider(run.First.Renderer);
                 commandList.SetPipeline(run.DoubleSided ? _renderer._prepassInstancedDoubleSidedPipeline : _renderer._prepassInstancedPipeline);
                 commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { view * projection, Matrix4x4.Identity });
-                commandList.SetVertexBuffer(0, data.VertexBuffer);
-                commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+                commandList.SetVertexBuffer(0, instancedData.VertexBuffer);
+                commandList.SetIndexBuffer(instancedData.IndexBuffer, IndexFormat.UInt32);
                 commandList.SetVertexBuffer(1, UploadInstances(commandList, run.Instances));
                 commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
                 commandList.DrawIndexed((uint)run.Submesh.IndexCount, (uint)run.Instances.Count, (uint)run.Submesh.IndexStart, 0, 0);
