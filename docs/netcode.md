@@ -1,8 +1,9 @@
 # Netcode: a server-authoritative simulation
 
-> **Status: steps 1 to 3 of 7 are in.** A dedicated server simulates the Lootopia scene from player commands.
-> **Nothing is sent over a network yet**: the server's only players are scripted bots or a replayed log.
-> The existing WebSocket client (`docs/networking.md`) is unchanged.
+> **Status: steps 1 to 4 of 7 are in.** Clients join a dedicated server over UDP, send it their commands and see each
+> other. **Not yet playable competitively**: nothing corrects a client's own position, other players move in
+> snapshot-sized steps, and shooting is not on the server. The old WebSocket client (`docs/networking.md`) is still
+> there for Lootopia's Node server.
 
 ## Goal
 
@@ -18,8 +19,8 @@ movement responds instantly, shots land where aimed, walls block them, and a spe
 | 1 | Headless dedicated server running the engine | in |
 | 2 | Fixed simulation tick, input as commands, shared movement, record/replay | in |
 | 3 | World collision for Lootopia; both sides move with `CharacterController` | in |
-| 4 | UDP transport, join/leave, spawning, state snapshots | next |
-| 5 | Client prediction and reconciliation; interpolation of other players | |
+| 4 | UDP transport, join/leave, spawning, state snapshots | in |
+| 5 | Client prediction and reconciliation; interpolation of other players | next |
 | 6 | Lag-compensated shooting against rewound hitboxes | |
 | 7 | Interest management (send each client only what is near), for 100 players | |
 
@@ -42,17 +43,51 @@ input ──> PlayerCommand ──> CommandBuffer ──> ICommandDriven.Simulat
 The client controller now samples input into commands at 60 Hz and draws the player between the last two ticks.
 This adds up to one tick (16.7 ms) of visual delay to movement; the camera still turns every frame.
 
+## The wire
+
+```
+client                                  server
+  Hello (salt)                ──>
+                              <──       Challenge (cookie = HMAC of address and salt; nothing stored yet)
+  Connect (cookie)            ──>
+                              <──       Welcome (player id, tick rate, spawn)
+  Commands (last 8), 60 Hz    ──>
+                              <──       Snapshot (tick, your last command, every player), 30 Hz
+  Disconnect                  <─>
+```
+
+There is no retransmission layer: the handshake repeats until answered, each command is sent eight times, and a
+newer snapshot replaces a lost one. Unverified messages are padded so replies are never larger than requests, and
+everything after the handshake must carry the cookie. **Nothing is encrypted**, so someone able to read the traffic
+can forge it.
+
+| Type | Role |
+| :--- | :--- |
+| `GameServer` | Admits, times out and removes clients, submits their commands, sends snapshots. |
+| `GameClient` | The handshake, sending commands, receiving snapshots. Knows nothing about Lootopia. |
+| `UdpTransport`, `SimulatedNetwork` | A real socket, and an in-process network with chosen delay and loss. |
+| `LootopiaOnline` | Joins from the game and shows the other players. |
+
 ## Running it
 
 ```bash
-dotnet run --project src/OvercoreServer -- --bots 16
+dotnet run --project src/OvercoreServer -- --port 7777
+dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients
 dotnet run --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record run.ovcl
 dotnet run --project src/OvercoreServer -- --replay run.ovcl
 ```
 
+To join from the game, set the `OVERCORE_SERVER` environment variable (for example `127.0.0.1:7777`), or the Island
+Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
+
 ## Limits
 
-- **No transport**, so no real clients can join.
+- **No correction.** The local player is predicted and never reconciled, so it can drift from the server's copy
+  (after heavy loss or a stall) and stay drifted.
+- **No interpolation.** Other players jump from snapshot to snapshot, unanimated.
+- **No clock sync.** A client running slightly fast fills the server's command buffer, adding up to 16 ticks
+  (267 ms) of lag.
+- **At most 22 players**, all sent to everyone in one datagram. IPv4 only.
 - **Movement cost.** In CI, 16 bots average about 3 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
   16 players and too slow for 100, which would need a real broadphase for character queries.
 - **The third-person camera does not collide**, so it can clip into mountains and rocks.
@@ -64,10 +99,8 @@ dotnet run --project src/OvercoreServer -- --replay run.ovcl
   that, because the server's state wins. Replay covers command-driven pawns, not rigid-body state.
 - **One simulation per process**: physics, the active scene and the clock are static in the engine.
 
-## Decisions still open
+## Decisions
 
-- **UDP layer (step 4):** write a small reliability/sequence layer over `System.Net.Sockets`, or adopt a library.
-- **Lootopia's Node server:** the plan replaces it with `OvercoreServer`; `LootopiaSession` would then be retired,
-  ending interoperability with the browser game.
-- Until step 4: the template's `NetworkManager` is created with `AutoJoin`, but nothing calls `Connect()`, so it
-  stays offline unless a project script does.
+- **Own UDP protocol**, not a library: what is needed is small, and a general reliability layer is not part of it.
+- **`OvercoreServer` replaces Lootopia's Node server.** `LootopiaSession` and `NetworkManager` stay until the server
+  handles combat (step 6), then go, ending interoperability with the browser game.
