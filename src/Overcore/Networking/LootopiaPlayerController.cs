@@ -1,6 +1,7 @@
 using Overcore.Attributes;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Netcode;
 using System.Numerics;
 
 namespace Overcore.Networking;
@@ -15,18 +16,21 @@ namespace Overcore.Networking;
 /// <see cref="LootopiaIslandBuilder"/> wires up; everything is resolved lazily so start
 /// order does not matter. Movement assumes the flat island top at y=0 (the builder's world).
 /// </summary>
-public class LootopiaPlayerController : Script
+public class LootopiaPlayerController : Script, IClientOnly
 {
-    public const float WalkSpeed = 8f;
-    public const float SprintSpeed = 12.5f;
-    public const float AimSpeed = 4.2f;
-    public const float CrouchSpeed = 3.8f;
-    public const float SlideSpeed = 14.5f;
-    public const float SlideDuration = 0.72f;
-    public const float Gravity = 22f;
-    public const float JumpVelocity = 8.8f;
-    public const float IslandBound = 78f;
+    public const float WalkSpeed = LootopiaMovement.WalkSpeed;
+    public const float SprintSpeed = LootopiaMovement.SprintSpeed;
+    public const float AimSpeed = LootopiaMovement.AimSpeed;
+    public const float CrouchSpeed = LootopiaMovement.CrouchSpeed;
+    public const float SlideSpeed = LootopiaMovement.SlideSpeed;
+    public const float SlideDuration = LootopiaMovement.SlideDuration;
+    public const float Gravity = LootopiaMovement.Gravity;
+    public const float JumpVelocity = LootopiaMovement.JumpVelocity;
+    public const float IslandBound = LootopiaMovement.IslandBound;
     public const float EyeHeight = 1.08f;
+
+    /// <summary>Movement ticks per second; the server must run at the same rate.</summary>
+    public const int TickRate = 60;
 
     [Range(0.0005f, 0.02f, 0.0001f)]
     public float MouseSensitivity { get; set; } = 0.0022f;
@@ -65,12 +69,12 @@ public class LootopiaPlayerController : Script
 
     private float _yaw;
     private float _pitch = -0.08f;
-    private Vector2 _velocity;
-    private float _velocityY;
-    private bool _grounded = true;
-    private bool _crouchToggled;
-    private float _slideTimer;
-    private Vector2 _slideDirection;
+    private readonly FixedTickClock _clock = new(TickRate);
+    private LootopiaMovementState _state = new() { Grounded = true };
+    private Vector3 _previousPosition;
+    private Vector3? _lastDrawn;
+    private PlayerButtons _presses;
+    private uint _commandTick;
     private bool _started;
     private bool _mapOpen = true;
 
@@ -94,82 +98,18 @@ public class LootopiaPlayerController : Script
         // --- look (Lootopia convention: yaw from +Z, pitch up positive) ---
         Vector2 mouse = Input.MouseDelta;
         _yaw -= mouse.X * MouseSensitivity;
-        _pitch = Math.Clamp(_pitch - mouse.Y * MouseSensitivity, -1.35f, 1.35f);
+        _pitch = Math.Clamp(_pitch - mouse.Y * MouseSensitivity, -PlayerCommand.MaxPitch, PlayerCommand.MaxPitch);
 
         float cosPitch = MathF.Cos(_pitch);
         var forward3 = new Vector3(MathF.Sin(_yaw) * cosPitch, MathF.Sin(_pitch), MathF.Cos(_yaw) * cosPitch);
-        var forwardFlat = new Vector2(MathF.Sin(_yaw), MathF.Cos(_yaw));
         var rightFlat = new Vector2(-MathF.Cos(_yaw), MathF.Sin(_yaw));
-
-        // --- movement tiers ---
-        float inputX = (Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f);
-        float inputZ = (Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f);
-        bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
         bool aiming = Input.IsMouseButtonDown(MouseButton.Right);
-        bool sliding = _slideTimer > 0f;
-        bool crouched = _crouchToggled || sliding;
-        bool sprinting = shift && (inputX != 0f || inputZ != 0f) && !crouched && !aiming;
-        if (sliding)
-        {
-            aiming = false;
-        }
 
-        if ((Input.WasKeyPressed(Key.ControlLeft) || Input.WasKeyPressed(Key.ControlRight)) && _match.Active)
-        {
-            if (shift && _grounded && !sliding)
-            {
-                _slideTimer = SlideDuration;
-                _slideDirection = forwardFlat;
-            }
-            else
-            {
-                _crouchToggled = !_crouchToggled;
-            }
-        }
-
-        if (_slideTimer > 0f)
-        {
-            _slideTimer = Math.Max(0f, _slideTimer - deltaTime);
-            sliding = _slideTimer > 0f;
-            crouched = _crouchToggled || sliding;
-        }
-
-        Vector2 moveDir = Vector2.Zero;
-        if (inputX != 0f || inputZ != 0f)
-        {
-            Vector2 input = Vector2.Normalize(new Vector2(inputX, inputZ));
-            moveDir = (rightFlat * input.X) + (forwardFlat * input.Y);
-        }
-
-        float speed = MoveSpeed(sliding, crouched, sprinting, aiming);
-        Vector2 desired = sliding ? _slideDirection * SlideSpeed : moveDir * speed;
-        _velocity = Accelerate(_velocity, desired, deltaTime, sliding);
-        if (inputX == 0f && inputZ == 0f && !sliding && _velocity.Length() < 0.35f)
-        {
-            _velocity = Vector2.Zero;
-        }
-
-        Vector3 position = Transform.WorldPosition;
-        position.X += _velocity.X * deltaTime;
-        position.Z += _velocity.Y * deltaTime;
-
-        if (Input.WasKeyPressed(Key.Space) && _grounded && _match.Active)
-        {
-            _velocityY = JumpVelocity;
-            _grounded = false;
-        }
-
-        (position.Y, _velocityY, _grounded) = IntegrateVertical(position.Y, _velocityY, deltaTime, _grounded);
-
-        float radius = MathF.Sqrt(position.X * position.X + position.Z * position.Z);
-        if (radius > IslandBound)
-        {
-            float scale = IslandBound / radius;
-            position.X *= scale;
-            position.Z *= scale;
-        }
-
+        // --- movement: input becomes commands, simulated at the fixed tick ---
+        Vector3 position = SimulateMovement(deltaTime, aiming);
+        aiming = aiming && !_state.Sliding;
         Transform.WorldPosition = position;
+        _lastDrawn = Transform.WorldPosition;
         Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, _yaw + MathF.PI);
 
         // --- camera rig ---
@@ -208,12 +148,14 @@ public class LootopiaPlayerController : Script
         }
 
         // Readouts for rigs/avatars posing this body (the same values fed to the session below).
-        CurrentVelocity = new Vector3(_velocity.X, _velocityY, _velocity.Y);
+        bool crouched = _state.Crouched;
+        bool sliding = _state.Sliding;
+        CurrentVelocity = new Vector3(_state.Velocity.X, _state.VerticalVelocity, _state.Velocity.Y);
         CurrentAimDirection = forward3;
         IsAimingNow = aiming;
         IsCrouchedNow = crouched;
         IsSlidingNow = sliding;
-        IsAirborneNow = !_grounded;
+        IsAirborneNow = !_state.Grounded;
 
         if (_session is not null)
         {
@@ -221,7 +163,7 @@ public class LootopiaPlayerController : Script
             _session.LocalCrouched = crouched;
             _session.LocalSliding = sliding;
             _session.LocalAiming = aiming;
-            _session.LocalAirborne = !_grounded;
+            _session.LocalAirborne = !_state.Grounded;
         }
 
         if (Input.WasKeyPressed(Key.M) && _minimap?.GameObject is not null)
@@ -237,33 +179,57 @@ public class LootopiaPlayerController : Script
         }
     }
 
-    /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
-    public static float MoveSpeed(bool sliding, bool crouched, bool sprinting, bool aiming) =>
-        sliding ? SlideSpeed
-        : crouched ? CrouchSpeed
-        : sprinting ? SprintSpeed
-        : aiming ? AimSpeed
-        : WalkSpeed;
-
-    /// <summary>Exponential velocity approach (rate 9/s, 14/s while sliding), as in movePlayer.</summary>
-    public static Vector2 Accelerate(Vector2 current, Vector2 desired, float deltaTime, bool sliding)
+    /// <summary>
+    /// Samples the keyboard into one <see cref="PlayerCommand"/> per tick and runs the shared movement rules on
+    /// it. Returns where to draw the player: between the last two ticks, so motion stays smooth at any frame rate.
+    /// </summary>
+    private Vector3 SimulateMovement(float deltaTime, bool aiming)
     {
-        float blend = 1f - MathF.Exp(-(sliding ? 14f : 9f) * deltaTime);
-        return current + ((desired - current) * blend);
-    }
-
-    /// <summary>Gravity integration with the flat-island ground plane at y=0.</summary>
-    public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded)
-    {
-        if (grounded && velocityY <= 0f && y <= 0f)
+        Vector3 current = Transform.WorldPosition;
+        if (_lastDrawn != current)
         {
-            return (0f, 0f, true);
+            // First frame, or something else moved the player (a spawn or teleport): carry on from there.
+            _state.Position = current;
+            _previousPosition = current;
         }
 
-        velocityY -= Gravity * deltaTime;
-        y += velocityY * deltaTime;
-        return y <= 0f ? (0f, 0f, true) : (y, velocityY, false);
+        // A press can fall between two ticks, so it is held until a tick takes it.
+        if (_match!.Active)
+        {
+            if (Input.WasKeyPressed(Key.Space)) _presses |= PlayerButtons.Jump;
+            if (Input.WasKeyPressed(Key.ControlLeft) || Input.WasKeyPressed(Key.ControlRight)) _presses |= PlayerButtons.Crouch;
+        }
+
+        PlayerButtons held = PlayerButtons.None;
+        if (Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight)) held |= PlayerButtons.Sprint;
+        if (aiming) held |= PlayerButtons.Aim;
+        if (Input.IsMouseButtonDown(MouseButton.Left)) held |= PlayerButtons.Fire;
+
+        sbyte moveX = PlayerCommand.Axis((Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f));
+        sbyte moveY = PlayerCommand.Axis((Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f));
+
+        for (int ticks = _clock.Advance(deltaTime); ticks > 0; ticks--)
+        {
+            var command = new PlayerCommand(++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses);
+            _presses = PlayerButtons.None;
+            _previousPosition = _state.Position;
+            _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval);
+        }
+
+        return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f));
     }
+
+    /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
+    public static float MoveSpeed(bool sliding, bool crouched, bool sprinting, bool aiming) =>
+        LootopiaMovement.MoveSpeed(sliding, crouched, sprinting, aiming);
+
+    /// <summary>Exponential velocity approach (rate 9/s, 14/s while sliding), as in movePlayer.</summary>
+    public static Vector2 Accelerate(Vector2 current, Vector2 desired, float deltaTime, bool sliding) =>
+        LootopiaMovement.Accelerate(current, desired, deltaTime, sliding);
+
+    /// <summary>Gravity integration with the flat-island ground plane at y=0.</summary>
+    public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded) =>
+        LootopiaMovement.IntegrateVertical(y, velocityY, deltaTime, grounded);
 
     /// <summary>World rotation looking along <paramref name="forward"/> with world-up held.</summary>
     public static Quaternion LookRotation(Vector3 forward)

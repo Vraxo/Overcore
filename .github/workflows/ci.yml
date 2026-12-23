@@ -32,6 +32,13 @@ jobs:
 
       - run: dotnet test --no-build --logger "trx;LogFileName=tests.trx"
 
+      # The dedicated server as a process, on a runner with no display or audio device: record a run with bots,
+      # then repeat it in a second process and require the same state on every tick.
+      - name: Dedicated server record and replay
+        run: |
+          dotnet run --no-build --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record "$RUNNER_TEMP/run.ovcl"
+          dotnet run --no-build --project src/OvercoreServer -- --replay "$RUNNER_TEMP/run.ovcl"
+
       # The tests above have no OpenGL context. These compile custom-shader variants with a real driver (Mesa's
       # software rasterizer, on a virtual X display) and draw with them. A variant is composed at run time, so the
       # shader validation below cannot see it.

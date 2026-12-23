@@ -69,53 +69,8 @@ public class LootopiaIslandBuilder : Script
         Scene? scene = GameObject!.scene;
         var random = new Random(Seed);
 
-        // --- player kit ------------------------------------------------------
-        GameObject body = Child("Body", GameObject);
-        body.Transform.Position = new Vector3(0f, 0.85f, 0f);
-        body.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.25f, 0.45f, 0.9f)),
-        });
-
-        GameObject gun = Child("Gun", GameObject);
-        gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
-        gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
-        gun.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCube(),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
-        });
-
-        LootopiaSession session = GameObject.AddComponent(new LootopiaSession());
-        LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
-        LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
-        match.Session = session;
-        effects.Session = session;
-        effects.Match = match;
-
-        GameObject networkObject = Root(scene, "Network");
-        networkObject.AddComponent(new NetworkManager
-        {
-            Url = ServerUrl,
-            PlayerName = PlayerName,
-            Playlist = Playlist,
-            AutoJoin = true,
-        });
-
-        GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
-        GameObject avatarBody = Child("Body", avatarTemplate);
-        avatarBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
-        avatarBody.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
-        });
-        avatarTemplate.SetActive(false);
-        session.RemoteAvatarTemplate = avatarTemplate;
+        // A dedicated server builds the world only: no local player, network client, HUD or meadow.
+        LootopiaMatch? match = RuntimeRole.IsDedicatedServer ? null : BuildPlayerKit(scene);
 
         // --- island dressing ---------------------------------------------------
         GameObject island = Root(scene, "Island");
@@ -179,7 +134,10 @@ public class LootopiaIslandBuilder : Script
             rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
         }
 
-        BuildMeadow();
+        if (match is not null)
+        {
+            BuildMeadow();
+        }
 
         // --- gameplay objects ----------------------------------------------------
         foreach ((PickupKind kind, Vector3 spot) in new[]
@@ -192,7 +150,7 @@ public class LootopiaIslandBuilder : Script
             GameObject pickupObject = Root(scene, "Pickup");
             pickupObject.Transform.Position = spot;
             Pickup pickup = pickupObject.AddComponent(new Pickup { Kind = kind });
-            match.Pickups.Add(pickup);
+            match?.Pickups.Add(pickup);
         }
 
         GameObject stormWallObject = Root(scene, "StormWall");
@@ -243,8 +201,64 @@ public class LootopiaIslandBuilder : Script
             });
         }
 
-        BuildHud(scene, match);
-        match.StartMatch();
+        if (match is not null)
+        {
+            BuildHud(scene, match);
+            match.StartMatch();
+        }
+    }
+
+    /// <summary>The local player's body, match components, network client and remote-avatar template.</summary>
+    private LootopiaMatch BuildPlayerKit(Scene? scene)
+    {
+        GameObject body = Child("Body", GameObject!);
+        body.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        body.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.25f, 0.45f, 0.9f)),
+        });
+
+        GameObject gun = Child("Gun", GameObject!);
+        gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
+        gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
+        gun.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
+        });
+
+        LootopiaSession session = GameObject.AddComponent(new LootopiaSession());
+        LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
+        LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
+        match.Session = session;
+        effects.Session = session;
+        effects.Match = match;
+
+        GameObject networkObject = Root(scene, "Network");
+        networkObject.AddComponent(new NetworkManager
+        {
+            Url = ServerUrl,
+            PlayerName = PlayerName,
+            Playlist = Playlist,
+            AutoJoin = true,
+        });
+
+        GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
+        GameObject avatarBody = Child("Body", avatarTemplate);
+        avatarBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        avatarBody.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
+        });
+        avatarTemplate.SetActive(false);
+        session.RemoteAvatarTemplate = avatarTemplate;
+
+        return match;
     }
 
     private void BuildMeadow()

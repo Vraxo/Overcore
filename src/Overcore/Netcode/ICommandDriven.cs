@@ -1,0 +1,14 @@
+namespace Overcore.Netcode;
+
+/// <summary>A component a player steers, one <see cref="PlayerCommand"/> per simulation tick.</summary>
+public interface ICommandDriven
+{
+    /// <summary>Advances by one tick. Must depend only on the component's state, the command and the step.</summary>
+    void Simulate(in PlayerCommand command, float deltaTime);
+
+    /// <summary>Feeds the simulated state into a hash, to tell whether two runs agree.</summary>
+    void HashState(ref StateHash hash);
+}
+
+/// <summary>Marks a component that only makes sense on a machine with a screen. A dedicated server disables it.</summary>
+public interface IClientOnly;

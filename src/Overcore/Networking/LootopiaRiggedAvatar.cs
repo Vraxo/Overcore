@@ -27,7 +27,7 @@ namespace Overcore.Networking;
 /// below); docs/rigging.md §5 is the recipe this component implements once, so every avatar
 /// (player, bot, remote template) can share it instead of re-deriving it per template.
 /// </remarks>
-public sealed class LootopiaRiggedAvatar : Script
+public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
 {
     /// <summary>Model to import in <see cref="Start"/>, relative to the project root (or absolute).</summary>
     public string ModelPath { get; set; } = "Assets/ual-mannequin.glb";

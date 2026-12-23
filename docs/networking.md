@@ -1,5 +1,8 @@
 # Networking
 
+> A server-authoritative replacement is being built in stages: see [Netcode](netcode.md). This page describes the
+> WebSocket client that exists today.
+
 Overcore includes a lightweight, engine-thread-safe WebSocket client and snapshot transform component. The layer is deliberately transport-first: it gives game scripts a connection, a JSON message channel, object identities, and basic remote transform smoothing without prescribing a lobby, combat model, or server framework.
 
 ## Included

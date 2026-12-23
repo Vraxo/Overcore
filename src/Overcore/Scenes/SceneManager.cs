@@ -56,11 +56,15 @@ public class SceneManager : IDisposable
     public IEnumerable<GameObject> GameObjects => _openScenes.SelectMany(s => s.GameObjects);
     public IEnumerable<Light> Lights => _openScenes.SelectMany(s => s.Lights);
 
-    public SceneManager()
+    /// <param name="enableAudioOutput">False opens no audio device, for a dedicated server.</param>
+    public SceneManager(bool enableAudioOutput = true)
     {
         PhysicsSystem = new PhysicsSystem();
         AudioSystem = new AudioSystem();
-        AudioSystem.Initialize();
+        if (enableAudioOutput)
+        {
+            AudioSystem.Initialize();
+        }
     }
 
     public void AddGameObject(GameObject go)

@@ -4,12 +4,13 @@ Overcore is a 3D game engine, visual scene editor, and standalone runtime writte
 
 ## 🧱 Architecture
 
-The solution (`Overcore.slnx`) contains four production projects under `src`:
+The solution (`Overcore.slnx`) contains these production projects under `src`:
 
 | Project | Output | Purpose |
 | :--- | :--- | :--- |
 | [`Overcore`](src/Overcore/) | Library | Core engine: GameObject/Component model, rendering backends, physics, audio, asset loaders, `Assets.pak` virtual file system, and YAML serialization. |
 | [`OvercoreEditor`](src/OvercoreEditor/) | Executable | Dockable ImGui/ImGuizmo editor with viewport, hierarchy, inspector, content browser, console, play/pause/stop state, undo/redo, and game builder. |
+| [`OvercoreServer`](src/OvercoreServer/) | Executable | Dedicated server: simulates a scene at a fixed tick from player commands, with no window. No network transport yet, see [Netcode](docs/netcode.md). |
 | [`OvercoreRuntime`](src/OvercoreRuntime/) | Executable | Standalone host that reads `project.yaml`, loads `GameScripts.dll`, and runs scenes from `Assets/` or `Assets.pak`. |
 | [`OvercoreEditorPhotino`](src/OvercoreEditorPhotino/) | Executable | Experimental PhotinoX Blazor editor: a native webview window (WebView2 / WKWebView / WebKitGTK) hosting a Blazor UI, with the engine rendering off-screen (`Overcore.Rendering.Headless`), streaming the game view into a WebGL canvas, a project launcher that opens real `project.yaml` projects, and an editor window laid out like the ImGui editor (menu bar, transport toolbar, hierarchy / viewport / inspector docks) in the exact UE5 palette, Roboto typography and engine metrics. |
 | [`OvercoreEditorSession`](src/OvercoreEditorSession/) | Library | The editor session the PhotinoX window drives: render host, frame pipe, wire protocol, input bridge, scene commands and script compilation. No webview, no window — the desktop shell and [`tools/OvercoreFrameViewer`](tools/OvercoreFrameViewer/) both own one. |
@@ -170,6 +171,7 @@ Current limitations:
 ## 📚 Documentation
 
 - [Physics & Runtime Lifecycle](docs/physics.md): Colliders and rigid bodies, contact and trigger callbacks, physics queries and layers, the script lifecycle, `Time`, coroutines and `Invoke`, `Instantiate`/`Destroy`, and changing scenes with `SceneManager`.
+- [Netcode](docs/netcode.md): The plan for server-authoritative multiplayer and what is built so far: the dedicated server, fixed-tick player commands, shared Lootopia movement and command-log replay.
 - [Joints](docs/joints.md): Unity's `Joint` family on Bepu's constraint solver — the `Joint` base (anchors, connected body, world/static proxies, collision filtering, break forces), `FixedJoint`/`HingeJoint`/`SpringJoint`/`CharacterJoint`/`ConfigurableJoint`, the Unity → Bepu mapping, the hierarchy- and Avatar-driven ragdoll builder, selection gizmos and a loadable door/chain/ragdoll/suspension demo in both editors, and the honest gaps (mass scales, the symmetric swing cone, the slerp drive's isotropic inertia).
 - [Animation & Skinning](docs/animation.md): The animation layer, increment by increment: what the importer and skeleton data model do today, what sampling, the `Animator` and GPU skinning will do, and the gaps it deliberately leaves to the humanoid layer below.
 - [Avatar & Humanoid Retargeting](docs/avatar.md): Unity's `Avatar` and Mecanim muscle space reimplemented — the `HumanDescription` contract, the `HumanTrait` bone/muscle tables, description validation, muscle space, clip retargeting through muscles, avatar masks, `.avatar` assets, name-based auto-mapping, root motion with its `OnAnimatorMove`/`OnAnimatorIK` hooks, and the IK pass — two-bone solvers, foot planting, twist distribution and motion warping — that Unity's retargeting ships without.
