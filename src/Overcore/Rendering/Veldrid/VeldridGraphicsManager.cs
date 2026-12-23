@@ -122,7 +122,7 @@ public class VeldridGraphicsManager : IDisposable
             TextureUsage.RenderTarget | TextureUsage.Sampled));
         PrepassNormalView = GraphicsDevice.ResourceFactory.CreateTextureView(PrepassNormalTarget);
         PrepassDepthTarget = GraphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
-            (uint)width, (uint)height, 1, 1, PixelFormat.D32_Float,
+            (uint)width, (uint)height, 1, 1, PixelFormat.D32_Float_S8_UInt,
             TextureUsage.DepthStencil | TextureUsage.Sampled));
         PrepassDepthView = GraphicsDevice.ResourceFactory.CreateTextureView(PrepassDepthTarget);
         PrepassFramebuffer = GraphicsDevice.ResourceFactory.CreateFramebuffer(new FramebufferDescription(

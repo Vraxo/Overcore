@@ -1,5 +1,6 @@
 using Overcore.Rendering.Pipeline;
 using Veldrid;
+using Texture = Veldrid.Texture;
 
 namespace Overcore;
 
@@ -194,7 +195,7 @@ internal sealed class VeldridRenderGraphExecutor : IRenderBackendExecutor, IDisp
         if (descriptor.Depth != TargetDepthFormat.None)
         {
             PixelFormat format = descriptor.Depth == TargetDepthFormat.Depth32Float
-                ? PixelFormat.D32_Float
+                ? PixelFormat.D32_Float_S8_UInt
                 : PixelFormat.D24_UNorm_S8_UInt;
             pooled.DepthTexture = factory.CreateTexture(TextureDescription.Texture2D(
                 (uint)descriptor.Width, (uint)descriptor.Height, 1, (uint)descriptor.Layers,
