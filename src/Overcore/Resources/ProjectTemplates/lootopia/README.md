@@ -21,8 +21,8 @@ game runs to change how the grass sways, parts around you and shades. Delete the
 has no grass.
 
 To play with others, start `dotnet run --project src/OvercoreServer` and set the `OVERCORE_SERVER` environment
-variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. See
-docs/netcode.md.
+variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. With two
+or more players the server starts a match after 10 seconds. See docs/netcode.md.
 
 If the mannequin fails to import (e.g. you deleted `Assets/`), the capsule body stays as
 the visible fallback — the game remains playable.

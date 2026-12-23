@@ -95,10 +95,23 @@ corrected fewer than 10 times and ends within 3 cm of the server. A client movin
   for pellets. This is stricter than the offline match, which accepts shots more than a metre wide.
 - **Cover.** A shot must have a clear line from both the camera and the player's eyes: you cannot shoot through
   mountains, rocks or tree trunks, nor over them with only the camera seeing past.
-- **Elimination** takes a player out for 3 seconds, then they return to their spawn, fully equipped.
 
 The price of compensating lag is that someone who has just run behind cover can still be hit, for as long as the
 shooter's view lags. A client can also lie about what it was drawing, within the 0.5 s.
+
+## Matches
+
+The server runs one match after another (`LootopiaCombat.Rounds`; `--deathmatch` turns them off).
+
+| Phase | What happens |
+| :--- | :--- |
+| Waiting | Alone on the server. The eliminated return after 3 seconds. |
+| Countdown | Two or more players: 10 seconds, still warming up. |
+| Match | Everyone is moved to a spawn and re-equipped. The storm starts at 56 m, shrinks from 65 s to 12 m and takes 5 a second outside it. Nobody comes back, and latecomers wait. |
+| Result | The last one standing has won, for 8 seconds. Then the countdown again. |
+
+Spawns spiral from 8 to 28 m around the centre, clear of the mountains. The HUD's feed announces the countdown, start,
+storm, eliminations and winner, and the storm wall and minimap follow the server's storm.
 
 ## Interest management
 
@@ -130,17 +143,19 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 
 ## Limits
 
-- **No match, only a deathmatch.** The server has no storm, win condition or restart, and it sends no kill feed.
-  Online there are no feed messages for reloads or pickups either.
+- **No spectating.** The eliminated stay where they fell, seeing only what is near that spot, until the next match.
+- **The feed shows one line at a time** and only the latest elimination, so in a crowd most are never read. Players
+  have numbers, not names, and there is no count of who is left between eliminations. Online there are no messages
+  for reloads or pickups.
+- **The storm has one shape.** Its eye is always the island's centre, and at 12 m two players can sit in it forever.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
 - **Cost at 100 players.** In CI, 100 bots average 8.5 ms of a 16.7 ms tick (16 bots: 1.8 ms). The slowest single
-  tick is far over budget: 51 ms in the real-time run with 100 clients, which dropped no ticks, and over 100 ms in
+  tick is far over budget: 40 to 50 ms in the real-time runs with 100 clients, which dropped no ticks, and over 100 ms in
   the uncapped runs, which cannot show drops. The cause is not yet known.
 - **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
   and 3.5 MB/s up for the server.
-- **Everyone spawns within a few metres of the centre**, which suits 16 players and not 100.
 - **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still hit you and be hit.
 - **Stationary colliders** (`Collider.IsStationary`) keep their bounds, which is what made movement affordable. One
   that is moved anyway is missed by character controllers where it now is.
