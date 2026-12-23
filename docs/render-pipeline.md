@@ -34,12 +34,12 @@
 > Increment 6 is in: the `RenderTexture` asset (`Rendering/RenderTexture.cs`, a `ScriptableObject` in the
 > catalog) named by `Camera.TargetTexture`, rendered graph-less by extra cameras before the main pass on both
 > backends, and `Graphics.DrawMeshInstanced` script instances grouped into the list's `ScriptRuns` — see §4.6's
-> implementation note. Increment 7's CPU occlusion core is in (see §4.7's implementation note); its streaming half is not built, and
-> increment 4's pooled-target adoption is complete (scene, resolve, prepass, GTAO, bloom and DOF
+> implementation note. Increment 7 is in (see §4.7's implementation note — the CPU occlusion core plus streaming cells with the HLOD
+> impostor swap), and increment 4's pooled-target adoption is complete (scene, resolve, prepass, GTAO, bloom and DOF
 > draw into the executors' pooled targets on both backends; only the composite import and the bloom
 > blur's backend-internal temp remain). This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
-> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests` and `OcclusionGridTests`; the GPU draws — including the gated twelve-lamp test in
+> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests`, `OcclusionGridTests` and `StreamingCellTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
 > [Culling](culling.md), [Shadows](shadows.md) and [Materials & PBR](materials.md): the structure that decides
 > *in what order, with what state, and to which targets* a frame is drawn. Today that structure is two hand-written
@@ -365,9 +365,20 @@ In dependency order, each reusing a precedent already in tree:
 > and transparent draws are unaffected, and script instances are never occluded. The stated approximation:
 > a stamp's depth is the maximum entry distance sampled at five points in the cell, so entry distance can
 > vary a little beyond the samples within a cell — the margin absorbs that, and footprints err large while
-> stamps err small everywhere else. Streaming cells and the HLOD impostor swap are **not** built: that half
-> of the gate (walking the island without a hitch frame) stays owed, as does increment 4's pooled-target
-> adoption.
+> stamps err small everywhere else.
+
+> **Increment 7 (streaming half) is in** (backend-neutral, in the scene update): a host scene carries one
+> `StreamingManager` (`Components/StreamingManager.cs` — focus object or main camera, per-frame load/unload
+> budgets) and one `StreamingCell` per fragment (`Components/StreamingCell.cs` — additive-scene address, cell
+> bounds size centred on its object, load/unload/impostor radii, and the impostor's `SpriteRenderer`).
+> `SceneStreamingStep` runs after `LateUpdate` in started scenes: it measures the focus to each cell's bounds,
+> pumps finished loads on the scene thread (rejecting arrivals the focus has already passed), starts loads
+> nearest-first and unloads farthest-first within budget, and switches each impostor — shown exactly while the
+> detailed scene is absent and the focus is inside the impostor radius, hidden the moment the scene opens.
+> Load/unload radii differ, so the band between them is hysteresis, not a reload loop. Additive loads no longer
+> replace the active scene (a fragment is a guest in the host world; `StreamingCellTests` pins it). Still owed
+> on this half: the walking-the-island profiler gate itself, which needs a build and a real island scene to
+> measure, and texture mip streaming, which stays §9 future work.
 
 ### 4.8 Shadows consume the list
 
@@ -489,6 +500,7 @@ Every proposed pure piece, in the table style of `docs/culling.md` §7:
 | ✔ Opaque groups sort front-to-back for early-z within a group; transparent keeps back-to-front | §4.2 ordering, `docs/materials.md` rule kept |
 | ✔ Instance runs never exceed buffer capacity; growth doubles like particles' | §4.2 buffer |
 | ✔ A mesh below its LOD screen-height picks the coarser level; boundary inclusive | §4.7 LOD |
+| ✔ A streaming cell loads inside its load radius, holds through the hysteresis band, unloads beyond its unload radius within budget, and shows its impostor exactly while the detailed scene is absent and in range | §4.7 streaming |
 | ✔ A light is assigned to every tile its range sphere touches, and no tile its `CullingMask` excludes | §4.3 overlap + mask |
 | ✔ Tile depth ranges come from the prepass bounds, conservative at the tile edge | §4.4 |
 | ✔ Two volumes at weights w/1−w blend overrides; a missing property takes the lower volume's, then the default | §4.5 blending |
@@ -511,6 +523,7 @@ draw around their shaders.
 | `RenderTexture` asset + `Camera.TargetTexture` | `src/Overcore/Rendering/RenderTexture.cs`, `Camera.cs` |
 | `LODGroup` | `src/Overcore/Components/LODGroup.cs`, registered in `ComponentCatalog` |
 | Occlusion cells | `src/Overcore/Rendering/Culling/` beside `ViewCuller` |
+| Streaming cells + impostor swap | `src/Overcore/Components/StreamingCell.cs` + `StreamingManager.cs`; step in `src/Overcore/Scenes/SceneStreamingStep.cs` |
 | Existing seams changed | `IRenderer.RenderFrame` (graph execution in), `OpenGLPostProcessor`/`FinalPassRenderer` (uber node), `SceneRendererRenderPass`/`OpenGLSceneRendererRenderPass` (list consumers), `ShadowFrame` (caster subset) |
 | The tests | `tests/Overcore.Tests/Rendering/` — `RenderListTests`, `ForwardPlusTests`, `VolumeTests`, `RenderGraphTests` |
 

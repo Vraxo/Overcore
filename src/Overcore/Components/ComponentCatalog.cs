@@ -91,6 +91,8 @@ public static class ComponentCatalog
         new Entry("Audio Reverb Zone", typeof(AudioReverbZone)),
         new Entry("Skinned Mesh", typeof(SkinnedMesh)),
         new Entry("LOD Group", typeof(LODGroup)),
+        new Entry("Streaming Manager", typeof(StreamingManager)),
+        new Entry("Streaming Cell", typeof(StreamingCell)),
         new Entry("Rig Builder", typeof(RigBuilder)),
         new Entry("Rig", typeof(Rig)),
         new Entry("Two Bone IK Constraint", typeof(TwoBoneIKConstraint)),
