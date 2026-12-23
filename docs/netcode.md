@@ -1,8 +1,7 @@
 # Netcode: a server-authoritative simulation
 
-> **Status: steps 1 to 5 of 7 are in.** Clients join a dedicated server over UDP, move without waiting for it, take
-> its corrections and see each other move smoothly. **Shooting is not on the server yet.** The old WebSocket client
-> (`docs/networking.md`) is still there for Lootopia's Node server.
+> **Status: steps 1 to 6 of 7 are in.** Clients join a dedicated server over UDP, move without waiting for it, take
+> its corrections, see each other move smoothly and shoot each other. There is no interest management yet.
 
 ## Goal
 
@@ -20,14 +19,14 @@ movement responds instantly, shots land where aimed, walls block them, and a spe
 | 3 | World collision for Lootopia; both sides move with `CharacterController` | in |
 | 4 | UDP transport, join/leave, spawning, state snapshots | in |
 | 5 | Client prediction and reconciliation; interpolation of other players | in |
-| 6 | Lag-compensated shooting against rewound hitboxes | next |
-| 7 | Interest management (send each client only what is near), for 100 players | |
+| 6 | Lag-compensated shooting against rewound hitboxes | in |
+| 7 | Interest management (send each client only what is near), for 100 players | next |
 
 ## What is in
 
 ```
 input ──> PlayerCommand ──> CommandBuffer ──> ICommandDriven.Simulate ──> scene + physics ──> state hash
-          (16 bytes)        (one per tick)    (LootopiaPawn)              (SceneManager)      (CommandLog)
+          (21 bytes)        (one per tick)    (LootopiaPawn)              (SceneManager)      (CommandLog)
 ```
 
 | Type | Role |
@@ -51,7 +50,8 @@ client                                  server
   Connect (cookie)            ──>
                               <──       Welcome (player id, tick rate, spawn)
   Commands (last 8), 60 Hz    ──>
-                              <──       Snapshot (tick, your last command, how many wait, every player), 30 Hz
+                              <──       Snapshot (tick, your last command, how many wait,
+                                        every player, what only you may know), 30 Hz
   Disconnect                  <─>
 ```
 
@@ -80,6 +80,25 @@ can forge it.
 Tests run a client at a 150 ms round trip with 2% loss: over 15 seconds of running, jumping and colliding it is
 corrected fewer than 10 times and ends within 3 cm of the server. A client moving 50% too fast is pulled back.
 
+## Combat
+
+`LootopiaCombat` runs on the server after all players have moved.
+
+- **Weapons** are part of the predicted state (`LootopiaWeapons.Step`, shared like movement), so firing and reloading
+  respond at once and ammunition is corrected like position.
+- **Health, shield, potions, eliminations and pickups** are the server's alone, sent only to their owner.
+- **Lag compensation.** Each command says which server tick the sender was drawing other players at. The server
+  keeps a short history of everyone and tests the shot against the past positions, so you hit what you saw. It
+  rewinds at most 0.5 s, whatever the client claims.
+- **Hitboxes** are the players' standing, crouching or sliding capsules; the shotgun's is wider by 0.45 m, standing in
+  for pellets. This is stricter than the offline match, which accepts shots more than a metre wide.
+- **Cover.** A shot must have a clear line from both the camera and the player's eyes: you cannot shoot through
+  mountains, rocks or tree trunks, nor over them with only the camera seeing past.
+- **Elimination** takes a player out for 3 seconds, then they return to their spawn, fully equipped.
+
+The price of compensating lag is that someone who has just run behind cover can still be hit, for as long as the
+shooter's view lags. A client can also lie about what it was drawing, within the 0.5 s.
+
 ## Running it
 
 ```bash
@@ -95,15 +114,15 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 
 ## Limits
 
+- **No match, only a deathmatch.** The server has no storm, win condition or restart, and it sends no kill feed.
+  Online there are no feed messages for reloads or pickups either.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 22 players**, all sent to everyone in one datagram. IPv4 only.
 - **Movement cost.** In CI, 16 bots average 3 to 4.5 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
   16 players and too slow for 100, which would need a real broadphase for character queries.
 - **The third-person camera does not collide**, so it can clip into mountains and rocks.
-- **Collision is for movement only.** Shots still pass through the world. Tree canopies are not solid.
-- **No match rules on the server.** Fire, reload, weapon and use buttons are recorded but not acted on: health,
-  ammo, pickups and the storm are still the client's (or the Node server's).
+- **Tree canopies are not solid**, to movement or to shots.
 - **Determinism is only claimed for the same build on the same machine.** Prediction will not depend on more than
   that, because the server's state wins. Replay covers command-driven pawns, not rigid-body state.
 - **One simulation per process**: physics, the active scene and the clock are static in the engine.
@@ -111,5 +130,5 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 ## Decisions
 
 - **Own UDP protocol**, not a library: what is needed is small, and a general reliability layer is not part of it.
-- **`OvercoreServer` replaces Lootopia's Node server.** `LootopiaSession` and `NetworkManager` stay until the server
-  handles combat (step 6), then go, ending interoperability with the browser game.
+- **`OvercoreServer` replaces Lootopia's Node server.** The WebSocket client that spoke to it is gone, so this
+  version no longer plays with the browser game.

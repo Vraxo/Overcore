@@ -78,9 +78,7 @@ public class LootopiaRiggedAvatarTests : IDisposable
     public void SceneTicks_WithAPlayerController_PublishesIdleLocomotion()
     {
         GameObject player = new("Player");
-        LootopiaSession session = player.AddComponent(new LootopiaSession());
         LootopiaMatch match = player.AddComponent(new LootopiaMatch());
-        match.Session = session;
         LootopiaPlayerController controller = player.AddComponent(new LootopiaPlayerController());
         LootopiaRiggedAvatar avatar = player.AddComponent(new LootopiaRiggedAvatar { ModelPath = TemplateModelPath() });
 

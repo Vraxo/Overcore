@@ -125,7 +125,6 @@ public class LootopiaPlayerController : Script, IClientOnly
     private Vector3 _correction;
 
     private LootopiaMatch? _match;
-    private LootopiaSession? _session;
     private GameObject? _cameraObject;
     private Minimap? _minimap;
     private LootopiaStormWall? _stormWall;
@@ -216,7 +215,7 @@ public class LootopiaPlayerController : Script, IClientOnly
             }
         }
 
-        // Readouts for rigs/avatars posing this body (the same values fed to the session below).
+        // Readouts for rigs/avatars posing this body (velocity, aim and pose).
         bool crouched = _state.Crouched;
         bool sliding = _state.Sliding;
         CurrentVelocity = new Vector3(_state.Velocity.X, _state.VerticalVelocity, _state.Velocity.Y);
@@ -225,15 +224,6 @@ public class LootopiaPlayerController : Script, IClientOnly
         IsCrouchedNow = crouched;
         IsSlidingNow = sliding;
         IsAirborneNow = !_state.Grounded;
-
-        if (_session is not null)
-        {
-            _session.AimDirection = forward3;
-            _session.LocalCrouched = crouched;
-            _session.LocalSliding = sliding;
-            _session.LocalAiming = aiming;
-            _session.LocalAirborne = !_state.Grounded;
-        }
 
         if (Input.WasKeyPressed(Key.M) && _minimap?.GameObject is not null)
         {
@@ -345,17 +335,14 @@ public class LootopiaPlayerController : Script, IClientOnly
         _minimap.StormCenter = LootopiaMatch.StormCenter;
         _minimap.StormRadius = _match.StormRadius;
 
-        if (_session is null)
-        {
-            return;
-        }
-
         var current = new HashSet<string>();
-        foreach ((string id, LootopiaPeerReplica replica) in _session.Peers)
+        foreach ((int id, GameObject avatar) in GameObject!.GetComponent<LootopiaOnline>()?.Others
+            ?? new Dictionary<int, GameObject>())
         {
-            current.Add(id);
-            Vector3 color = replica.Latest.Alive ? new Vector3(0.35f, 1f, 0.45f) : new Vector3(0.45f, 0.45f, 0.45f);
-            _minimap.SetMarker(id, replica.TargetPosition, color);
+            string marker = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            current.Add(marker);
+            Vector3 color = avatar.ActiveSelf ? new Vector3(0.35f, 1f, 0.45f) : new Vector3(0.45f, 0.45f, 0.45f);
+            _minimap.SetMarker(marker, avatar.Transform.WorldPosition, color);
         }
 
         foreach (string stale in _markerIds)
@@ -373,7 +360,6 @@ public class LootopiaPlayerController : Script, IClientOnly
     private void ResolveReferences()
     {
         _match ??= GameObject?.GetComponent<LootopiaMatch>();
-        _session ??= GameObject?.GetComponent<LootopiaSession>() ?? LootopiaSession.Instance;
         if (_cameraObject is null)
         {
             _cameraObject = FindSceneObject<Camera>("Camera")?.GameObject;

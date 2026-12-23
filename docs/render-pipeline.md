@@ -56,7 +56,7 @@
 > props and foliage instances, hundreds of lamps, buildings occluding buildings) rather than the current flat
 > ~150 m island with a few dozen actors. §8's acceptance scene is written against that scale. Nothing here is
 > Fortnite-the-game — no building replication, no dedicated server; those are the netcode layer
-> ([Networking](networking.md)) and depend on the instancing in §4.2, not the other way round.
+> ([Netcode](netcode.md)) and depend on the instancing in §4.2, not the other way round.
 
 Before this layer, the renderer's ceiling is fixed numbers and per-object state, and both are visible in ordinary
 scenes:

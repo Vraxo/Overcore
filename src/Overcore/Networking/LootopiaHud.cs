@@ -49,7 +49,6 @@ public class LootopiaHud : Script
             if (_match is not null)
             {
                 _match.Messaged -= OnMessaged;
-                _match.Notice -= OnNotice;
                 _match.HitConfirmed -= OnHitConfirmed;
                 _match.Damaged -= OnDamaged;
             }
@@ -58,7 +57,6 @@ public class LootopiaHud : Script
             if (_match is not null)
             {
                 _match.Messaged += OnMessaged;
-                _match.Notice += OnNotice;
                 _match.HitConfirmed += OnHitConfirmed;
                 _match.Damaged += OnDamaged;
             }
@@ -178,11 +176,9 @@ public class LootopiaHud : Script
         SetFeed(kind == LootopiaEventKind.Elim ? "ELIMINATION" : "ISLAND STATUS", message);
     }
 
-    private void OnNotice(string message) => SetFeed("ISLAND STATUS", message);
-
     private void OnHitConfirmed(LootopiaTarget target) => _hitmarkerTimer = 0.12f;
 
-    private void OnDamaged(LootopiaDamage damage) => _flashTimer = 0.25f;
+    private void OnDamaged(float amount) => _flashTimer = 0.25f;
 
     private void SetFeed(string label, string message)
     {

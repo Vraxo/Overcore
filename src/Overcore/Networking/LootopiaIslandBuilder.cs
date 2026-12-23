@@ -10,9 +10,8 @@ namespace Overcore.Networking;
 /// and ocean, cone mountains (the snowy Frosty Peaks included), deterministic tree/rock
 /// scatter, the three Lootopia pickups, the storm wall, match fog, a sun, and the full HUD
 /// (bars, ammo, feed, hitmarker, prompt, storm warning, minimap) — then wires the player:
-/// capsule body, <see cref="LootopiaSession"/> + <see cref="LootopiaMatch"/> +
-/// <see cref="LootopiaEffects"/>, a <see cref="NetworkManager"/> pointed at the Lootopia
-/// server, an inactive remote-avatar template, and three practice-target dummies for
+/// capsule body, <see cref="LootopiaMatch"/> +
+/// <see cref="LootopiaEffects"/>, an inactive remote-avatar template, and three practice-target dummies for
 /// offline fire. Everything is built in <see cref="Start"/> from code, so the template scene
 /// is just the player object carrying this builder and the
 /// <see cref="LootopiaPlayerController"/>. Distances and colours follow Lootopia's island
@@ -21,12 +20,6 @@ namespace Overcore.Networking;
 /// </summary>
 public class LootopiaIslandBuilder : Script
 {
-    public string ServerUrl { get; set; } = "ws://127.0.0.1:4173/play";
-
-    public string PlayerName { get; set; } = "PLAYER";
-
-    public string Playlist { get; set; } = "solo";
-
     /// <summary>
     /// The "host:port" of an OvercoreServer to join. Empty uses the OVERCORE_SERVER environment variable, and
     /// with neither the match is offline.
@@ -248,21 +241,9 @@ public class LootopiaIslandBuilder : Script
             Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
         });
 
-        LootopiaSession session = GameObject.AddComponent(new LootopiaSession());
         LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
         LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
-        match.Session = session;
-        effects.Session = session;
         effects.Match = match;
-
-        GameObject networkObject = Root(scene, "Network");
-        networkObject.AddComponent(new NetworkManager
-        {
-            Url = ServerUrl,
-            PlayerName = PlayerName,
-            Playlist = Playlist,
-            AutoJoin = true,
-        });
 
         GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
         GameObject avatarBody = Child("Body", avatarTemplate);
@@ -274,7 +255,6 @@ public class LootopiaIslandBuilder : Script
             Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
         });
         avatarTemplate.SetActive(false);
-        session.RemoteAvatarTemplate = avatarTemplate;
 
         string address = string.IsNullOrWhiteSpace(GameServerAddress)
             ? Environment.GetEnvironmentVariable("OVERCORE_SERVER") ?? string.Empty

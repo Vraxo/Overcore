@@ -28,7 +28,7 @@ namespace Overcore.Networking;
 /// capsule collision and step-up included, the same deal Rapier's <c>moveBody</c> struck. Per frame
 /// it publishes <c>MoveSpeed</c>/<c>MoveSector</c>/<c>Aiming</c> to the blackboard and, when an
 /// <see cref="Animator"/> is present, the <c>MoveX</c>/<c>MoveY</c>/<c>Aiming</c> parameters a
-/// locomotion rig consumes (the same ring <see cref="LootopiaRemoteAvatar"/> drives for peers).
+/// locomotion rig consumes.
 /// Aim angles ride the blackboard (<c>AimYaw</c>/<c>AimPitch</c>); add an <see cref="AIAimTarget"/>
 /// when the bot wears a rig, and it parks the marker the aim constraints read (docs/rigging.md §5).
 /// </remarks>

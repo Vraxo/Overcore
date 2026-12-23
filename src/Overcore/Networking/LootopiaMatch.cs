@@ -27,9 +27,8 @@ public readonly record struct LootopiaShotInfo(
     string? HitTargetId);
 
 /// <summary>
-/// A shootable actor for offline prediction: the match's local copy of a bot's vitals.
-/// (Online, the server adjudicates and remote players are never predicted — exactly as in
-/// Lootopia, where the client shot test skips remote actors.)
+/// A shootable actor for offline play: the match's local copy of a bot's vitals. Other players on a server are
+/// not targets here; the server judges those hits.
 /// </summary>
 public sealed class LootopiaTarget
 {
@@ -44,15 +43,12 @@ public sealed class LootopiaTarget
 }
 
 /// <summary>
-/// The client gameplay rules of a Lootopia match, built on <see cref="LootopiaSession"/>:
-/// weapon cadence/ammo/reload, shield potions, eliminations, the storm clock and its shrinking
-/// eye, and pickup collection — the numbers and message texts of Lootopia's
-/// <c>combat.ts</c>/<c>storm.ts</c>/<c>matchFlow.ts</c>, verbatim where they are rules.
-/// Attach it to the local player object next to a session; it reads its world position from
-/// its own transform for storm/pickup tests. Online it mirrors the server's health/shield from
-/// damage messages and lets the server adjudicate shots; with no session it runs fully
-/// standalone (predicted shots against <see cref="LootopiaTarget"/>s, local storm damage),
-/// mirroring Lootopia's offline mode.
+/// The rules of a Lootopia match as the player sees them: weapon cadence/ammo/reload, shield potions,
+/// eliminations, the storm clock and its shrinking eye, and pickup collection — the numbers and message texts of
+/// Lootopia's <c>combat.ts</c>/<c>storm.ts</c>/<c>matchFlow.ts</c>. Attach it to the local player object; it reads
+/// its world position from its own transform for storm/pickup tests. By itself it runs an offline match (shots
+/// against <see cref="LootopiaTarget"/>s, local storm damage). While <see cref="ServerOwned"/>, a game server
+/// judges the match and this only shows what it says.
 /// </summary>
 public class LootopiaMatch : Script
 {
@@ -77,23 +73,10 @@ public class LootopiaMatch : Script
     /// <summary>The storm eye never moves in Lootopia; it only shrinks around the island centre.</summary>
     public static readonly Vector3 StormCenter = Vector3.Zero;
 
-    private LootopiaSession? _session;
-    private LootopiaSession? _subscribed;
     private float _now;
     private float _lastShotAt = float.NegativeInfinity;
     private float _nextStormAt = StormShrinkDelay;
     private float _stormDamageTimer;
-
-    /// <summary>The transport this match mirrors. Assign before play; reassigning re-wires events.</summary>
-    public LootopiaSession? Session
-    {
-        get => _session;
-        set
-        {
-            _session = value;
-            Subscribe(_session);
-        }
-    }
 
     /// <summary>Id skipped by predicted targeting (the local player). Lootopia's offline id is "local".</summary>
     public string SelfId { get; set; } = "local";
@@ -124,73 +107,17 @@ public class LootopiaMatch : Script
     /// <summary>A shot was fired (after cadence/ammo), with its resolved beam.</summary>
     public event Action<LootopiaShotInfo>? Fired;
 
-    /// <summary>An offline-predicted hit landed (online hits are server-side only).</summary>
+    /// <summary>A shot landed: offline at once, on a server when it says so.</summary>
     public event Action<LootopiaTarget>? HitConfirmed;
 
-    /// <summary>Server-adjudicated damage against the local player was mirrored.</summary>
-    public event Action<LootopiaDamage>? Damaged;
+    /// <summary>Another player's hit took this much health and shield off.</summary>
+    public event Action<float>? Damaged;
 
     /// <summary>The match ended: victory (true) or elimination/defeat (false).</summary>
     public event Action<bool>? MatchFinished;
 
     /// <summary>A reload completed (for the weapon-dip animation).</summary>
     public event Action? Reloaded;
-
-    /// <summary>Island notices ("X DROPPED IN", "X IS READY", …) from the server.</summary>
-    public event Action<string>? Notice;
-
-    public override void OnEnable()
-    {
-        base.OnEnable();
-        Subscribe(_session);
-    }
-
-    public override void OnDisable()
-    {
-        Unsubscribe(_session);
-        base.OnDisable();
-    }
-
-    public override void OnDestroy()
-    {
-        Unsubscribe(_session);
-        base.OnDestroy();
-    }
-
-    // Idempotent: the setter and OnEnable may both ask; the handlers attach once.
-    private void Subscribe(LootopiaSession? session)
-    {
-        if (_subscribed == session)
-        {
-            return;
-        }
-
-        Unsubscribe(_subscribed);
-        _subscribed = session;
-        if (session is null)
-        {
-            return;
-        }
-
-        session.DamageReceived += ApplyServerDamage;
-        session.EliminationConfirmed += OnEliminationConfirmed;
-        session.VictoryReceived += OnVictoryReceived;
-        session.NoticeReceived += OnNoticeReceived;
-    }
-
-    private void Unsubscribe(LootopiaSession? session)
-    {
-        if (session is null || _subscribed != session)
-        {
-            return;
-        }
-
-        session.DamageReceived -= ApplyServerDamage;
-        session.EliminationConfirmed -= OnEliminationConfirmed;
-        session.VictoryReceived -= OnVictoryReceived;
-        session.NoticeReceived -= OnNoticeReceived;
-        _subscribed = null;
-    }
 
     /// <summary>
     /// Set while a game server decides the match: weapons and vitals are shown as told, and nothing here hurts
@@ -233,7 +160,7 @@ public class LootopiaMatch : Script
 
         if (hurt > 0f && !respawned)
         {
-            Damaged?.Invoke(new LootopiaDamage(SelfId, SelfId, hurt, Health, Shield, dead, string.Empty, "player"));
+            Damaged?.Invoke(hurt);
             Messaged?.Invoke(LootopiaEventKind.Damage, $"HIT BY A PLAYER · {FormatAmount(hurt)}");
         }
 
@@ -264,8 +191,7 @@ public class LootopiaMatch : Script
             Messaged?.Invoke(LootopiaEventKind.Storm, "STORM EYE SHRINKING");
         }
 
-        // Offline only: online the server ticks storm damage itself and sends it as damage.
-        if (_session is null && Alive && OutsideStorm(WorldPositionOf(GameObject)))
+        if (Alive && OutsideStorm(WorldPositionOf(GameObject)))
         {
             _stormDamageTimer += deltaTime;
             if (_stormDamageTimer >= 1f)
@@ -308,23 +234,12 @@ public class LootopiaMatch : Script
         Won = false;
         Active = true;
         SelectWeapon(0);
-
-        if (_session is not null)
-        {
-            _session.LocalHealth = Health;
-            _session.LocalShield = Shield;
-            _session.LocalAlive = true;
-        }
     }
 
     /// <summary>Selects hotbar slot 0 (rifle), 1 (shotgun) or 2 (shield potion).</summary>
     public void SelectWeapon(int slot)
     {
         Weapon = Math.Clamp(slot, 0, 2);
-        if (_session is not null)
-        {
-            _session.LocalWeapon = Weapon;
-        }
     }
 
     /// <summary>Instant reload: top the magazine up from reserve, if there is anything to move.</summary>
@@ -373,11 +288,6 @@ public class LootopiaMatch : Script
 
         Shield = Math.Min(100f, Shield + 50f);
         Potions--;
-        if (_session is not null)
-        {
-            _session.LocalShield = Shield;
-        }
-
         Messaged?.Invoke(LootopiaEventKind.Reload, "SHIELD +50");
         SelectWeapon(0);
     }
@@ -386,8 +296,7 @@ public class LootopiaMatch : Script
     /// Fires the current weapon from <paramref name="eyePosition"/> along
     /// <paramref name="direction"/>. Returns null when cadence, ammo, the potion slot or
     /// match state blocks the shot (Lootopia's silent returns, plus its out-of-ammo message).
-    /// Online the shot goes to the server and always beams the full 12 m; offline
-    /// <paramref name="targets"/> are predicted against with Lootopia's aim test.
+    /// Offline only: <paramref name="targets"/> are tested with Lootopia's aim test.
     /// </summary>
     public LootopiaShotInfo? TryFire(
         Vector3 eyePosition,
@@ -438,11 +347,10 @@ public class LootopiaMatch : Script
 
         direction = Vector3.Normalize(direction);
 
-        bool online = _session is not null;
         LootopiaTarget? hit = null;
         float beamLength = 12f;
 
-        if (!online && targets is not null)
+        if (targets is not null)
         {
             hit = PickTarget(eyePosition, direction, aiming, Weapon, targets, SelfId, out float along);
             beamLength = hit is not null
@@ -455,13 +363,7 @@ public class LootopiaMatch : Script
         var info = new LootopiaShotInfo(Weapon, muzzlePosition, direction, beamLength, hit is not null, hit?.Id);
         Fired?.Invoke(info);
 
-        if (online)
-        {
-            float yaw = MathF.Atan2(direction.X, direction.Z);
-            float pitch = MathF.Asin(Math.Clamp(direction.Y, -1f, 1f));
-            _session!.SendShot(Weapon, yaw, pitch);
-        }
-        else if (hit is not null)
+        if (hit is not null)
         {
             float damage = Weapon == 0 ? RifleDamage : ShotgunDamage;
             // Lootopia's offline shot applies straight to health (no shield absorb);
@@ -546,6 +448,9 @@ public class LootopiaMatch : Script
     /// <summary>True when a world position is outside the current storm eye (horizontally).</summary>
     public bool OutsideStorm(Vector3 worldPosition)
     {
+        // The server does not run a storm, so nowhere is outside one.
+        if (ServerOwned) return false;
+
         float dx = worldPosition.X - StormCenter.X;
         float dz = worldPosition.Z - StormCenter.Z;
         return MathF.Sqrt(dx * dx + dz * dz) > StormRadius;
@@ -614,30 +519,6 @@ public class LootopiaMatch : Script
     }
 
     /// <summary>
-    /// Mirrors a server damage verdict: vitals become the server's, the feed speaks, and an
-    /// elimination ends the match. (Also the session's damage sink — public for tests/tools.)
-    /// </summary>
-    public void ApplyServerDamage(LootopiaDamage damage)
-    {
-        ArgumentNullException.ThrowIfNull(damage);
-        Health = damage.Health;
-        Shield = damage.Shield;
-        Damaged?.Invoke(damage);
-
-        Messaged?.Invoke(
-            LootopiaEventKind.Damage,
-            damage.Source == "storm"
-                ? $"STORM DAMAGE · {FormatAmount(damage.Amount)}"
-                : $"HIT BY A PLAYER · {FormatAmount(damage.Amount)}");
-
-        if (damage.Eliminated)
-        {
-            Alive = false;
-            Finish(false);
-        }
-    }
-
-    /// <summary>
     /// Applies local (offline) damage to the player — the bots' hits in Lootopia's offline mode
     /// (<c>updateBots</c> subtracts shield-first and speaks "UNDER FIRE"). Shield absorbs first,
     /// death finishes the match lost, exactly as the storm tick above; <paramref name="feedText"/>
@@ -645,7 +526,7 @@ public class LootopiaMatch : Script
     /// </summary>
     public void DamageLocalPlayer(float amount, string? feedText = null)
     {
-        if (!Active || Finished || !Alive || amount <= 0f)
+        if (!Active || Finished || !Alive || ServerOwned || amount <= 0f)
         {
             return;
         }
@@ -657,27 +538,11 @@ public class LootopiaMatch : Script
         }
     }
 
-    private void OnEliminationConfirmed(string victimName)
-    {
-        Elims++;
-        Messaged?.Invoke(LootopiaEventKind.Elim, $"{victimName} ELIMINATED");
-    }
-
-    private void OnVictoryReceived() => Finish(true);
-
-    private void OnNoticeReceived(string message) => Notice?.Invoke(message);
-
     private void ApplyLocalDamage(float amount)
     {
         float absorbed = Math.Min(Shield, amount);
         Shield -= absorbed;
         Health = Math.Max(0f, Health - (amount - absorbed));
-        if (_session is not null)
-        {
-            _session.LocalShield = Shield;
-            _session.LocalHealth = Health;
-        }
-
         if (Health <= 0f)
         {
             Alive = false;

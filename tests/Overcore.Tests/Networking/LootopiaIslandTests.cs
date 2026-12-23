@@ -24,17 +24,12 @@ public class LootopiaIslandTests
 
         builder.Start();
 
-        LootopiaSession? session = player.GetComponent<LootopiaSession>();
         LootopiaMatch? match = player.GetComponent<LootopiaMatch>();
         LootopiaEffects? effects = player.GetComponent<LootopiaEffects>();
-        session.Should().NotBeNull();
         match.Should().NotBeNull();
         effects.Should().NotBeNull();
-        match!.Session.Should().BeSameAs(session);
-        effects!.Session.Should().BeSameAs(session);
-        effects.Match.Should().BeSameAs(match);
-        session!.RemoteAvatarTemplate.Should().NotBeNull();
-        session.RemoteAvatarTemplate!.ActiveSelf.Should().BeFalse();
+        effects!.Match.Should().BeSameAs(match);
+        FindRoot(scene, "RemoteAvatarTemplate")!.ActiveSelf.Should().BeFalse();
 
         // Match is live with Lootopia's three pickups registered.
         match.Active.Should().BeTrue();
@@ -47,10 +42,6 @@ public class LootopiaIslandTests
         FindRoot(scene, "Fog")!.GetComponent<SceneFog>().Should().NotBeNull();
         FindRoot(scene, "Sun")!.GetComponent<Light>().Should().NotBeNull();
         FindRoot(scene, "Camera")!.GetComponent<Camera>().Should().NotBeNull();
-
-        NetworkManager network = FindRoot(scene, "Network")!.GetComponent<NetworkManager>()!;
-        network.Url.Should().Be("ws://127.0.0.1:4173/play");
-        network.AutoJoin.Should().BeTrue();
 
         // Three practice dummies for offline fire.
         scene.GameObjects.Where(go => go.Name == "Dummy")

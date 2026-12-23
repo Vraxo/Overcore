@@ -14,24 +14,6 @@ namespace Overcore.Tests.Networking;
 public class LootopiaGameplayTests
 {
     [Fact]
-    public void ShotDirection_UsesLootopiaYawPitchComponents()
-    {
-        LootopiaEffects.ShotDirection(0f, 0f).Should().Be(Vector3.UnitZ);
-        LootopiaEffects.ShotDirection(MathF.PI / 2f, 0f).X.Should().BeApproximately(1f, 1e-6f);
-        LootopiaEffects.ShotDirection(0f, MathF.PI / 2f).Y.Should().BeApproximately(1f, 1e-6f);
-
-    }
-
-    [Fact]
-    public void RemoteMuzzleOrigin_RaisesAndPushesOutLikeLootopia()
-    {
-        LootopiaPlayerShot shot = new("p2", 3f, 4f, 0f, 0f, 0);
-        Vector3 origin = LootopiaEffects.RemoteMuzzleOrigin(shot, Vector3.UnitZ);
-
-        origin.Should().Be(new Vector3(3f, 1.3f, 4.7f));
-    }
-
-    [Fact]
     public void LocalShot_SpawnsTracerAndFlashIntoTheScene()
     {
         GameObject player = new("Player");
