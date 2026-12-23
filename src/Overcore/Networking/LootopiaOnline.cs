@@ -74,9 +74,17 @@ public class LootopiaOnline : Script, IClientOnly
     {
         _client?.Poll(_clock.Elapsed.TotalSeconds);
         Interpolate(deltaTime);
+        if (_controller is not null) _controller.Spectating = Watched();
         // What is on screen now is what the player will aim at when the next command is made.
         if (_controller is { ServerOwned: true }) _controller.ViewTick = _interpolation.Tick;
     }
+
+    /// <summary>The avatar of the player we have been told we are watching, once there is one.</summary>
+    public GameObject? Watched() =>
+        GameObject!.GetComponent<LootopiaMatch>() is { ServerOwned: true } match
+        && _others.TryGetValue(match.Round.Watching, out Remote? other)
+            ? other.Avatar
+            : null;
 
     public override void OnDestroy()
     {
@@ -239,6 +247,7 @@ public class LootopiaOnline : Script, IClientOnly
         Logger.Warning($"[Online] Disconnected from {Address}: {reason}.");
         _controller!.TickScale = 1f;
         SetServerOwned(false);
+        _controller.Spectating = null;
         Forget(_ => true);
     }
 }

@@ -162,6 +162,11 @@ public class LootopiaMatch : Script
 
         if (round.Eliminations != before.Eliminations) AnnounceElimination(round, selfId);
 
+        if (round.Watching != 0 && round.Watching != before.Watching)
+        {
+            Messaged?.Invoke(LootopiaEventKind.Storm, $"SPECTATING PLAYER {round.Watching}");
+        }
+
         if (round.Phase == LootopiaPhase.Running && before.Phase == LootopiaPhase.Running
             && before.Seconds <= StormShrinkDelay && round.Seconds > StormShrinkDelay)
         {
@@ -187,7 +192,7 @@ public class LootopiaMatch : Script
         string killer = round.Killer == 0 ? "THE STORM" : $"PLAYER {round.Killer}";
         bool running = round.Phase is LootopiaPhase.Running or LootopiaPhase.Over;
         string news = round.Victim == selfId
-            ? $"ELIMINATED BY {killer} · {(running ? "WAIT FOR THE NEXT MATCH" : "BACK IN 3 SECONDS")}"
+            ? $"ELIMINATED BY {killer} · {(running ? "OUT UNTIL THE NEXT MATCH" : "BACK IN 3 SECONDS")}"
             : round.Killer == selfId ? $"YOU ELIMINATED PLAYER {round.Victim}"
             : $"{killer} ELIMINATED PLAYER {round.Victim}";
         if (running) news += $" · {round.Alive} LEFT";

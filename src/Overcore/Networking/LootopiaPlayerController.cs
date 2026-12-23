@@ -64,6 +64,11 @@ public class LootopiaPlayerController : Script, IClientOnly
     /// </summary>
     public bool ServerOwned { get; set; }
 
+    /// <summary>
+    /// The player being watched after elimination: the camera circles them, not us. Null to watch ourselves.
+    /// </summary>
+    public GameObject? Spectating { get; set; }
+
     /// <summary>The server tick other players are being drawn at, sent with each command for lag compensation.</summary>
     public double ViewTick { get; set; }
 
@@ -180,7 +185,8 @@ public class LootopiaPlayerController : Script, IClientOnly
         if (_cameraObject is not null)
         {
             float distance = aiming ? AimCameraDistance : HipCameraDistance;
-            Vector3 camPos = position + new Vector3(0f, CameraHeight, 0f) - (forward3 * distance);
+            Vector3 focus = Spectating?.Transform.WorldPosition ?? position;
+            Vector3 camPos = focus + new Vector3(0f, CameraHeight, 0f) - (forward3 * distance);
             camPos.Y = Math.Max(camPos.Y, 0.4f);
             _cameraObject.Transform.WorldPosition = camPos;
             _cameraObject.Transform.WorldRotation = LookRotation(forward3);

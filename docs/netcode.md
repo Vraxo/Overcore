@@ -113,6 +113,9 @@ The server runs one match after another (`LootopiaCombat.Rounds`; `--deathmatch`
 Spawns spiral from 8 to 28 m around the centre, clear of the mountains. The HUD's feed announces the countdown, start,
 storm, eliminations and winner, and the storm wall and minimap follow the server's storm.
 
+Someone eliminated from a match watches whoever eliminated them, then whoever eliminated that one, and so on; after
+the storm, any survivor. The camera circles the watched player under the mouse, and snapshots are centred on them.
+
 ## Interest management
 
 A snapshot is one datagram of at most 1200 bytes, different for each client:
@@ -143,7 +146,7 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 
 ## Limits
 
-- **No spectating.** The eliminated stay where they fell, seeing only what is near that spot, until the next match.
+- **No choice of whom to watch** after elimination, and the minimap still marks where you fell as yourself.
 - **The feed shows one line at a time** and only the latest elimination, so in a crowd most are never read. Players
   have numbers, not names, and there is no count of who is left between eliminations. Online there are no messages
   for reloads or pickups.
@@ -151,9 +154,10 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
-- **Cost at 100 players.** In CI, 100 bots average 8.5 ms of a 16.7 ms tick (16 bots: 1.8 ms). The slowest single
-  tick is far over budget: 40 to 50 ms in the real-time runs with 100 clients, which dropped no ticks, and over 100 ms in
-  the uncapped runs, which cannot show drops. The cause is not yet known.
+- **Cost at 100 players.** In CI, 100 bots average 8 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
+  ticks take under 17 ms. The worst of a run, 60 to 140 ms, is the very first: start-up, before anyone is connected.
+  With network clients the next slowest, 20 to 35 ms, included ticks around when they join. No garbage collection ran
+  during any of the slowest, and the real-time run dropped no ticks.
 - **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
   and 3.5 MB/s up for the server.
 - **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still hit you and be hit.

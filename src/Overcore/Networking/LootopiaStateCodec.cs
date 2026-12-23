@@ -13,7 +13,7 @@ public static class LootopiaStateCodec
     public const int Size = 13;
 
     /// <summary>Encoded size in bytes of what only the player is told.</summary>
-    public const int OwnerSize = 63;
+    public const int OwnerSize = 65;
 
     private const float Centimetres = 100f;
     private const float PitchScale = short.MaxValue / (MathF.PI / 2f);
@@ -94,6 +94,7 @@ public static class LootopiaStateCodec
         destination[58] = round.Eliminations;
         BinaryPrimitives.WriteUInt16LittleEndian(destination[59..], (ushort)round.Killer);
         BinaryPrimitives.WriteUInt16LittleEndian(destination[61..], (ushort)round.Victim);
+        BinaryPrimitives.WriteUInt16LittleEndian(destination[63..], (ushort)round.Watching);
         return OwnerSize;
     }
 
@@ -152,7 +153,8 @@ public static class LootopiaStateCodec
             BinaryPrimitives.ReadUInt16LittleEndian(source[56..]),
             source[58],
             BinaryPrimitives.ReadUInt16LittleEndian(source[59..]),
-            BinaryPrimitives.ReadUInt16LittleEndian(source[61..]));
+            BinaryPrimitives.ReadUInt16LittleEndian(source[61..]),
+            BinaryPrimitives.ReadUInt16LittleEndian(source[63..]));
         return true;
     }
 

@@ -311,7 +311,9 @@ public sealed class GameServer : IDisposable
     private void Choose(int playerId)
     {
         _chosen.Clear();
-        Vector3 centre = _simulation.GetPlayer(playerId).Transform.WorldPosition;
+        int view = _simulation.Rules?.ViewOf(playerId) ?? playerId;
+        if (!_simulation.PlayerIds.Contains(view)) view = playerId;
+        Vector3 centre = _simulation.GetPlayer(view).Transform.WorldPosition;
         uint turn = _simulation.Tick / (uint)_options.SnapshotInterval;
         for (int i = 0; i < _entries.Count; i++)
         {

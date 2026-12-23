@@ -91,6 +91,8 @@ public sealed class ServerSimulation : IDisposable
 
     public int TickRate => _options.TickRate;
 
+    public IGameRules? Rules => _options.Rules;
+
     public float TickInterval => 1f / _options.TickRate;
 
     /// <summary>The number of ticks simulated.</summary>

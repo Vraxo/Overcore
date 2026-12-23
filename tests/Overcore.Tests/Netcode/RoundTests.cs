@@ -17,7 +17,7 @@ public sealed class RoundTests : IDisposable
     private readonly LootopiaCombat _combat;
     private readonly ServerSimulation _simulation;
     // Where each player starts a match, by the order they are in.
-    private readonly Vector3[] _starts = [new(0f, 0f, -2f), new(0f, 0f, 4f), new(20f, 0f, 0f)];
+    private readonly Vector3[] _starts = [new(0f, 0f, -2f), new(0f, 0f, 4f), new(20f, 0f, 0f), new(-20f, 0f, 0f)];
     private uint _sequence;
 
     public RoundTests()
@@ -123,6 +123,24 @@ public sealed class RoundTests : IDisposable
     }
 
     [Fact]
+    public void TheEliminatedWatchTheirKillerAndThenSomebodyElse()
+    {
+        StartMatch(4);
+
+        Run(60, PlayerButtons.Fire);
+
+        Pawn(2).Round.Watching.Should().Be(1);
+        _combat.ViewOf(2).Should().Be(1);
+        _combat.ViewOf(3).Should().Be(3);
+        Pawn(3).Round.Watching.Should().Be(0);
+
+        _simulation.RemovePlayer(1);
+        Step();
+
+        _combat.ViewOf(2).Should().Be(3);
+    }
+
+    [Fact]
     public void LateArrivalsWaitForTheNextMatch()
     {
         StartMatch(2);
@@ -158,7 +176,7 @@ public sealed class RoundTests : IDisposable
     [Fact]
     public void TheMatchReachesThePlayer()
     {
-        LootopiaRound round = new(LootopiaPhase.Over, 7.5f, 1, 4, 9, 4, 2);
+        LootopiaRound round = new(LootopiaPhase.Over, 7.5f, 1, 4, 9, 4, 2, Watching: 4);
         byte[] bytes = new byte[LootopiaStateCodec.OwnerSize];
         LootopiaStateCodec.WriteOwner(LootopiaMovementState.At(Vector3.Zero), LootopiaVitals.Full, bytes, round);
         LootopiaStateCodec.TryReadRound(bytes, out LootopiaRound read).Should().BeTrue();

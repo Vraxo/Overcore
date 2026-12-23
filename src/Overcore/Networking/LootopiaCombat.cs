@@ -46,6 +46,9 @@ public sealed class LootopiaCombat : IGameRules
     private int _winner;
     private byte _eliminations;
     private (int Killer, int Victim) _latest;
+    // Who eliminated whom in this match, and whom each of the eliminated is watching.
+    private readonly Dictionary<int, int> _killers = [];
+    private readonly Dictionary<int, int> _watching = [];
 
     /// <summary>
     /// Play matches: a countdown once two have joined, then a shrinking storm with no coming back until one is
@@ -61,6 +64,9 @@ public sealed class LootopiaCombat : IGameRules
     public Func<int, Vector3> Spawns { get; init; } = LootopiaSpawns.At;
 
     public LootopiaPhase Phase => _phase;
+
+    /// <summary>The eliminated are sent what is around the player they watch.</summary>
+    public int ViewOf(int playerId) => _watching.GetValueOrDefault(playerId, playerId);
 
     public void AfterPlayers(ServerSimulation simulation, uint tick)
     {
@@ -109,6 +115,38 @@ public sealed class LootopiaCombat : IGameRules
         {
             pawn.Vitals.Pickups = lying;
             pawn.Round = round;
+        }
+
+        Spectate(players);
+    }
+
+    // The eliminated watch whoever eliminated them, then whoever eliminated that one, and so on.
+    private void Spectate(List<(int Id, LootopiaPawn Pawn)> players)
+    {
+        if (_phase is not (LootopiaPhase.Running or LootopiaPhase.Over))
+        {
+            _watching.Clear();
+            return;
+        }
+
+        HashSet<int> standing = [.. players.Where(p => !p.Pawn.State.Dead).Select(p => p.Id)];
+        foreach ((int id, LootopiaPawn pawn) in players)
+        {
+            if (!pawn.State.Dead || standing.Count == 0)
+            {
+                _watching.Remove(id);
+                continue;
+            }
+
+            int watched = _watching.GetValueOrDefault(id, id);
+            for (int i = 0; i < _killers.Count && !standing.Contains(watched); i++)
+            {
+                watched = _killers.GetValueOrDefault(watched, watched);
+            }
+
+            // Nobody to follow: the storm did it, or the trail went cold.
+            _watching[id] = standing.Contains(watched) ? watched : standing.Min();
+            pawn.Round = pawn.Round with { Watching = _watching[id] };
         }
     }
 
@@ -182,6 +220,7 @@ public sealed class LootopiaCombat : IGameRules
         }
 
         _matches++;
+        _killers.Clear();
         Array.Clear(_pickupReturns);
         // Where everyone was before must not be shot at.
         _history.Clear();
@@ -198,6 +237,7 @@ public sealed class LootopiaCombat : IGameRules
     private void Announce(int killer, int victim)
     {
         _eliminations++;
+        _killers[victim] = killer;
         _latest = (killer, victim);
     }
 

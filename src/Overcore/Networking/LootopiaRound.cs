@@ -27,8 +27,12 @@ public enum LootopiaPhase : byte
 /// <param name="Eliminations">Counts eliminations, wrapping: a change means the two below are news.</param>
 /// <param name="Killer">Who eliminated <paramref name="Victim"/>, or 0 for the storm.</param>
 /// <param name="Victim">The latest player eliminated.</param>
+/// <param name="Watching">
+/// Whom the one being told is watching, having been eliminated from a match, or 0.
+/// </param>
 public readonly record struct LootopiaRound(
-    LootopiaPhase Phase, float Seconds, int Alive, int Winner, byte Eliminations, int Killer, int Victim);
+    LootopiaPhase Phase, float Seconds, int Alive, int Winner, byte Eliminations, int Killer, int Victim,
+    int Watching = 0);
 
 /// <summary>Where players appear: spread over the open middle of the island, clear of the mountains.</summary>
 public static class LootopiaSpawns

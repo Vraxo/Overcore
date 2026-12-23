@@ -20,10 +20,11 @@ public sealed class NetworkTests : IDisposable
     private ServerSimulation? _simulation;
     private GameServer? _server;
 
-    private GameServer Server(int maxPlayers = 16, Func<int, Vector3>? spawn = null)
+    private GameServer Server(int maxPlayers = 16, Func<int, Vector3>? spawn = null, IGameRules? rules = null)
     {
         _simulation = new ServerSimulation(new ServerSimulationOptions
         {
+            Rules = rules,
             ProjectDirectory = Path.Combine(AppContext.BaseDirectory, "Resources", "ProjectTemplates", "lootopia"),
             CreatePlayer = id =>
             {
@@ -145,6 +146,28 @@ public sealed class NetworkTests : IDisposable
         seen.Should().NotContainKey(4);
     }
 
+    private sealed class Watching(int viewer, int watched) : IGameRules
+    {
+        public void AfterPlayers(ServerSimulation simulation, uint tick) { }
+
+        public int ViewOf(int playerId) => playerId == viewer ? watched : playerId;
+    }
+
+    [Fact]
+    public void Snapshots_AreCentredOnWhoeverIsBeingWatched()
+    {
+        // Player 1 watches player 2, who is across the island beside player 3.
+        float[] places = [-60f, 60f, 62f];
+        Server(spawn: id => new Vector3(places[id - 1], 0f, 0f), rules: new Watching(1, 2));
+        GameClient viewer = Client();
+        Run(10);
+        Client();
+        Client();
+        Run(20);
+
+        viewer.Snapshot!.Players.Select(p => p.Id).Should().BeEquivalentTo([2, 3]);
+    }
+
     [Fact]
     public void Snapshots_OfACrowdKeepToOneDatagramAndKeepTheNearest()
     {
@@ -226,7 +249,7 @@ public sealed class NetworkTests : IDisposable
             // Half carry a valid protocol id and a known message type, to get past the first check.
             if (i % 2 == 0 && noise.Length >= 5)
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3543564F);
+                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3643564F);
                 noise[4] = (byte)random.Next(1, 9);
             }
 
