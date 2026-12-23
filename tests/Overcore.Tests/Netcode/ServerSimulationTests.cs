@@ -11,6 +11,11 @@ namespace Overcore.Tests.Netcode;
 /// <summary>The bundled Lootopia template, loaded and ticked as a dedicated server does it.</summary>
 public class ServerSimulationTests
 {
+    private static IEnumerable<GameObject> IslandChildren(ServerSimulation simulation, string name) =>
+        simulation.Scene.GameObjects.Single(o => o.Name == "Island").Transform.Children
+            .Select(child => child.GameObject)
+            .Where(child => child.Name == name);
+
     private static ServerSimulation Lootopia() => new(new ServerSimulationOptions
     {
         ProjectDirectory = Path.Combine(AppContext.BaseDirectory, "Resources", "ProjectTemplates", "lootopia"),
@@ -116,8 +121,53 @@ public class ServerSimulationTests
         State(simulation, 1).Position.Y.Should().BeGreaterThan(0.5f);
 
         Run(simulation, 60);
-        State(simulation, 1).Position.Y.Should().Be(0f);
+        State(simulation, 1).Position.Y.Should().BeApproximately(0f, 0.02f);
         State(simulation, 1).Grounded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Server_StopsAPlayerAtATreeTrunk()
+    {
+        using ServerSimulation simulation = Lootopia();
+        Vector3[] obstacles = [.. IslandChildren(simulation, "Rock").Select(o => o.Transform.WorldPosition)];
+        // A tree with a clear run up to it from the south.
+        Vector3 tree = IslandChildren(simulation, "Tree")
+            .Select(o => o.Transform.WorldPosition)
+            .First(t => t.Length() < 70f && obstacles.All(rock => Vector3.Distance(rock, t) > 7f));
+        simulation.AddPlayer(1, tree with { Z = tree.Z - 3f });
+
+        Run(simulation, 120, tick => new PlayerCommand(tick, 0, 127, 0f, 0f, PlayerButtons.None));
+
+        // Head on, so there is nothing to slide along: capsule radius plus trunk radius short of the centre.
+        State(simulation, 1).Position.Z.Should().BeApproximately(tree.Z - LootopiaMovement.BodyRadius - 0.18f, 0.05f);
+        State(simulation, 1).Position.X.Should().BeApproximately(tree.X, 0.01f);
+        State(simulation, 1).Grounded.Should().BeTrue();
+    }
+
+    [Fact]
+    public void Server_WalksAPlayerUpAMountainAndBackDownWithoutLeavingTheGround()
+    {
+        using ServerSimulation simulation = Lootopia();
+        // Just south of SouthPeak, which is centred on (-14, 42).
+        simulation.AddPlayer(1, new Vector3(-14f, 0f, 29.5f));
+
+        uint tick = 0;
+        void Walk(int ticks, float yaw)
+        {
+            for (int i = 0; i < ticks; i++)
+            {
+                simulation.Submit(1, new PlayerCommand(++tick, 0, 127, yaw, 0f, PlayerButtons.None));
+                simulation.Step();
+                State(simulation, 1).Grounded.Should().BeTrue($"tick {tick} at {State(simulation, 1).Position}");
+            }
+        }
+
+        Walk(150, yaw: 0f);
+        float top = State(simulation, 1).Position.Y;
+        top.Should().BeGreaterThan(3f);
+
+        Walk(150, yaw: MathF.PI);
+        State(simulation, 1).Position.Y.Should().BeLessThan(0.1f);
     }
 
     [Fact]

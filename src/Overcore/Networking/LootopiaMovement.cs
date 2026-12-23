@@ -1,3 +1,4 @@
+using Overcore.Components;
 using Overcore.Netcode;
 using System.Numerics;
 
@@ -40,8 +41,37 @@ public static class LootopiaMovement
     public const float Gravity = 22f;
     public const float JumpVelocity = 8.8f;
     public const float IslandBound = 78f;
+    public const float BodyRadius = 0.42f;
+    public const float StandHeight = 1.8f;
+    public const float CrouchHeight = 1.3f;
+    public const float SlideHeight = 1.05f;
 
-    public static LootopiaMovementState Step(LootopiaMovementState state, in PlayerCommand command, float deltaTime)
+    // How far below the feet counts as still standing on it, so that running downhill does not become a series of
+    // small falls. A sliding player on the steepest mountain drops about 0.27 m a tick.
+    private const float GroundSnap = 0.35f;
+
+    /// <summary>
+    /// The capsule a Lootopia player collides with, added to <paramref name="player"/> if it has none. Players do
+    /// not block each other. Limits follow Lootopia: 0.6 m autostep and slopes up to 0.9 rad.
+    /// </summary>
+    public static CharacterController Body(GameObject player) =>
+        player.GetComponent<CharacterController>() ?? player.AddComponent(new CharacterController
+        {
+            Radius = BodyRadius,
+            Height = StandHeight,
+            Center = new Vector3(0f, StandHeight / 2f, 0f),
+            SkinWidth = 0.01f,
+            StepOffset = 0.6f,
+            SlopeLimit = 0.9f * (180f / MathF.PI),
+            DetectCollisions = false,
+        });
+
+    /// <param name="body">
+    /// The capsule to move through the world's colliders. Without one, or with no physics world running, the ground
+    /// is the plane y=0 and nothing is in the way. The body is left at the returned position.
+    /// </param>
+    public static LootopiaMovementState Step(
+        LootopiaMovementState state, in PlayerCommand command, float deltaTime, CharacterController? body = null)
     {
         var forward = new Vector2(MathF.Sin(command.Yaw), MathF.Cos(command.Yaw));
         var right = new Vector2(-MathF.Cos(command.Yaw), MathF.Sin(command.Yaw));
@@ -90,17 +120,25 @@ public static class LootopiaMovement
             state.Velocity = Vector2.Zero;
         }
 
-        state.Position.X += state.Velocity.X * deltaTime;
-        state.Position.Z += state.Velocity.Y * deltaTime;
-
-        if (command.Has(PlayerButtons.Jump) && state.Grounded)
+        bool jumping = command.Has(PlayerButtons.Jump) && state.Grounded;
+        if (jumping)
         {
             state.VerticalVelocity = JumpVelocity;
             state.Grounded = false;
         }
 
-        (state.Position.Y, state.VerticalVelocity, state.Grounded) =
-            IntegrateVertical(state.Position.Y, state.VerticalVelocity, deltaTime, state.Grounded);
+        Vector3 travel = new(state.Velocity.X * deltaTime, 0f, state.Velocity.Y * deltaTime);
+        if (body is { IsRegistered: true })
+        {
+            Resize(body, sliding ? SlideHeight : crouched ? CrouchHeight : StandHeight);
+            MoveThroughWorld(ref state, body, travel, deltaTime);
+        }
+        else
+        {
+            state.Position += travel;
+            (state.Position.Y, state.VerticalVelocity, state.Grounded) =
+                IntegrateVertical(state.Position.Y, state.VerticalVelocity, deltaTime, state.Grounded);
+        }
 
         float radius = MathF.Sqrt((state.Position.X * state.Position.X) + (state.Position.Z * state.Position.Z));
         if (radius > IslandBound)
@@ -110,10 +148,68 @@ public static class LootopiaMovement
             state.Position.Z *= scale;
         }
 
+        if (body is not null)
+        {
+            body.Transform.WorldPosition = state.Position;
+        }
+
         state.Aiming = aiming;
         state.Crouched = crouched;
         state.Sliding = sliding;
         return state;
+    }
+
+    private static void Resize(CharacterController body, float height)
+    {
+        // Each setter rebuilds the physics shape, so only touch them on a change of stance.
+        if (body.Height == height) return;
+
+        body.Height = height;
+        body.Center = new Vector3(0f, height / 2f, 0f);
+    }
+
+    private static void MoveThroughWorld(
+        ref LootopiaMovementState state, CharacterController body, Vector3 travel, float deltaTime)
+    {
+        body.Transform.WorldPosition = state.Position;
+        if (state.Grounded)
+        {
+            body.Move(travel);
+            state.Grounded = TrySettle(body, GroundSnap);
+            state.VerticalVelocity = 0f;
+        }
+        else
+        {
+            state.VerticalVelocity -= Gravity * deltaTime;
+            travel.Y = state.VerticalVelocity * deltaTime;
+            CollisionFlags flags = body.Move(travel);
+            if ((flags & CollisionFlags.Above) != 0 && state.VerticalVelocity > 0f)
+            {
+                state.VerticalVelocity = 0f;
+            }
+
+            if ((flags & CollisionFlags.Below) != 0 && state.VerticalVelocity <= 0f && TrySettle(body, 0.05f))
+            {
+                state.VerticalVelocity = 0f;
+                state.Grounded = true;
+            }
+        }
+
+        state.Position = body.Transform.WorldPosition;
+    }
+
+    /// <summary>
+    /// Lowers the body onto walkable ground within <paramref name="distance"/>, or leaves it where it is. Moving
+    /// straight down tells ground from a wall being brushed at the same time, or a face too steep to stand on.
+    /// </summary>
+    private static bool TrySettle(CharacterController body, float distance)
+    {
+        Vector3 before = body.Transform.WorldPosition;
+        CollisionFlags flags = body.Move(-Vector3.UnitY * distance);
+        if ((flags & (CollisionFlags.Below | CollisionFlags.Sides)) == CollisionFlags.Below) return true;
+
+        body.Transform.WorldPosition = before;
+        return false;
     }
 
     /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
@@ -131,7 +227,7 @@ public static class LootopiaMovement
         return current + ((desired - current) * blend);
     }
 
-    /// <summary>Gravity integration with the flat-island ground plane at y=0.</summary>
+    /// <summary>Gravity integration over a ground plane at y=0, for when there is no physics world.</summary>
     public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded)
     {
         if (grounded && velocityY <= 0f && y <= 0f)

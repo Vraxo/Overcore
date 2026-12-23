@@ -20,7 +20,7 @@ public class LootopiaPawn : Script, ICommandDriven
             _state = LootopiaMovementState.At(Transform.WorldPosition);
         }
 
-        _state = LootopiaMovement.Step(_state, command, deltaTime);
+        _state = LootopiaMovement.Step(_state, command, deltaTime, LootopiaMovement.Body(GameObject!));
         Transform.WorldPosition = _state.Position;
         Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, command.Yaw + MathF.PI);
     }

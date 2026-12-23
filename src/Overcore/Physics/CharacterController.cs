@@ -77,6 +77,7 @@ public sealed class CharacterController : Collider
     private bool _detectCollisions = true;
     private Collider? _supportCollider;
     private Vector3 _supportLocalPosition;
+    private Vector3 _supportedAt;
     private readonly HashSet<Collider> _activeTriggers = [];
     private readonly Queue<(Collider Trigger, TriggerPhase Phase)> _pendingTriggerEvents = [];
     private bool _dispatchingTriggerEvents;
@@ -146,7 +147,7 @@ public sealed class CharacterController : Collider
     {
         Vector3 frameStart = Transform.WorldPosition;
         Vector3 requestedMotion = motion.Length() < MinMoveDistance ? Vector3.Zero : motion;
-        Vector3 supportMotion = GetSupportMotion(frameStart);
+        Vector3 supportMotion = GetSupportMotion();
         motion = requestedMotion + supportMotion;
 
         List<ControllerColliderHit> contacts = [];
@@ -591,7 +592,11 @@ public sealed class CharacterController : Collider
         }
     }
 
-    private Vector3 GetSupportMotion(Vector3 controllerPosition)
+    /// <summary>
+    /// How far the support has carried the controller since the last move. Measured from where the controller stood
+    /// then, not where it is now, so that setting the transform in between moves the controller for good.
+    /// </summary>
+    private Vector3 GetSupportMotion()
     {
         Collider? support = _supportCollider;
         if (support is null || !support.IsActive || support.IsDestroyed || support.GameObject is not { ActiveInHierarchy: true })
@@ -604,7 +609,7 @@ public sealed class CharacterController : Collider
         Vector3 carriedOffset = Vector3.Transform(
             _supportLocalPosition * supportTransform.LossyScale,
             supportTransform.WorldRotation);
-        return supportTransform.WorldPosition + carriedOffset - controllerPosition;
+        return supportTransform.WorldPosition + carriedOffset - _supportedAt;
     }
 
     private void UpdateSupportPose()
@@ -617,6 +622,7 @@ public sealed class CharacterController : Collider
             return;
         }
 
+        _supportedAt = Transform.WorldPosition;
         Transform supportTransform = support.Transform;
         Vector3 localOffset = Vector3.Transform(
             Transform.WorldPosition - supportTransform.WorldPosition,

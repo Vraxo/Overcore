@@ -73,7 +73,9 @@ public class LootopiaIslandBuilder : Script
         LootopiaMatch? match = RuntimeRole.IsDedicatedServer ? null : BuildPlayerKit(scene);
 
         // --- island dressing ---------------------------------------------------
-        GameObject island = Root(scene, "Island");
+        // Added to the scene once it is complete: a running scene wakes an object's children only as they arrive
+        // with it, and a collider that never wakes is not in the physics world.
+        GameObject island = new("Island");
         MeshActor(island, "Ground", Mesh.CreateCylinder(88f, 4f, radialSegments: 48),
             Solid(new Vector3(0.36f, 0.55f, 0.25f)), new Vector3(0f, -2f, 0f));
         MeshActor(island, "Ocean", Mesh.CreatePlane(500f),
@@ -83,6 +85,10 @@ public class LootopiaIslandBuilder : Script
                 AlphaMode = MaterialAlphaMode.Blend,
             },
             new Vector3(0f, -0.6f, 0f));
+
+        // The walkable top of the island disc, as a box: flat, and past the movement bound on every side.
+        Child("GroundCollider", island).AddComponent(
+            new BoxCollider { Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f) });
 
         Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f,
             Solid(new Vector3(0.93f, 0.96f, 0.99f)));
@@ -107,7 +113,10 @@ public class LootopiaIslandBuilder : Script
             GameObject tree = Child("Tree", island);
             tree.Transform.Position = spot;
             tree.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
-            MeshActor(tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
+            GameObject trunkObject = MeshActor(
+                tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
+            // Only the trunk is solid; the canopy hangs low enough that colliding with it would snag heads.
+            trunkObject.AddComponent(new CapsuleCollider { Radius = 0.18f, Height = 2f });
             if (random.NextDouble() < 0.35)
             {
                 MeshActor(tree, "Canopy", Mesh.CreateCone(1.2f, 2.6f, radialSegments: 10), leafDark, new Vector3(0f, 2.6f, 0f));
@@ -132,7 +141,10 @@ public class LootopiaIslandBuilder : Script
                 rock, spot + new Vector3(0f, scale * 0.3f, 0f));
             rockObject.Transform.Scale = new Vector3(scale, scale * 0.62f, scale * (0.8f + random.NextSingle() * 0.4f));
             rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+            AddMeshCollider(rockObject);
         }
+
+        AddToScene(scene, island);
 
         if (match is not null)
         {
@@ -390,8 +402,12 @@ public class LootopiaIslandBuilder : Script
     {
         GameObject mountain = MeshActor(parent, name, Mesh.CreateCone(radius, height, radialSegments: 24),
             material, position + new Vector3(0f, height / 2f - 1f, 0f));
+        AddMeshCollider(mountain);
         return mountain;
     }
+
+    private static void AddMeshCollider(GameObject solid) =>
+        solid.AddComponent(new MeshCollider { SharedMesh = solid.GetComponent<MeshRenderer>()!.Mesh, Convex = true });
 
     private static bool NearMountain(Vector3 spot) =>
         Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(36f, 0f, -32f)) < 15f
@@ -434,6 +450,12 @@ public class LootopiaIslandBuilder : Script
     private GameObject Root(Scene? scene, string name)
     {
         GameObject go = new(name);
+        AddToScene(scene, go);
+        return go;
+    }
+
+    private void AddToScene(Scene? scene, GameObject go)
+    {
         if (scene is not null)
         {
             scene.AddGameObject(go);
@@ -442,7 +464,5 @@ public class LootopiaIslandBuilder : Script
         {
             go.Transform.Parent = GameObject!.Transform;
         }
-
-        return go;
     }
 }

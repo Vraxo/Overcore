@@ -1,6 +1,6 @@
 # Netcode: a server-authoritative simulation
 
-> **Status: steps 1 and 2 of 7 are in.** A dedicated server simulates the Lootopia scene from player commands.
+> **Status: steps 1 to 3 of 7 are in.** A dedicated server simulates the Lootopia scene from player commands.
 > **Nothing is sent over a network yet**: the server's only players are scripted bots or a replayed log.
 > The existing WebSocket client (`docs/networking.md`) is unchanged.
 
@@ -17,8 +17,8 @@ movement responds instantly, shots land where aimed, walls block them, and a spe
 | :- | :--- | :--- |
 | 1 | Headless dedicated server running the engine | in |
 | 2 | Fixed simulation tick, input as commands, shared movement, record/replay | in |
-| 3 | World collision for Lootopia; both sides move with `CharacterController` | next |
-| 4 | UDP transport, join/leave, spawning, state snapshots | |
+| 3 | World collision for Lootopia; both sides move with `CharacterController` | in |
+| 4 | UDP transport, join/leave, spawning, state snapshots | next |
 | 5 | Client prediction and reconciliation; interpolation of other players | |
 | 6 | Lag-compensated shooting against rewound hitboxes | |
 | 7 | Interest management (send each client only what is near), for 100 players | |
@@ -36,6 +36,7 @@ input ──> PlayerCommand ──> CommandBuffer ──> ICommandDriven.Simulat
 | `CommandBuffer` | Per-player queue. Exactly one command is consumed per tick, so flooding commands does not speed a player up. Refuses late and duplicate ones. Holds the last input for 15 ticks when starved (without repeating presses), then idles. |
 | `ServerSimulation` | A scene with no window, GL context or audio device, stepped one fixed tick at a time. Disables `IClientOnly` components and sets `RuntimeRole.IsDedicatedServer`. |
 | `LootopiaMovement` | Lootopia's movement as a function of (state, command, step), called by both `LootopiaPlayerController` and `LootopiaPawn`. |
+| Collision | The island builder adds colliders on both sides: a ground box, convex meshes for mountains and rocks, a capsule per tree trunk. Each player moves a `CharacterController` (0.42 m radius, 0.6 m autostep, slopes to 0.9 rad). |
 | `CommandLog` | What was applied each tick, with a state hash. Replaying it must reproduce every hash. |
 
 The client controller now samples input into commands at 60 Hz and draws the player between the last two ticks.
@@ -52,7 +53,8 @@ dotnet run --project src/OvercoreServer -- --replay run.ovcl
 ## Limits
 
 - **No transport**, so no real clients can join.
-- **No collision.** Movement still assumes a flat plane at `y=0`; players pass through trees and mountains.
+- **Collision is for movement only.** Shots still pass through the world. Tree canopies are not solid, and players
+  walk through each other.
 - **No match rules on the server.** Fire, reload, weapon and use buttons are recorded but not acted on: health,
   ammo, pickups and the storm are still the client's (or the Node server's).
 - **Determinism is only claimed for the same build on the same machine.** Prediction will not depend on more than

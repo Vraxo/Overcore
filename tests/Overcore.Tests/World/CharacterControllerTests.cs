@@ -562,6 +562,24 @@ public sealed class CharacterControllerTests
     }
 
     [Fact]
+    public void SettingTheTransformBetweenMovesIsNotUndoneByTheSupport()
+    {
+        using PhysicsSystem physics = new();
+        using AudioSystem audio = new();
+        GameObject platform = Floor();
+        platform.AddComponent(new BoxCollider { Size = new Vector3(20f, 1f, 20f) });
+        GameObject actor = new("Player");
+        CharacterController controller = actor.AddComponent(new CharacterController());
+        _ = StartScene(physics, audio, platform, actor);
+        controller.Move(Vector3.Zero).Should().Be(CollisionFlags.Below);
+
+        actor.Transform.WorldPosition += new Vector3(5f, 0f, 0f);
+        controller.Move(Vector3.Zero);
+
+        actor.Transform.WorldPosition.X.Should().BeApproximately(5f, 0.001f);
+    }
+
+    [Fact]
     public void MinMoveDistanceRejectsOnlyDisplacementsBelowTheThreshold()
     {
         using PhysicsSystem physics = new();

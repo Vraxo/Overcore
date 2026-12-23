@@ -14,7 +14,7 @@ namespace Overcore.Networking;
 /// the minimap/storm wall from match state, and fires through <see cref="LootopiaMatch"/>
 /// along the camera direction. Lives on the player object beside the match/session the
 /// <see cref="LootopiaIslandBuilder"/> wires up; everything is resolved lazily so start
-/// order does not matter. Movement assumes the flat island top at y=0 (the builder's world).
+/// order does not matter. Movement collides with the builder's world through a <see cref="CharacterController"/>.
 /// </summary>
 public class LootopiaPlayerController : Script, IClientOnly
 {
@@ -208,12 +208,13 @@ public class LootopiaPlayerController : Script, IClientOnly
         sbyte moveX = PlayerCommand.Axis((Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f));
         sbyte moveY = PlayerCommand.Axis((Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f));
 
+        CharacterController body = LootopiaMovement.Body(GameObject!);
         for (int ticks = _clock.Advance(deltaTime); ticks > 0; ticks--)
         {
             var command = new PlayerCommand(++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses);
             _presses = PlayerButtons.None;
             _previousPosition = _state.Position;
-            _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval);
+            _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval, body);
         }
 
         return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f));
