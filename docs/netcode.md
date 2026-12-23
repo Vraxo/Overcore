@@ -136,11 +136,12 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
 - **Cost at 100 players.** In CI, 100 bots average 8.5 ms of a 16.7 ms tick (16 bots: 1.8 ms). The slowest single
-  tick of a run is far over budget (over 100 ms); no run has dropped ticks over it, and its cause is not yet known.
+  tick is far over budget: 51 ms in the real-time run with 100 clients, which dropped no ticks, and over 100 ms in
+  the uncapped runs, which cannot show drops. The cause is not yet known.
 - **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
   and 3.5 MB/s up for the server.
 - **Everyone spawns within a few metres of the centre**, which suits 16 players and not 100.
-- **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still be hit.
+- **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still hit you and be hit.
 - **Stationary colliders** (`Collider.IsStationary`) keep their bounds, which is what made movement affordable. One
   that is moved anyway is missed by character controllers where it now is.
 - **The third-person camera does not collide**, so it can clip into mountains and rocks.
