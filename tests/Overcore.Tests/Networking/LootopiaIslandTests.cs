@@ -115,7 +115,7 @@ public class LootopiaIslandTests
     [Fact]
     public void Grass_BuildsOneTuftMeshWithAPlacementAndTintPerTuft()
     {
-        (Mesh tuft, Matrix4x4[] placements, Vector4[] tints) = LootopiaGrass.Build(7, spot => spot.X > 0f);
+        (Mesh tuft, Matrix4x4[] placements, Vector4[] tints) = LootopiaGrass.Build(7, spot => spot.X < 0f);
 
         placements.Should().NotBeEmpty();
         placements.Should().HaveCount(tints.Length);
@@ -124,7 +124,7 @@ public class LootopiaIslandTests
         tuft.Vertices.Should().HaveCount(25);
         tuft.Indices.Should().HaveCount(45);
         tuft.Vertices.Should().OnlyContain(vertex => vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f);
-        LootopiaGrass.Build(7, spot => spot.X > 0f).Placements
+        LootopiaGrass.Build(7, spot => spot.X < 0f).Placements
             .Should().HaveCount(placements.Length, "the same seed grows the same meadow");
     }
 

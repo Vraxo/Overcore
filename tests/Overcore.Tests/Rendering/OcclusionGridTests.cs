@@ -118,9 +118,11 @@ public class OcclusionGridTests
     {
         BoundingBox target = Box(-0.5f, -0.5f, -10.5f, 0.5f, 0.5f, -10f);
 
-        // Front face 0.2 m ahead of the target's closest point: inside the default 0.5 m margin.
+        // Front face 0.5 m ahead of the target's closest point. Stamps sample corner-ray entry
+        // distances (up to ~9.73 m at the footprint's edge cells), so the same stamp clears the
+        // zero-margin threshold (10 m) but not the default margin's (9.5 m).
         OcclusionGrid barelyNear = Grid();
-        barelyNear.Stamp(Box(-2f, -2f, -10.2f, 2f, 2f, -9.8f));
+        barelyNear.Stamp(Box(-2f, -2f, -9.9f, 2f, 2f, -9.5f));
         barelyNear.IsOccluded(target).Should().BeFalse("the default margin protects it");
         barelyNear.IsOccluded(target, margin: 0f).Should().BeTrue("without the margin the same stamp does cull");
 

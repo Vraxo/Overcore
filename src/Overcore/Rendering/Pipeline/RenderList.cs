@@ -38,10 +38,10 @@ public readonly record struct InstanceData(
 
     /// <summary>The instance data for one model matrix and tint.</summary>
     public static InstanceData FromMatrix(Matrix4x4 model, Vector4 tint) => new(
-        new Vector4(model.M11, model.M21, model.M31, model.M41),
-        new Vector4(model.M12, model.M22, model.M32, model.M42),
-        new Vector4(model.M13, model.M23, model.M33, model.M43),
-        new Vector4(model.M14, model.M24, model.M34, model.M44),
+        new Vector4(model.M11, model.M12, model.M13, model.M14),
+        new Vector4(model.M21, model.M22, model.M23, model.M24),
+        new Vector4(model.M31, model.M32, model.M33, model.M34),
+        new Vector4(model.M41, model.M42, model.M43, model.M44),
         tint);
 }
 

@@ -307,10 +307,10 @@ public class RenderListTests
 
         InstanceData data = InstanceData.FromMatrix(model);
 
-        data.Column0.Should().Be(new Vector4(model.M11, model.M21, model.M31, model.M41));
-        data.Column1.Should().Be(new Vector4(model.M12, model.M22, model.M32, model.M42));
-        data.Column2.Should().Be(new Vector4(model.M13, model.M23, model.M33, model.M43));
-        data.Column3.Should().Be(new Vector4(model.M14, model.M24, model.M34, model.M44));
+        data.Column0.Should().Be(new Vector4(model.M11, model.M12, model.M13, model.M14));
+        data.Column1.Should().Be(new Vector4(model.M21, model.M22, model.M23, model.M24));
+        data.Column2.Should().Be(new Vector4(model.M31, model.M32, model.M33, model.M34));
+        data.Column3.Should().Be(new Vector4(model.M41, model.M42, model.M43, model.M44));
         data.Tint.Should().Be(Vector4.One);
         InstanceData.SizeInBytes.Should().Be(80);
 

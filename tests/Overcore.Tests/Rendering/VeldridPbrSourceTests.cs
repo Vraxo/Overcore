@@ -69,7 +69,7 @@ public class VeldridPbrSourceTests
     public void VeldridDirectionalShadowPassUsesCascadeArrayAndMaterialAlphaCutouts()
     {
         string shadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridShadowRenderer.cs"));
-        shadow.Should().Contain("ShadowCasters.Collect(gameObjects)");
+        shadow.Should().Contain("RenderList.BuildShadowCasters(gameObjects.ToList(), frame.Culler ?? ViewCuller.Everything)");
         shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler)");
         shadow.Should().Contain("ShadowCasters.IsVisibleToLight(gameObject, light)");
         shadow.Should().Contain("Texture2D((uint)side, (uint)side, 1, (uint)layers");

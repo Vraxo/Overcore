@@ -308,7 +308,8 @@ public class StreamingCellTests
         loadedCell.ImpostorRadius.Should().Be(384f);
         loadedCell.RetryDelay.Should().Be(1.5f);
 
-        GameObject loadedImpostor = loaded.Single(go => go.Name == "Cell.Impostor");
+        GameObject loadedImpostor = loadedCell.GameObject.Transform.Children
+            .Single(child => child.GameObject.Name == "Cell.Impostor").GameObject;
         loadedCell.Impostor.Should().NotBeNull("the impostor is the sprite on the cell's child object");
         loadedCell.Impostor!.GameObject.Should().BeSameAs(loadedImpostor);
         loadedImpostor.GetComponent<SpriteRenderer>()!.TextureName.Should().Be("Cell.ImpostorTexture");

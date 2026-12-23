@@ -193,6 +193,7 @@ public class ComponentPropertiesTests
         ComponentProperties.Read(new Camera()).Select(property => property.Name)
             .Should().Equal(
                 nameof(Camera.FieldOfView), nameof(Camera.NearClipPlane), nameof(Camera.FarClipPlane),
+                nameof(Camera.TargetTexture), nameof(Camera.OcclusionCulling),
                 nameof(Camera.CullingMask), nameof(Camera.LayerCullSpherical));
     }
 

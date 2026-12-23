@@ -387,7 +387,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
     /// cannot drift. Null when the prepass stage is missing or fails to link — GTAO/DOF then degrade to off
     /// for the frame instead of taking the renderer down with them.
     /// </summary>
-    internal static ShaderProgram? CreatePrepassProgram(string vertexPath, bool instanced)
+    internal static ShaderProgram? CreatePrepassProgram(string vertexPath, string fragmentPath, bool instanced)
     {
         try
         {
@@ -397,7 +397,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
                 vertex = WithDefineAfterVersion(vertex, "OVERCORE_INSTANCED");
             }
 
-            string fragment = OpenGLCustomUniforms.ReadStage("Shaders/prepass.frag");
+            string fragment = OpenGLCustomUniforms.ReadStage(fragmentPath);
             var program = new ShaderProgram(vertex, fragment);
             if (program.Handle == 0)
             {

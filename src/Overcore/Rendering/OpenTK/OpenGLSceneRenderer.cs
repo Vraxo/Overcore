@@ -109,9 +109,9 @@ internal class OpenGLSceneRenderer : IDisposable
         // rather than a branch, because the branch would cost every static vertex a texture fetch it never uses.
         _skinned = new OpenGLSceneProgram("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
         _boneTextureLocation = _skinned.Location("uBoneTexture");
-        _prepass = CreatePrepass("Shaders/scene.vert", instanced: false);
-        _prepassInstanced = CreatePrepass("Shaders/scene.vert", instanced: true);
-        _prepassSkinned = CreatePrepass("Shaders/skin.vert", instanced: false);
+        _prepass = CreatePrepass("Shaders/scene.vert", "Shaders/prepass.frag", instanced: false);
+        _prepassInstanced = CreatePrepass("Shaders/scene.vert", "Shaders/prepass.frag", instanced: true);
+        _prepassSkinned = CreatePrepass("Shaders/skin.vert", "Shaders/prepass.frag", instanced: false);
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
         _tiledLightTexture = new OpenGLTiledLightTexture(TiledLightTextureUnit);
@@ -124,9 +124,9 @@ internal class OpenGLSceneRenderer : IDisposable
         RenderPass = new OpenGLSceneRendererRenderPass(this);
     }
 
-    private static PrepassProgram? CreatePrepass(string vertexPath, bool instanced)
+    private static PrepassProgram? CreatePrepass(string vertexPath, string fragmentPath, bool instanced)
     {
-        ShaderProgram? program = OpenGLSceneProgram.CreatePrepassProgram(vertexPath, instanced);
+        ShaderProgram? program = OpenGLSceneProgram.CreatePrepassProgram(vertexPath, fragmentPath, instanced);
         if (program is null)
         {
             return null;

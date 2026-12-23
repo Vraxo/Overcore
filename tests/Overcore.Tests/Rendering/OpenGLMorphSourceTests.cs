@@ -48,7 +48,9 @@ public class OpenGLMorphSourceTests
         scene.Should().Contain("data.UpdateBlendShapes(skinned);");
         scene.Should().Contain("skinnedData.UpdateBlendShapes(morphSource);");
         scene.Should().Contain("data.UpdateBlendShapes(morphSource);");
-        scene.Should().Contain("go.GetComponent<SkinnedMesh>()?.Skeleton is not null");
+        // The static/skinned split itself now lives in the render-list builder both backends share.
+        string renderList = Read("src", "Overcore", "Rendering", "Pipeline", "RenderList.cs");
+        renderList.Should().Contain("go.GetComponent<SkinnedMesh>()?.Skeleton is not null");
 
         string shadow = Read("src", "Overcore", "Rendering", "OpenTK", "OpenGLShadowRenderer.cs");
         shadow.Should().Contain("data.UpdateBlendShapes(gameObject.GetComponent<SkinnedMesh>())");
