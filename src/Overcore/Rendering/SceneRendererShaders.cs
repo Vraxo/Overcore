@@ -52,15 +52,17 @@ internal static class SceneRendererShaders
                     vec4 CameraPosition;
                     vec4 DirectionalDirectionIntensity;
                     vec4 DirectionalColorAmbient;
-                    vec4 Counts;
-                    vec4 PointPositionRange[4];
-                    vec4 PointColorIntensity[4];
-                    vec4 SpotPositionRange[4];
-                    vec4 SpotDirectionOuter[4];
-                    vec4 SpotColorIntensity[4];
-                    vec4 SpotInner[4];
+                    vec4 DirectionalFlags;
+                    vec4 TiledLightsHeader;
                     vec4 FogColorDensity;
                     vec4 FogParameters;
+                };
+                // Forward+ locals (docs/render-pipeline.md §4.3): table rows, per-tile (offset, count) entries
+                // and flattened tile lists in one structured buffer. TiledLightsHeader is (tile cols, tile rows,
+                // table entries); entries address [table][tile table][lists] linearly like the OpenGL texture.
+                layout(set = 0, binding = 4) buffer TiledLightData
+                {
+                    vec4 Entries[];
                 };
                 layout(set = 0, binding = 2) uniform ShadowProperties
                 {
@@ -454,45 +456,64 @@ internal static class SceneRendererShaders
                             ambientLighting += diffuseWeight * irradiance * base.rgb;
                         ambientLighting += specularIbl;
                     }
-                    if (Counts.x > 0.5)
+                    if (DirectionalFlags.x > 0.5)
                     {
                         vec3 l = normalize(DirectionalDirectionIntensity.xyz);
                         if (EnvironmentSettings.w < 0.5 && !mixedLightmap)
                             ambientLighting += DirectionalColorAmbient.rgb * DirectionalDirectionIntensity.w *
                                                DirectionalColorAmbient.w * base.rgb * (1.0 - metallic);
-                        if (!mixedLightmap || Counts.w < 0.5)
+                        if (!mixedLightmap || DirectionalFlags.y < 0.5)
                             result += DirectPbr(DirectionalColorAmbient.rgb, DirectionalDirectionIntensity.w,
                                                 n, v, l, base.rgb, metallic, roughness) * ShadowFactor(fsin_WorldPosition, n);
                     }
-                    for (int i = 0; i < int(Counts.y); ++i)
+                    // Forward+ tiled locals: this fragment's tile names the table slots it evaluates, replacing
+                    // the fixed per-type uniform arrays (and their 4+4 cap). Rows per light are
+                    // [position+range, color+intensity, spotDirection+cosOuter, (cosInner, shadowSlot, type,
+                    // spare)]; a negative intensity is the bake-contribution flag. Assignment is a superset
+                    // test (range sphere against tile slice), so shading stays exact per fragment.
+                    if (TiledLightsHeader.x > 0.5)
                     {
-                        float packedIntensity = PointColorIntensity[i].w;
-                        if (mixedLightmap && packedIntensity < 0.0) continue;
-                        vec3 delta = PointPositionRange[i].xyz - fsin_WorldPosition;
-                        float distanceToLight = length(delta);
-                        float attenuation = pow(clamp(1.0 - distanceToLight / max(PointPositionRange[i].w, 0.001), 0.0, 1.0), 2.0);
-                        float localShadow = LocalShadowFactor(0, i, fsin_WorldPosition, n,
-                            PointPositionRange[i].xyz, PointPositionRange[i].w, max(dot(n, normalize(delta)), 0.0));
-                        result += DirectPbr(PointColorIntensity[i].rgb, abs(packedIntensity) * attenuation,
-                                            n, v, normalize(delta), base.rgb, metallic, roughness) * localShadow;
+                        ivec2 tileCoord = ivec2(int(gl_FragCoord.x) / 16, int(gl_FragCoord.y) / 16);
+                        tileCoord.x = min(tileCoord.x, int(TiledLightsHeader.x) - 1);
+                        tileCoord.y = min(tileCoord.y, int(TiledLightsHeader.y) - 1);
+                        // CPU tile row 0 is the top of the screen; gl_FragCoord counts up from the bottom.
+                        int tileIndex = (int(TiledLightsHeader.y) - 1 - tileCoord.y) * int(TiledLightsHeader.x) + tileCoord.x;
+                        vec4 tileEntry = Entries[int(TiledLightsHeader.z) + tileIndex];
+                        int listStart = int(TiledLightsHeader.z) + int(TiledLightsHeader.x) * int(TiledLightsHeader.y);
+                        int tileOffset = int(tileEntry.x + 0.5);
+                        int tileCount = int(tileEntry.y + 0.5);
+
+                        for (int k = 0; k < tileCount; k++)
+                        {
+                            int slot = int(Entries[listStart + tileOffset + k].x + 0.5);
+                            vec4 positionRange = Entries[slot * 4];
+                            vec4 colorIntensity = Entries[slot * 4 + 1];
+                            if (mixedLightmap && colorIntensity.w < 0.0) continue;
+                            vec4 lanes = Entries[slot * 4 + 3];
+
+                            vec3 delta = positionRange.xyz - fsin_WorldPosition;
+                            float distanceToLight = length(delta);
+                            vec3 l = normalize(delta);
+                            float attenuation = pow(clamp(1.0 - distanceToLight / max(positionRange.w, 0.001), 0.0, 1.0), 2.0);
+                            float intensity = abs(colorIntensity.w) * attenuation;
+
+                            if (lanes.z > 0.5)
+                            {
+                                vec4 directionCos = Entries[slot * 4 + 2];
+                                float theta = dot(-l, normalize(directionCos.xyz));
+                                float cone = clamp((theta - directionCos.w) /
+                                                   max(lanes.x - directionCos.w, 0.0001), 0.0, 1.0);
+                                intensity *= cone;
+                            }
+
+                            float localShadow = lanes.y > -0.5
+                                ? LocalShadowFactor(int(lanes.z + 0.5), int(lanes.y + 0.5), fsin_WorldPosition, n,
+                                                    positionRange.xyz, positionRange.w, max(dot(n, l), 0.0))
+                                : 1.0;
+                            result += DirectPbr(colorIntensity.rgb, intensity, n, v, l, base.rgb, metallic, roughness) * localShadow;
+                        }
                     }
-                    for (int i = 0; i < int(Counts.z); ++i)
-                    {
-                        float packedIntensity = SpotColorIntensity[i].w;
-                        if (mixedLightmap && packedIntensity < 0.0) continue;
-                        vec3 delta = SpotPositionRange[i].xyz - fsin_WorldPosition;
-                        float distanceToLight = length(delta);
-                        vec3 l = normalize(delta);
-                        float theta = dot(-l, normalize(SpotDirectionOuter[i].xyz));
-                        float cone = clamp((theta - SpotDirectionOuter[i].w) /
-                                           max(SpotInner[i].x - SpotDirectionOuter[i].w, 0.0001), 0.0, 1.0);
-                        float attenuation = pow(clamp(1.0 - distanceToLight / max(SpotPositionRange[i].w, 0.001), 0.0, 1.0), 2.0);
-                        float localShadow = LocalShadowFactor(1, i, fsin_WorldPosition, n,
-                            SpotPositionRange[i].xyz, SpotPositionRange[i].w, max(dot(n, l), 0.0));
-                        result += DirectPbr(SpotColorIntensity[i].rgb, abs(packedIntensity) * attenuation * cone,
-                                            n, v, l, base.rgb, metallic, roughness) * localShadow;
-                    }
-                    if (Counts.x < 0.5 && Counts.y < 0.5 && Counts.z < 0.5 && EnvironmentSettings.w < 0.5)
+                    if (DirectionalFlags.x < 0.5 && TiledLightsHeader.z < 0.5 && EnvironmentSettings.w < 0.5)
                         result = mixedLightmap ? vec3(0.0) : base.rgb;
                     vec2 aoUv = MaterialUv(SelectUv(OcclusionUvSettings.y), OcclusionUvScaleOffset, OcclusionUvSettings);
                     float aoSample = OcclusionUvSettings.z > 0.5
@@ -517,6 +538,48 @@ internal static class SceneRendererShaders
         ShaderDescription skinnedVertexDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(VeldridSkinShaders.SceneVertex), "main");
         Shader[] skinned = factory.CreateFromSpirv(skinnedVertexDesc, fragmentShaderDesc);
         return (shaders[0], shaders[1], skinned[0], skinned[1]);
+    }
+
+    /// <summary>
+    /// The instanced twin of the static vertex stage, paired with the same fragment stage as <see cref="LoadShaders"/>.
+    /// Locations 7–11 are the second vertex layout's elements (the per-vertex layout owns 0–6, bone rows included), and
+    /// the MVP buffer carries view-projection in its first matrix for these pipelines: the instance matrix stands
+    /// where the model matrix stands in the static stage, and the tint lane multiplies the vertex colour.
+    /// </summary>
+    internal static Shader LoadInstancedVertexShader(ResourceFactory factory)
+    {
+        const string vertexCode = @"
+                #version 450
+                layout(location = 0) in vec3 Position;
+                layout(location = 1) in vec3 Normal;
+                layout(location = 2) in vec4 Color;
+                layout(location = 3) in vec2 TexCoord;
+                layout(location = 4) in vec2 TexCoord1;
+                layout(location = 7) in vec4 InstanceColumn0;
+                layout(location = 8) in vec4 InstanceColumn1;
+                layout(location = 9) in vec4 InstanceColumn2;
+                layout(location = 10) in vec4 InstanceColumn3;
+                layout(location = 11) in vec4 InstanceTint;
+                layout(set = 0, binding = 0) uniform MvpBuffer { mat4 mvp; mat4 model; };
+                layout(location = 0) out vec4 fsin_Color;
+                layout(location = 1) out vec2 fsin_Uv0;
+                layout(location = 2) out vec2 fsin_Uv1;
+                layout(location = 3) out vec3 fsin_WorldPosition;
+                layout(location = 4) out vec3 fsin_WorldNormal;
+                void main()
+                {
+                    mat4 instanceModel = mat4(InstanceColumn0, InstanceColumn1, InstanceColumn2, InstanceColumn3);
+                    vec4 worldPosition = instanceModel * vec4(Position, 1.0);
+                    gl_Position = mvp * instanceModel * vec4(Position, 1.0);
+                    fsin_Color = Color * InstanceTint;
+                    fsin_Uv0 = TexCoord;
+                    fsin_Uv1 = TexCoord1;
+                    fsin_WorldPosition = worldPosition.xyz;
+                    fsin_WorldNormal = normalize(mat3(transpose(inverse(instanceModel))) * Normal);
+                }";
+
+        ShaderDescription vertexShaderDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(vertexCode), "main");
+        return factory.CreateFromSpirv(vertexShaderDesc)[0];
     }
 
     internal static (Shader, Shader, Shader, Shader) LoadOutlineShaders(ResourceFactory factory)

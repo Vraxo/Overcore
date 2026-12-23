@@ -288,6 +288,54 @@ public class GpuRenderTests
         }
     }
 
+    /// <summary>
+    /// Twelve point lamps in a row over a floor, seen from straight above. The old per-type uniform arrays stopped
+    /// at four points; the twelfth lamp in the frame's list has to light the patch under it — bright with all
+    /// twelve in the list, dark when only the first eight are. Ranges are short, so the first eight cannot reach
+    /// the twelfth lamp's patch at all.
+    /// </summary>
+    [GpuFact]
+    public void MoreThanEightLocalLightsCanLightTheScene()
+    {
+        using Session session = new();
+        GameObject floor = Actor(Mesh.CreatePlane(20f),
+            new Material(null, "White") { DoubleSided = true, RoughnessFactor = 1f }, Vector3.Zero,
+            ShadowCastingMode.Off);
+        GameObject eye = View(new Vector3(0f, 12f, 0f), pitchDegrees: -90f);
+        Camera camera = eye.GetComponent<Camera>()!;
+
+        var lamps = new List<Light>();
+        for (int i = 0; i < 12; i++)
+        {
+            Light lamp = Lamp(LightType.Point, new Vector3(-5.5f + i, 1f, 0f), range: 3f, intensity: 10f);
+            lamp.Shadows = ShadowType.None;
+            lamps.Add(lamp);
+        }
+
+        session.Lights.Clear();
+        session.Lights.AddRange(lamps);
+        session.Render(eye, [floor]);
+        Frame allTwelve = session.Render(eye, [floor]);
+
+        session.Lights.Clear();
+        session.Lights.AddRange(lamps.Take(8));
+        session.Render(eye, [floor]);
+        Frame firstEight = session.Render(eye, [floor]);
+
+        var firstPatch = new Vector3(-5.5f, 0f, 0f);
+        var twelfthPatch = new Vector3(5.5f, 0f, 0f);
+        int twelfthAll = allTwelve.Brightness(camera, twelfthPatch);
+        int twelfthFirst = firstEight.Brightness(camera, twelfthPatch);
+
+        using (new AssertionScope())
+        {
+            firstEight.Brightness(camera, firstPatch).Should().BeGreaterThan(150, "the first lamp lights its own patch");
+            twelfthAll.Should().BeGreaterThan(150, "the twelfth lamp lights its patch");
+            twelfthFirst.Should().BeLessThan(twelfthAll / 3, "the first eight lamps cannot reach the twelfth patch");
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
     /// <summary>The same for a point light, whose shadows fall on the floor through its -x and -y faces.</summary>
     [GpuFact]
     public void APointLightShadowsFromTheFootWithoutAcne()

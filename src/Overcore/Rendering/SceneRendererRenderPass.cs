@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -14,7 +15,20 @@ namespace Overcore;
 internal sealed class SceneRendererRenderPass
 {
     private readonly SceneRenderer _renderer;
+
+    // The shared instance stream: one buffer reused by every instanced run in the frame, grown like the particle
+    // renderer's scratch (doubling from 256) because the run length is the scene's choice.
+    private DeviceBuffer? _instanceBuffer;
+    private InstanceData[] _instanceScratch = new InstanceData[256];
+    private int _instanceCapacity = 256;
+
     internal SceneRendererRenderPass(SceneRenderer renderer) { _renderer = renderer; }
+
+    internal void DisposeInstanceBuffer()
+    {
+        _instanceBuffer?.Dispose();
+        _instanceBuffer = null;
+    }
 
     public void Render(
         CommandList commandList,
@@ -37,12 +51,35 @@ internal sealed class SceneRendererRenderPass
         ViewCuller visible = culler ?? ViewCuller.Everything;
         commandList.SetPipeline(_renderer._pipeline);
         _renderer.Environment.EnsureShadowSet(shadowMap, localShadowMap);
-        UploadLighting(commandList, lights, cameraPosition, fog);
+        List<GameObject> sceneObjects = [.. scene];
+        List<Light> litLights = [.. lights];
+
+        // Opaque static geometry submits through the render list — the same culling, grouping and instancing
+        // decisions the OpenGL backend makes (RenderList.BuildOpaqueStatic), so the two backends submit the same
+        // static frame. Skinned and transparent draws keep the walk below: the list excludes both by filtering,
+        // and their ordering rules (palette first, transparent back-to-front) are unchanged. The list is built
+        // before the lighting upload because the Forward+ assignment reads it.
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible);
+        Vector4 tiledHeader = UploadTiledLights(commandList, renderList, sceneObjects, litLights, view, projection, visible, shadowFrame);
+        UploadLighting(commandList, litLights, cameraPosition, fog, tiledHeader);
         _renderer.Shadows.UploadShadowProperties(commandList, shadowFrame, cameraForward);
         _renderer.Shadows.UploadLocalShadowProperties(commandList, shadowFrame);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
         List<SceneRenderer.TransparentDraw> transparentDraws = [];
-        List<GameObject> sceneObjects = [.. scene];
+        foreach (RenderRun run in renderList.Runs)
+        {
+            if (run.IsInstanced)
+            {
+                DrawInstancedRun(commandList, view, projection, run, backendDataProvider, sceneObjects, skybox, resources, sampler);
+                continue;
+            }
+
+            RenderInstance instance = run.First;
+            VeldridMeshRendererData data = backendDataProvider(instance.Renderer);
+            data.UpdateBlendShapes(commandList, instance.GameObject.GetComponent<SkinnedMesh>());
+            EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, instance.WorldCenter, skybox?.CubeMapTexture, resources);
+            DrawMaterial(commandList, view, projection, instance.GameObject, run.Submesh, run.Material, data, resources, sampler, environment: environment, skinned: false);
+        }
 
         foreach (GameObject gameObject in sceneObjects)
         {
@@ -51,13 +88,15 @@ internal sealed class SceneRendererRenderPass
                 meshRenderer?.Mesh is null || !meshRenderer.Enabled || !ShadowCasters.IsVisible(gameObject))
                 continue;
 
+            // Static opaque submeshes were submitted from the list above; this walk is what remains — skinned
+            // opaque (palette-driven) and every transparent submesh, in the order this pass has always drawn them.
+            SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
+            bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
             Matrix4x4 worldMatrix = gameObject.Transform.GetModelMatrix();
             if (!visible.IsVisible(gameObject, meshRenderer.Mesh.AABB, worldMatrix))
                 continue;
 
             VeldridMeshRendererData data = backendDataProvider(meshRenderer);
-            SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
-            bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
             data.UpdateBlendShapes(commandList, skinnedMesh);
             if (skinned)
                 data.UpdatePalette(skinnedMesh!.Skeleton!, gameObject.Transform.GetModelMatrix(), _renderer._graphicsDevice);
@@ -75,8 +114,11 @@ internal sealed class SceneRendererRenderPass
                     float viewDepth = Vector3.Dot(worldCenter - cameraPosition, Vector3.Normalize(cameraForward));
                     transparentDraws.Add(new SceneRenderer.TransparentDraw(viewDepth, gameObject, submesh, material, data, environment, skinned));
                 }
-                else
+                else if (skinned || skinnedMesh?.Skeleton is not null)
                 {
+                    // The middle term is the zero-bone skeleton: the render list excludes every skeleton-bearing
+                    // object, but this backend only skins when bones exist, so a boneless one is drawn static here
+                    // rather than dropped between the two walks.
                     DrawMaterial(commandList, view, projection, gameObject, submesh, material, data, resources, sampler, environment: environment, skinned: skinned);
                 }
             }
@@ -85,6 +127,69 @@ internal sealed class SceneRendererRenderPass
         foreach (SceneRenderer.TransparentDraw draw in transparentDraws.OrderByDescending(draw => draw.ViewDepth))
             DrawMaterial(commandList, view, projection, draw.GameObject, draw.Submesh, draw.Material, draw.BackendData, resources, sampler,
                 transparent: true, environment: draw.Environment, skinned: draw.Skinned);
+    }
+
+    /// <summary>
+    /// Draws one instanced run: the instanced pipeline, one material-slot upload, the run's instances streamed
+    /// into the shared instance buffer at slot 1, and a single indexed draw with the instance count. The MVP
+    /// buffer carries view-projection (and identity where the model matrix sits in static draws) because the
+    /// instanced stage multiplies by the instance matrix itself — see SceneRendererShaders.LoadInstancedVertexShader.
+    /// </summary>
+    private void DrawInstancedRun(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        RenderRun run,
+        Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
+        IReadOnlyList<GameObject> sceneObjects,
+        Skybox? skybox,
+        IResourceManager resources,
+        Sampler sampler)
+    {
+        VeldridMeshRendererData data = backendDataProvider(run.First.Renderer);
+        EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, run.First.WorldCenter, skybox?.CubeMapTexture, resources);
+
+        commandList.SetPipeline(run.DoubleSided ? _renderer._instancedDoubleSidedPipeline : _renderer._instancedPipeline);
+        _renderer.Environment.EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
+        commandList.SetGraphicsResourceSet(3, _renderer._environmentSet!);
+        commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
+        commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { view * projection, Matrix4x4.Identity });
+        commandList.SetVertexBuffer(0, data.VertexBuffer);
+        commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+        commandList.SetVertexBuffer(1, UploadInstances(commandList, run.Instances));
+        commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+        VeldridMeshRendererData.MaterialSlot materialSlot = data.GetMaterialSlot(
+            _renderer._graphicsDevice, commandList, run.Submesh.MaterialIndex, run.Material, _renderer.TextureLayout, _renderer.MaterialLayout, sampler, resources,
+            run.ReceiveShadows, environment.Parameters, lightmapTextureName: string.Empty, lightmapRealtime: false);
+        commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
+        commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
+        commandList.DrawIndexed((uint)run.Submesh.IndexCount, (uint)run.Instances.Count, (uint)run.Submesh.IndexStart, 0, 0);
+    }
+
+    /// <summary>Packs one run's instances into the shared stream buffer and returns it for slot 1.</summary>
+    private DeviceBuffer UploadInstances(CommandList commandList, IReadOnlyList<RenderInstance> instances)
+    {
+        if (_instanceBuffer is null || instances.Count > _instanceCapacity)
+        {
+            while (_instanceCapacity < instances.Count)
+            {
+                _instanceCapacity *= 2;
+            }
+
+            _instanceScratch = new InstanceData[_instanceCapacity];
+            _instanceBuffer?.Dispose();
+            _instanceBuffer = _renderer._graphicsDevice.ResourceFactory.CreateBuffer(
+                new BufferDescription((uint)(InstanceData.SizeInBytes * _instanceCapacity), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
+        }
+
+        for (int i = 0; i < instances.Count; i++)
+        {
+            RenderInstance instance = instances[i];
+            _instanceScratch[i] = InstanceData.FromMatrix(instance.Model, instance.Tint);
+        }
+
+        commandList.UpdateBuffer(_instanceBuffer, 0, _instanceScratch.AsSpan(0, instances.Count));
+        return _instanceBuffer;
     }
 
     internal void DrawMaterial(
@@ -128,9 +233,126 @@ internal sealed class SceneRendererRenderPass
         commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
     }
 
-    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog)
+    // The shared tiled-light entry stream, grown like the instance scratch because tile lists are the
+    // scene's choice; the GPU buffer itself is allocated once at full capacity.
+    private Vector4[] _tiledScratch = new Vector4[4096];
+    private bool _warnedTiledTruncation;
+
+    /// <summary>
+    /// One frame's Forward+ assignment and light table, packed into the tiled structured buffer and uploaded;
+    /// returns the header <see cref="UploadLighting"/> puts in the lighting buffer. Geometry spheres cover
+    /// every enabled mesh renderer in the frame — the list's submeshes tightly, plus whole meshes for
+    /// everything the list excluded (skinned, transparent) — because a tile with no geometry in it receives
+    /// no lights and those objects still shade through this loop.
+    /// </summary>
+    private Vector4 UploadTiledLights(
+        CommandList commandList, RenderList list, List<GameObject> objects, List<Light> lights,
+        Matrix4x4 view, Matrix4x4 projection, ViewCuller culler, ShadowFrame shadows)
     {
-        Vector4[] data = new Vector4[30];
+        int width = Math.Max(1, (int)_renderer.Pipelines.FramebufferWidth);
+        int height = Math.Max(1, (int)_renderer.Pipelines.FramebufferHeight);
+
+        List<ForwardPlus.TileGeometrySphere> geometry = ForwardPlus.GeometrySpheres(list);
+        foreach (GameObject gameObject in objects)
+        {
+            foreach (MeshRenderer renderer in gameObject.GetComponents<MeshRenderer>())
+            {
+                if (renderer.Enabled && renderer.GameObject is { ActiveInHierarchy: true } && renderer.Mesh is { } mesh)
+                {
+                    geometry.Add(ForwardPlus.WorldSphere(mesh, renderer.GameObject.Transform.GetModelMatrix()));
+                }
+            }
+        }
+
+        (float near, float far) = ForwardPlus.ClipPlanes(projection);
+        ForwardPlus.CameraBasis camera = ForwardPlus.FromViewProjection(view, projection, near, far);
+        (ForwardPlus.TileAssignment assignment, Vector4[] packed) = ForwardPlus.BuildTiledLights(
+            camera, width, height, culler.Layers.CullingMask, lights, geometry, shadows, encodeBakeFlags: true);
+
+        if (assignment.DroppedByBudget > 0)
+        {
+            Overcore.Logging.Logger.Warning(
+                $"[Forward+] {assignment.DroppedByBudget} local light(s) dropped by the {ForwardPlus.DefaultLightBudget}-light budget this frame.");
+        }
+
+        if (packed.Length == 0)
+        {
+            return Vector4.Zero;
+        }
+
+        int total = PackTiledEntries(packed, assignment);
+        if (total == 0)
+        {
+            return Vector4.Zero;
+        }
+
+        commandList.UpdateBuffer(_renderer._tiledLightBuffer, 0, _tiledScratch.AsSpan(0, total));
+        return new Vector4(assignment.Cols, assignment.Rows, packed.Length, 0f);
+    }
+
+    /// <summary>
+    /// Packs table, tile table and tile lists into <see cref="_tiledScratch"/> as vec4 entries and returns the
+    /// count written. Past the buffer's capacity a tile keeps the prefix of its list that fit, and the packing
+    /// warns once — the same truncation contract as the OpenGL texture.
+    /// </summary>
+    private int PackTiledEntries(Vector4[] packedRows, ForwardPlus.TileAssignment assignment)
+    {
+        int tableEntries = packedRows.Length;
+        int tileCount = assignment.Cols * assignment.Rows;
+        int listCapacity = SceneRenderer.TiledLightCapacity - tableEntries - tileCount;
+        if (listCapacity < 0)
+        {
+            WarnTiledTruncation();
+            return 0;
+        }
+
+        int upper = tableEntries + tileCount + Math.Min(assignment.LightIndices.Length, listCapacity);
+        if (_tiledScratch.Length < upper)
+        {
+            _tiledScratch = new Vector4[Math.Max(upper, _tiledScratch.Length * 2)];
+        }
+
+        packedRows.CopyTo(_tiledScratch, 0);
+
+        int listBase = tableEntries + tileCount;
+        int offset = 0;
+        for (int tile = 0; tile < tileCount; tile++)
+        {
+            int available = assignment.TileOffsets[tile + 1] - assignment.TileOffsets[tile];
+            int count = Math.Min(available, Math.Max(0, listCapacity - offset));
+            if (count < available)
+            {
+                WarnTiledTruncation();
+            }
+
+            _tiledScratch[tableEntries + tile] = new Vector4(offset, count, 0f, 0f);
+            int source = assignment.TileOffsets[tile];
+            for (int k = 0; k < count; k++)
+            {
+                _tiledScratch[listBase + offset + k] = new Vector4(assignment.LightIndices[source + k], 0f, 0f, 0f);
+            }
+
+            offset += count;
+        }
+
+        return listBase + offset;
+    }
+
+    private void WarnTiledTruncation()
+    {
+        if (_warnedTiledTruncation)
+        {
+            return;
+        }
+
+        _warnedTiledTruncation = true;
+        Overcore.Logging.Logger.Warning(
+            "[Forward+] Tiled light data exceeds the structured-buffer capacity; some tiles will miss local lights this frame.");
+    }
+
+    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog, Vector4 tiledHeader)
+    {
+        Vector4[] data = new Vector4[7];
         data[0] = new Vector4(cameraPosition, 1f);
         Light[] activeLights = lights.Where(light => light.Enabled && light.GameObject is { ActiveInHierarchy: true }).ToArray();
         Light? directional = activeLights.FirstOrDefault(light => light.Type == LightType.Directional);
@@ -140,31 +362,18 @@ internal sealed class SceneRendererRenderPass
             data[2] = new Vector4(directional.Color, directional.AmbientStrength);
         }
 
-        Light[] points = activeLights.Where(light => light.Type == LightType.Point).Take(4).ToArray();
-        Light[] spots = activeLights.Where(light => light.Type == LightType.Spot).Take(4).ToArray();
-        data[3] = new Vector4(directional is null ? 0f : 1f, points.Length, spots.Length,
-            directional?.ContributeToLightmap == true ? 1f : 0f);
-        for (int i = 0; i < points.Length; i++)
-        {
-            Light light = points[i];
-            data[4 + i] = new Vector4(light.Transform.WorldPosition, light.Range);
-            data[8 + i] = new Vector4(light.Color, light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
-        }
-        for (int i = 0; i < spots.Length; i++)
-        {
-            Light light = spots[i];
-            data[12 + i] = new Vector4(light.Transform.WorldPosition, light.Range);
-            data[16 + i] = new Vector4(light.Transform.Forward, MathF.Cos(light.OuterConeAngle * MathF.PI / 180f));
-            data[20 + i] = new Vector4(light.Color, light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
-            data[24 + i] = new Vector4(MathF.Cos(light.InnerConeAngle * MathF.PI / 180f), 0f, 0f, 0f);
-        }
+        // Locals travel in the tiled structured buffer (UploadTiledLights); this vec4 only counts the
+        // directional: has-directional, directional-baked, spare, spare.
+        data[3] = new Vector4(directional is null ? 0f : 1f,
+            directional?.ContributeToLightmap == true ? 1f : 0f, 0f, 0f);
+        data[4] = tiledHeader;
 
         // Fog rides the lighting buffer's last two vec4s: colour+density, then linear
         // start/end, mode (0 exp², 1 exp, 2 linear) and the enabled flag the shader tests.
         if (fog is not null)
         {
-            data[28] = new Vector4(fog.Color, fog.Density);
-            data[29] = new Vector4(fog.StartDistance, fog.EndDistance, (float)fog.Mode, 1f);
+            data[5] = new Vector4(fog.Color, fog.Density);
+            data[6] = new Vector4(fog.StartDistance, fog.EndDistance, (float)fog.Mode, 1f);
         }
 
         commandList.UpdateBuffer(_renderer._lightingBuffer, 0, data);

@@ -112,6 +112,13 @@ public class Material
     [Range(0f, 1f, 0.01f)]
     public float AlphaCutoff { get; set; }
 
+    /// <summary>
+    /// Whether repeated draws of this material may merge into one instanced draw (docs/render-pipeline.md §4.2).
+    /// On by default; turn it off for a surface whose shader reads something the instanced stage cannot vary per
+    /// instance. Opting out costs draw calls, never correctness — the draws are identical, merely unmerged.
+    /// </summary>
+    public bool EnableInstancing { get; set; } = true;
+
     // Kept to deserialize and render pre-PBR scenes without changing their serialized appearance.
     [Range(0f, 1f, 0.01f)]
     public float SpecularIntensity { get; set; } = 0.5f;

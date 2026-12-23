@@ -251,4 +251,5 @@ internal sealed record OpenGLSceneFrame(
     IReadOnlyList<Light> Lights,
     ShadowFrame Shadows,
     System.Numerics.Vector3 CameraPosition,
-    float Time);
+    float Time,
+    System.Numerics.Vector4 TiledLightHeader);

@@ -15,8 +15,12 @@ internal class OpenGLSceneRenderer : IDisposable
 {
     internal readonly record struct TransparentDraw(float ViewDepth, GameObject GameObject, MeshRenderer Renderer, MeshSubmesh Submesh);
 
-    internal const int MaxPointLights = 4;
-    internal const int MaxSpotLights = 4;
+    /// <summary>
+    /// The Forward+ light table's unit (table, tile table and tile lists in one texture). Texture16 is the first
+    /// unit past the sixteen every other sampler already owns; where a driver exposes no seventeenth image unit
+    /// the texture is not created and the receivers' tile loops stay empty.
+    /// </summary>
+    internal const TextureUnit TiledLightTextureUnit = TextureUnit.Texture16;
 
     /// <summary>The cascade array's length in the shader, which GLSL 330 requires to be a literal.</summary>
     internal const int MaxShadowCascades = 4;
@@ -52,6 +56,7 @@ internal class OpenGLSceneRenderer : IDisposable
     internal static int SamplerIndex(TextureUnit unit) => unit - TextureUnit.Texture0;
     internal readonly int _brdfLutHandle;
     internal readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
+    internal readonly OpenGLTiledLightTexture _tiledLightTexture;
     internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     internal List<GameObject> _frameObjects = [];
     internal ViewCuller _culler = ViewCuller.Everything;
@@ -64,6 +69,9 @@ internal class OpenGLSceneRenderer : IDisposable
     /// </summary>
 
     internal readonly OpenGLSceneProgram _static;
+
+    /// <summary>The static program's instanced twin (render-list runs), reading per-instance attributes.</summary>
+    internal readonly OpenGLSceneProgram _staticInstanced;
     internal readonly OpenGLSceneProgram _skinned;
     internal readonly int _boneTextureLocation;
 
@@ -80,6 +88,7 @@ internal class OpenGLSceneRenderer : IDisposable
     public OpenGLSceneRenderer()
     {
         _static = new OpenGLSceneProgram("Shaders/scene.vert", "Shaders/scene.frag", "scene");
+        _staticInstanced = OpenGLSceneProgram.CreateInstanced("Shaders/scene.vert", "Shaders/scene.frag");
 
         // The skinning program: the same lighting, with the bone palette applied in the vertex stage. A second program
         // rather than a branch, because the branch would cost every static vertex a texture fetch it never uses.
@@ -87,6 +96,7 @@ internal class OpenGLSceneRenderer : IDisposable
         _boneTextureLocation = _skinned.Location("uBoneTexture");
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
+        _tiledLightTexture = new OpenGLTiledLightTexture(TiledLightTextureUnit);
         _staticVariants = new(source => new OpenGLSceneVariant(_static.Variant(source), source), errorFallback: true);
         _skinnedVariants = new(source => new OpenGLSceneVariant(_skinned.Variant(source), source), errorFallback: true);
         _whiteTexture = OpenGLCustomUniforms.CreateWhiteTexture();
@@ -160,12 +170,15 @@ internal class OpenGLSceneRenderer : IDisposable
 
     public void Dispose()
     {
+        MeshData.DisposeInstancedData();
         _static.Dispose();
+        _staticInstanced.Dispose();
         _skinned.Dispose();
         _staticVariants.Dispose();
         _skinnedVariants.Dispose();
         GL.DeleteTexture(_whiteTexture);
         _localShadowMatrixTexture.Dispose();
+        _tiledLightTexture.Dispose();
         GL.DeleteTexture(_brdfLutHandle);
     }
 }

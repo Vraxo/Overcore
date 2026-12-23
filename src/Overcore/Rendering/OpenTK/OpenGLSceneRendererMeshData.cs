@@ -14,7 +14,35 @@ namespace Overcore.Rendering.OpenTK;
 internal sealed class OpenGLSceneRendererMeshData
 {
     private readonly OpenGLSceneRenderer _renderer;
+
+    // Instanced data is keyed by mesh, not renderer: a run draws one mesh through many renderers, so building the
+    // VAO per renderer would rebuild it per instance and defeat the point. Reference equality, like the groups in
+    // the render list — shared mesh objects are the sharing unit.
+    private readonly Dictionary<Mesh, OpenGLInstancedMeshData> _instancedData = new(ReferenceEqualityComparer.Instance);
+
     internal OpenGLSceneRendererMeshData(OpenGLSceneRenderer renderer) { _renderer = renderer; }
+
+    internal OpenGLInstancedMeshData GetOrCreateInstancedData(Mesh mesh)
+    {
+        if (!_instancedData.TryGetValue(mesh, out OpenGLInstancedMeshData? data))
+        {
+            data = new OpenGLInstancedMeshData(mesh);
+            _instancedData.Add(mesh, data);
+        }
+
+        return data;
+    }
+
+    /// <summary>Disposes the mesh-keyed instanced cache — the renderer owns it, unlike the per-renderer data above.</summary>
+    internal void DisposeInstancedData()
+    {
+        foreach (OpenGLInstancedMeshData data in _instancedData.Values)
+        {
+            data.Dispose();
+        }
+
+        _instancedData.Clear();
+    }
 
     internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton)
     {

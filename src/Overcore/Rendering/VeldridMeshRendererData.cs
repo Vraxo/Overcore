@@ -202,6 +202,7 @@ public sealed class VeldridMeshRendererData : IDisposable
     {
         private readonly DeviceBuffer _propertiesBuffer;
         private readonly ResourceSet _propertiesSet;
+        private readonly MaterialPropertiesCache _propertiesCache = new();
         private ResourceSet? _textureSet;
         private object[]? _textureHandles;
 
@@ -246,7 +247,15 @@ public sealed class VeldridMeshRendererData : IDisposable
                 _textureHandles = handles;
             }
 
-            commandList.UpdateBuffer(_propertiesBuffer, 0, BuildProperties(material, hasMetallicRoughness, hasNormal, hasOcclusion, hasEmissive, receiveShadows, environment, hasLightmap, lightmapRealtime));
+            Vector4[] properties = BuildProperties(material, hasMetallicRoughness, hasNormal, hasOcclusion, hasEmissive, receiveShadows, environment, hasLightmap, lightmapRealtime);
+
+            // The once-per-frame half of material batching (docs/render-pipeline.md §4.2): a slot whose built
+            // properties are unchanged since its last upload re-uploads nothing. The buffer already holds them —
+            // skip the transfer, don't rebuild the set.
+            if (_propertiesCache.ShouldUpload(properties))
+            {
+                commandList.UpdateBuffer(_propertiesBuffer, 0, properties);
+            }
         }
 
         private static bool HasTexture(byte[]? data, string name, ITexture? texture) =>
@@ -312,5 +321,39 @@ public sealed class VeldridMeshRendererData : IDisposable
             _propertiesSet.Dispose();
             _propertiesBuffer.Dispose();
         }
+    }
+}
+
+/// <summary>
+/// Remembers the last property block uploaded into one material slot, so an unchanged rebuild uploads nothing
+/// (docs/render-pipeline.md §4.2's batching gate, Veldrid side). The comparison is over the built values, not the
+/// material reference, because this buffer mixes per-material constants with per-draw state (probe environment,
+/// receive-shadows, lightmap mode): identical blocks skip the transfer whatever produced them, and any change —
+/// a mutated material, a different probe resolution — uploads again. Deliberately no frame reset: a uniform
+/// buffer, like a GL uniform, keeps its contents until overwritten, so "unchanged since last upload" is the
+/// whole correctness condition, across frames as within one.
+/// </summary>
+internal sealed class MaterialPropertiesCache
+{
+    private Vector4[]? _lastUploaded;
+
+    /// <summary>Transfers actually performed — the count a batching test reads.</summary>
+    public int UploadCount { get; private set; }
+
+    /// <summary>True when <paramref name="properties"/> differ from the last block this cache approved.</summary>
+    public bool ShouldUpload(Vector4[] properties)
+    {
+        ArgumentNullException.ThrowIfNull(properties);
+
+        if (_lastUploaded is not null && _lastUploaded.AsSpan().SequenceEqual(properties))
+        {
+            return false;
+        }
+
+        // BuildProperties allocates a fresh array per call and nothing mutates it afterwards, so keeping the
+        // reference is keeping the values.
+        _lastUploaded = properties;
+        UploadCount++;
+        return true;
     }
 }

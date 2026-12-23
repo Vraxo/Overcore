@@ -1,0 +1,396 @@
+using Overcore.Animation;
+using Overcore.Components;
+using Overcore.Core;
+using Overcore.Rendering.Culling;
+using Overcore.Rendering.Shadows;
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace Overcore.Rendering.Pipeline;
+
+/// <summary>
+/// One instance's GPU data: the model matrix as four columns, plus the tint/state lane.
+/// </summary>
+/// <remarks>
+/// The columns are the *rows* of the <see cref="Matrix4x4"/> the caller holds, because the engine's matrices are
+/// row-vector (<c>v * M</c>) and the shaders multiply a column vector by the transpose. A instance uploaded this
+/// way therefore transforms a vertex exactly as the non-instanced <c>model</c> uniform does — the packing is the
+/// same transposition the uniform uploads rely on, made explicit so tests can pin it without a GPU.
+/// <para>
+/// The tint lane multiplies the vertex colour in the instanced stages. Increment 1 of
+/// <c>docs/render-pipeline.md</c> fills it with one for every instance; it exists so per-instance state (a build
+/// piece's damage, a foliage instance's phase) has a home that does not require a material clone per object.
+/// </para>
+/// </remarks>
+[StructLayout(LayoutKind.Sequential)]
+public readonly record struct InstanceData(
+    Vector4 Column0,
+    Vector4 Column1,
+    Vector4 Column2,
+    Vector4 Column3,
+    Vector4 Tint)
+{
+    /// <summary>Bytes per instance in a vertex buffer at locations 7–11 (OpenGL) / the second layout (Veldrid).</summary>
+    public const int SizeInBytes = 5 * 4 * sizeof(float);
+
+    /// <summary>The instance data for one model matrix, tinted white.</summary>
+    public static InstanceData FromMatrix(Matrix4x4 model) => FromMatrix(model, Vector4.One);
+
+    /// <summary>The instance data for one model matrix and tint.</summary>
+    public static InstanceData FromMatrix(Matrix4x4 model, Vector4 tint) => new(
+        new Vector4(model.M11, model.M21, model.M31, model.M41),
+        new Vector4(model.M12, model.M22, model.M32, model.M42),
+        new Vector4(model.M13, model.M23, model.M33, model.M43),
+        new Vector4(model.M14, model.M24, model.M34, model.M44),
+        tint);
+}
+
+/// <summary>
+/// One submitted occurrence of a submesh: an object, its renderer, and where the submesh's centre sits in the
+/// world and in view depth. The model matrix is the object's, read once by the builder.
+/// </summary>
+/// <param name="GameObject">The object being drawn.</param>
+/// <param name="Renderer">Its mesh renderer.</param>
+/// <param name="Model">The object's model matrix.</param>
+/// <param name="WorldCenter">The submesh bounds centre in world space — what probe resolution and depth sorting read.</param>
+/// <param name="ViewDepth">Distance along the culler's forward axis from the eye: the opaque front-to-back sort key.</param>
+/// <param name="Tint">The instance tint/state lane; white until a system writes per-instance state.</param>
+/// <param name="LodLevel">The authored LOD level index when a <see cref="LODGroup"/> selected this instance
+/// (docs/render-pipeline.md §4.7); -1 for an ordinary renderer the list submitted directly. The naming is the
+/// point (§6): a profiler can say why this draw is the coarse mesh without re-deriving screen heights.</param>
+/// <param name="ScreenHeight">The relative screen height (projected ÷ screen) the LOD selection read; +∞ when the
+/// frame had no camera and level 0 was chosen by default. 0 for non-LOD instances.</param>
+public readonly record struct RenderInstance(
+    GameObject GameObject,
+    MeshRenderer Renderer,
+    Matrix4x4 Model,
+    Vector3 WorldCenter,
+    float ViewDepth,
+    Vector4 Tint,
+    int LodLevel = -1,
+    float ScreenHeight = 0f)
+{
+    /// <summary>An instance with a white tint.</summary>
+    public RenderInstance(GameObject gameObject, MeshRenderer renderer, Matrix4x4 model, Vector3 worldCenter, float viewDepth)
+        : this(gameObject, renderer, model, worldCenter, viewDepth, Vector4.One)
+    {
+    }
+}
+
+/// <summary>
+/// A group of instances one backend draw can submit: the same mesh submesh under the same material and shading
+/// flags. A run of one draws exactly as it did before the render list existed; a run of more than one is drawn
+/// with a single instanced call, so the run count is the draw-call count for the opaque static pass.
+/// </summary>
+public sealed class RenderRun
+{
+    internal RenderRun(Mesh mesh, MeshSubmesh submesh, Material material, bool doubleSided, bool receiveShadows, bool instancingEligible)
+    {
+        Mesh = mesh;
+        Submesh = submesh;
+        Material = material;
+        DoubleSided = doubleSided;
+        ReceiveShadows = receiveShadows;
+        InstancingEligible = instancingEligible;
+        Instances = new List<RenderInstance>();
+    }
+
+    /// <summary>The mesh whose index range every instance draws.</summary>
+    public Mesh Mesh { get; }
+
+    /// <summary>The submesh (index range and material slot) every instance draws.</summary>
+    public MeshSubmesh Submesh { get; }
+
+    /// <summary>The material every instance draws with — the resolved slot material, shared by reference.</summary>
+    public Material Material { get; }
+
+    /// <summary>Whether the material disables face culling. Part of the grouping key, because one draw has one cull state.</summary>
+    public bool DoubleSided { get; }
+
+    /// <summary>Whether instances receive shadows. Part of the grouping key, because it is one uniform per draw.</summary>
+    public bool ReceiveShadows { get; }
+
+    /// <summary>
+    /// Whether these instances *may* share an instanced draw. False for instances the first pipeline increment
+    /// draws individually — a custom-shader material, a morphing mesh, a lightmapped renderer, or a scene with a
+    /// reflection probe — each still grouped by the same key, so eligibility never changes what is drawn, only
+    /// how many calls it costs. See <c>docs/render-pipeline.md</c> §4.2.
+    /// </summary>
+    public bool InstancingEligible { get; }
+
+    /// <summary>The instances in this run, front-to-back within an instanced run.</summary>
+    public List<RenderInstance> Instances { get; }
+
+    /// <summary>Whether this run submits as one instanced draw instead of one draw per instance.</summary>
+    public bool IsInstanced => InstancingEligible && Instances.Count > 1;
+
+    /// <summary>The first instance — the renderer whose backend data a shared draw starts from.</summary>
+    public RenderInstance First => Instances[0];
+}
+
+/// <summary>
+/// One frame's opaque static submission, decided once for both backends: which submeshes of which objects are
+/// drawn, grouped so repeated draws share one call, sorted front-to-back within a group.
+/// </summary>
+/// <remarks>
+/// <para>
+/// This is increment 1 of <c>docs/render-pipeline.md</c>. It covers the pass both backends used to walk on their
+/// own — opaque (and cutout) *static* geometry, meaning a <see cref="MeshRenderer"/> on an object with no
+/// skeleton. Skinned, morph-only-with-a-skeleton, transparent and shadow passes keep their existing walks; the
+/// builder's exclusions below are exactly the filters those walks applied, collected in one place so the two
+/// backends cannot drift apart on what the opaque static pass contains.
+/// </para>
+/// <para>
+/// Building the list is pure arithmetic over transforms, bounds and material identity — no GPU, no resources — so
+/// grouping, sorting and eligibility are pinned by unit tests. What a backend does with a run (bind, upload,
+/// draw) is the part no test here proves; that boundary is the same one <c>docs/culling.md</c> §7 draws.
+/// </para>
+/// <para>
+/// Runs appear in first-appearance order, so the list is deterministic for a given scene order; instances inside
+/// an eligible run are sorted by view depth ascending (nearest first, the opaque early-z order both backends'
+/// depth test rewards). Ineligible instances each get their own run at their encounter position and never merge,
+/// whatever they share.
+/// </para>
+/// </remarks>
+public sealed class RenderList
+{
+    private readonly List<RenderRun> _runs = [];
+
+    private RenderList()
+    {
+    }
+
+    /// <summary>The runs to submit, in submission order.</summary>
+    public IReadOnlyList<RenderRun> Runs => _runs;
+
+    /// <summary>Every submitted instance across all runs.</summary>
+    public int TotalInstances { get; private set; }
+
+    /// <summary>Runs submitted as one instanced draw.</summary>
+    public int InstancedRunCount { get; private set; }
+
+    /// <summary>Instances submitted one draw at a time (single-instance runs and ineligible runs).</summary>
+    public int IndividualInstanceCount { get; private set; }
+
+    /// <summary>Draw calls the opaque static pass will issue: one per run, instanced or not.</summary>
+    public int DrawCallCount => _runs.Count;
+
+    /// <summary>Draw calls saved against drawing every instance separately — <see cref="DrawCallCount"/> against <see cref="TotalInstances"/>.</summary>
+    public int DrawCallsSaved => TotalInstances - _runs.Count;
+
+    /// <summary>
+    /// Builds the opaque static list for one frame: objects the colour pass draws statically, per visible
+    /// submesh, grouped by (mesh, submesh, material, double-sided, receive-shadows). An enabled
+    /// <see cref="LODGroup"/> claims its level renderers and submits exactly one level, picked by screen height
+    /// (§4.7); claimed renderers never submit on their own.
+    /// </summary>
+    /// <param name="objects">The frame's objects, in scene order. Materialised by the caller, as both renderers already do.</param>
+    /// <param name="culler">The frame's culling policy — whole-mesh and per-submesh tests, plus the eye and forward axis the depth sort reads.</param>
+    public static RenderList BuildOpaqueStatic(IReadOnlyList<GameObject> objects, ViewCuller culler)
+    {
+        ArgumentNullException.ThrowIfNull(objects);
+        ArgumentNullException.ThrowIfNull(culler);
+
+        var list = new RenderList();
+        var groups = new Dictionary<GroupKey, RenderRun>();
+
+        // A local reflection probe resolves per submesh centre, which one instanced draw cannot vary per
+        // instance in this increment — so its presence anywhere in the frame makes every instance ineligible
+        // (still drawn, still grouped for ordering, just never merged into an instanced call). The check reads
+        // the probe's authored cubemap as well as its cached environment, because the cache is filled lazily by
+        // whichever backend resolves first.
+        bool probesPresent = objects.Any(static gameObject =>
+            gameObject.ActiveInHierarchy
+            && gameObject.GetComponents<ReflectionProbe>().Any(probe =>
+                probe.Enabled && (probe.Environment is not null || !string.IsNullOrWhiteSpace(probe.Cubemap))));
+
+        // One renderer's submission, shared by the ordinary path and the LOD-selected path below: the colour-pass
+        // filters both backends applied (a ShadowsOnly caster draws in the depth pass alone; a skeleton draws
+        // through the skinning stage; the sky occludes nothing), then grouping and instancing eligibility.
+        void SubmitObject(GameObject go, MeshRenderer renderer, int lodLevel, float screenHeight)
+        {
+            if (!ShadowCasters.IsVisible(go)
+                || go.GetComponent<SkinnedMesh>()?.Skeleton is not null
+                || renderer.Mesh is null
+                || !renderer.Enabled
+                || !go.ActiveInHierarchy
+                || go.GetComponent<Skybox>() is not null)
+            {
+                return;
+            }
+
+            Matrix4x4 model = go.Transform.GetModelMatrix();
+            if (!culler.IsVisible(go, renderer.Mesh.AABB, model))
+            {
+                return;
+            }
+
+            SkinnedMesh? skinnedMesh = go.GetComponent<SkinnedMesh>();
+            foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+            {
+                Material? material = renderer.GetMaterial(submesh.MaterialIndex);
+                if (material is null || material.AlphaMode == MaterialAlphaMode.Blend)
+                {
+                    continue;
+                }
+
+                SubmeshBounds bounds = renderer.Mesh.GetSubmeshBounds(submesh);
+                if (!culler.IsSubmeshVisible(go, bounds.Center, bounds.Radius, model))
+                {
+                    continue;
+                }
+
+                Vector3 worldCenter = Vector3.Transform(bounds.Center, model);
+                float viewDepth = Vector3.Dot(worldCenter - culler.Eye, culler.Forward);
+                var instance = new RenderInstance(go, renderer, model, worldCenter, viewDepth, Vector4.One, lodLevel, screenHeight);
+
+                // Instancing eligibility is per instance, and conservative on purpose (render-pipeline.md §4.2):
+                // a custom shader compiles a different program per material *and* bends vertices in object space
+                // the instanced stage does not reproduce yet; morphs mutate the shared vertex buffer per
+                // renderer; a lightmap is a per-renderer texture; material opt-out is the author's escape hatch.
+                bool eligible = !probesPresent
+                    && material.EnableInstancing
+                    && string.IsNullOrEmpty(material.ShaderName)
+                    && string.IsNullOrEmpty(renderer.LightmapTextureName)
+                    && renderer.Mesh.MorphTargets.Count == 0
+                    && skinnedMesh is not { BlendShapeCount: > 0 };
+
+                var key = new GroupKey(renderer.Mesh, submesh, material, material.DoubleSided, renderer.ReceiveShadows);
+                if (!eligible)
+                {
+                    list._runs.Add(new RenderRun(renderer.Mesh, submesh, material, material.DoubleSided, renderer.ReceiveShadows, instancingEligible: false)
+                    {
+                        Instances = { instance }
+                    });
+                    continue;
+                }
+
+                if (!groups.TryGetValue(key, out RenderRun? run))
+                {
+                    run = new RenderRun(renderer.Mesh, submesh, material, material.DoubleSided, renderer.ReceiveShadows, instancingEligible: true);
+                    groups.Add(key, run);
+                    list._runs.Add(run);
+                }
+
+                run.Instances.Add(instance);
+            }
+        }
+
+        // LOD claims (docs/render-pipeline.md §4.7): an enabled group's level renderers submit only through the
+        // group — exactly one level per group per frame — never on their own. A disabled group claims nothing, so
+        // its renderers submit as they did before LOD existed. The claim runs first because a level's object may
+        // appear in scene order before its group object does.
+        var lodGroups = new Dictionary<GameObject, LODGroup>(ReferenceEqualityComparer.Instance);
+        var claimedByLod = new HashSet<MeshRenderer>(ReferenceEqualityComparer.Instance);
+        foreach (GameObject candidate in objects)
+        {
+            if (candidate.GetComponent<LODGroup>() is { Enabled: true } lodGroup && candidate.ActiveInHierarchy)
+            {
+                lodGroups.Add(candidate, lodGroup);
+                foreach (LODLevel level in lodGroup.Levels)
+                {
+                    claimedByLod.Add(level.Renderer);
+                }
+            }
+        }
+
+        foreach (GameObject gameObject in objects)
+        {
+            if (lodGroups.TryGetValue(gameObject, out LODGroup? lodGroup))
+            {
+                SubmitLodLevel(lodGroup);
+            }
+
+            // The group's own renderer submits here too when it is not itself a claimed level — a group on a
+            // plain parent submits its selected level and nothing else; a group sharing its object with an
+            // unclaimed renderer submits both, exactly as authored.
+            if (gameObject.GetComponent<MeshRenderer>() is { } renderer && !claimedByLod.Contains(renderer))
+            {
+                SubmitObject(gameObject, renderer, lodLevel: -1, screenHeight: 0f);
+            }
+        }
+
+        // A level the list may submit: the renderer's own filters, mirrored from SubmitObject so an invalid
+        // level drops out of selection instead of being selected and then silently submitting nothing.
+        bool IsValidLevelRenderer(MeshRenderer renderer) =>
+            renderer.Mesh is not null
+            && renderer.Enabled
+            && renderer.GameObject.ActiveInHierarchy
+            && ShadowCasters.IsVisible(renderer.GameObject)
+            && renderer.GameObject.GetComponent<SkinnedMesh>()?.Skeleton is null
+            && renderer.GameObject.GetComponent<Skybox>() is null;
+
+        void SubmitLodLevel(LODGroup lodGroup)
+        {
+            var valid = new List<LODLevel>();
+            var authoredIndices = new List<int>();
+            IReadOnlyList<LODLevel> levels = lodGroup.Levels;
+            for (int i = 0; i < levels.Count; i++)
+            {
+                if (IsValidLevelRenderer(levels[i].Renderer))
+                {
+                    valid.Add(levels[i]);
+                    authoredIndices.Add(i);
+                }
+            }
+
+            if (valid.Count == 0)
+            {
+                return;
+            }
+
+            // Screen height from the valid levels' combined world bounds — the sphere the frustum test already
+            // works with, sized once per group rather than per level. No camera (TanHalfVerticalFov 0) means the
+            // question has no answer and level 0 is the honest default, never the coarsest.
+            Vector3 min = Vector3.PositiveInfinity;
+            Vector3 max = Vector3.NegativeInfinity;
+            foreach (LODLevel level in valid)
+            {
+                MeshRenderer levelRenderer = level.Renderer;
+                (Vector3 levelMin, Vector3 levelMax) = Frustum.WorldBounds(
+                    levelRenderer.Mesh.AABB, levelRenderer.GameObject!.Transform.GetModelMatrix());
+                min = Vector3.Min(min, levelMin);
+                max = Vector3.Max(max, levelMax);
+            }
+
+            Vector3 center = (min + max) * 0.5f;
+            float radius = (max - min).Length() * 0.5f;
+            float viewDepth = Vector3.Dot(center - culler.Eye, culler.Forward);
+            float relativeHeight = culler.TanHalfVerticalFov > 0f
+                ? radius / (Math.Max(viewDepth, 1e-4f) * culler.TanHalfVerticalFov)
+                : float.PositiveInfinity;
+
+            int selected = LODGroup.SelectLevelIndex(relativeHeight, valid);
+            MeshRenderer selectedRenderer = valid[selected].Renderer;
+            SubmitObject(selectedRenderer.GameObject, selectedRenderer, authoredIndices[selected], relativeHeight);
+        }
+
+        foreach (RenderRun run in list._runs)
+        {
+            if (run.IsInstanced)
+            {
+                // Front-to-back: the nearest instance pays the depth test first and the rest early-z reject
+                // against it. Opaque only — transparent material never reaches this list.
+                run.Instances.Sort(static (a, b) => a.ViewDepth.CompareTo(b.ViewDepth));
+                list.InstancedRunCount++;
+            }
+        }
+
+        list.TotalInstances = list._runs.Sum(static run => run.Instances.Count);
+        list.IndividualInstanceCount = list.TotalInstances - list._runs.Where(static run => run.IsInstanced).Sum(static run => run.Instances.Count);
+
+        return list;
+    }
+
+    /// <summary>
+    /// The grouping key: everything one draw cannot vary. Mesh and material compare by reference (neither
+    /// overrides equality), so two equal-valued but distinct materials correctly split — sharing is an authoring
+    /// decision the scene makes by sharing the object, as instancing in Unity requires too.
+    /// </summary>
+    private readonly record struct GroupKey(
+        Mesh Mesh,
+        MeshSubmesh Submesh,
+        Material Material,
+        bool DoubleSided,
+        bool ReceiveShadows);
+}

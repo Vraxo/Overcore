@@ -5,6 +5,16 @@ layout (location = 2) in vec4 aColor;
 layout (location = 3) in vec2 aTexCoord;
 layout (location = 6) in vec2 aTexCoord1;
 
+#ifdef OVERCORE_INSTANCED
+// Locations 7–11 are the per-instance lanes (four matrix columns and the tint), fed by the instance buffer the
+// render list streams; declared only in the instanced twin so the static program never pays for them.
+layout (location = 7) in vec4 iInstanceColumn0;
+layout (location = 8) in vec4 iInstanceColumn1;
+layout (location = 9) in vec4 iInstanceColumn2;
+layout (location = 10) in vec4 iInstanceColumn3;
+layout (location = 11) in vec4 iInstanceTint;
+#endif
+
 // Locations 4 and 5 carry bone indices and weights for a skinned mesh. This shader does not declare them, so the
 // static pipeline pays nothing for a layout it never reads; skin.vert is the stage that does.
 
@@ -52,11 +62,20 @@ void main()
 #define aColor v.color
 #endif
 
+#ifdef OVERCORE_INSTANCED
+    // The instance matrix replaces the model uniform (still uploaded, still identity, so the uniform block this
+    // stage shares with the static one stays readable); the tint lane multiplies the vertex colour.
+    mat4 instanceModel = mat4(iInstanceColumn0, iInstanceColumn1, iInstanceColumn2, iInstanceColumn3);
+    FragPos = vec3(instanceModel * vec4(aPosition, 1.0));
+    Normal = mat3(transpose(inverse(instanceModel))) * aNormal;
+    fsin_Color = aColor * iInstanceTint;
+#else
     FragPos = vec3(model * vec4(aPosition, 1.0));
     Normal = mat3(transpose(inverse(model))) * aNormal;
-    
-    gl_Position = projection * view * vec4(FragPos, 1.0);
     fsin_Color = aColor;
+#endif
+
+    gl_Position = projection * view * vec4(FragPos, 1.0);
     vec2 baseUv = uTextureCoordinate == 1 ? aTexCoord1 : aTexCoord;
     vec2 tiledUv = baseUv * uTiling;
     float c = cos(uTextureRotation);

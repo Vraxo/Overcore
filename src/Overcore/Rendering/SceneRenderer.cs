@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -13,8 +14,13 @@ namespace Overcore;
 
 public class SceneRenderer : IDisposable
 {
+    /// <summary>Vec4 entries the tiled-light structured buffer holds: table (budget-capped), tile table and
+    /// tile lists together. Lists past this capacity truncate with a warning, as on the OpenGL texture.</summary>
+    internal const int TiledLightCapacity = 1_048_576;
+
     internal readonly DeviceBuffer _mvpBuffer;
     internal readonly DeviceBuffer _lightingBuffer;
+    internal readonly DeviceBuffer _tiledLightBuffer;
     internal readonly DeviceBuffer _shadowPropertiesBuffer;
     internal readonly DeviceBuffer _localShadowPropertiesBuffer;
     internal Pipeline _pipeline;
@@ -61,6 +67,12 @@ public class SceneRenderer : IDisposable
     internal Pipeline _skinnedTransparentDoubleSidedPipeline;
     internal Pipeline _skinnedOutlinePipeline;
 
+    // Instanced static pipelines: the opaque states with a second, per-instance vertex layout bound at slot 1.
+    internal readonly Shader _instancedVertexShader;
+    internal readonly VertexLayoutDescription _instanceLayout;
+    internal Pipeline _instancedPipeline;
+    internal Pipeline _instancedDoubleSidedPipeline;
+
     internal readonly record struct TransparentDraw(
         float ViewDepth,
         GameObject GameObject,
@@ -85,7 +97,9 @@ public class SceneRenderer : IDisposable
         ResourceFactory factory = gd.ResourceFactory;
 
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _lightingBuffer = factory.CreateBuffer(new BufferDescription(30 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _lightingBuffer = factory.CreateBuffer(new BufferDescription(7 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
+            BufferUsage.StructuredBuffer | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription((24 * 4 + 4 + 4 + 1) * 16,
             BufferUsage.UniformBuffer | BufferUsage.Dynamic));
@@ -94,7 +108,8 @@ public class SceneRenderer : IDisposable
             new ResourceLayoutElementDescription("MvpBuffer", ResourceKind.UniformBuffer, ShaderStages.Vertex),
             new ResourceLayoutElementDescription("LightingProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("ShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
-            new ResourceLayoutElementDescription("LocalShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
+            new ResourceLayoutElementDescription("LocalShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("TiledLights", ResourceKind.StructuredBuffer, ShaderStages.Fragment)));
         _environmentLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("IrradianceTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("IrradianceSampler", ResourceKind.Sampler, ShaderStages.Fragment),
@@ -154,13 +169,22 @@ public class SceneRenderer : IDisposable
                 new ResourceLayoutElementDescription("MaterialProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
 
         _mvpResourceSet = factory.CreateResourceSet(new ResourceSetDescription(_mvpLayout,
-            _mvpBuffer, _lightingBuffer, _shadowPropertiesBuffer, _localShadowPropertiesBuffer));
+            _mvpBuffer, _lightingBuffer, _shadowPropertiesBuffer, _localShadowPropertiesBuffer, _tiledLightBuffer));
 
         _boneLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("BoneTexture", ResourceKind.TextureReadOnly, ShaderStages.Vertex),
             new ResourceLayoutElementDescription("BoneSampler", ResourceKind.Sampler, ShaderStages.Vertex)));
 
         (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = SceneRendererShaders.LoadShaders(factory);
+        _instancedVertexShader = SceneRendererShaders.LoadInstancedVertexShader(factory);
+        // The per-instance slot: five Float4 lanes (four matrix columns, one tint) at an instance step rate of 1.
+        // Locations 7–11 follow the per-vertex layout's seven elements, which is what the instanced stage declares.
+        _instanceLayout = new VertexLayoutDescription((uint)InstanceData.SizeInBytes, 1,
+            new VertexElementDescription("InstanceColumn0", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn1", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn2", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn3", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceTint", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4));
         (_outlineVertexShader, _outlineFragmentShader, _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader) = SceneRendererShaders.LoadOutlineShaders(factory);
 
         Pipelines = new SceneRendererPipelines(this);
@@ -207,7 +231,10 @@ public class SceneRenderer : IDisposable
         _skinnedTransparentDoubleSidedPipeline?.Dispose();
         _outlinePipeline?.Dispose();
         _skinnedOutlinePipeline?.Dispose();
+        _instancedPipeline?.Dispose();
+        _instancedDoubleSidedPipeline?.Dispose();
         _vertexShader.Dispose();
+        _instancedVertexShader.Dispose();
         _fragmentShader.Dispose();
         _skinnedVertexShader.Dispose();
         _skinnedFragmentShader.Dispose();
@@ -239,5 +266,7 @@ public class SceneRenderer : IDisposable
         _mvpResourceSet.Dispose();
         _mvpBuffer.Dispose();
         _lightingBuffer.Dispose();
+        _tiledLightBuffer.Dispose();
+        RenderPass.DisposeInstanceBuffer();
     }
 }
