@@ -320,8 +320,17 @@ internal sealed class OpenGLSceneProgram : IDisposable
     public OpenGLSceneProgram Variant(CustomShaderSource custom) =>
         Variant(custom, GL.GetInteger(GetPName.MaxTextureImageUnits));
 
+    /// <summary>
+    /// The instanced twin's variant of <paramref name="custom"/>: the same shader composed into the vertex
+    /// stage with <c>OVERCORE_INSTANCED</c> defined, so <c>vertex()</c> runs and sees the per-instance lanes
+    /// (locations 7–11 are pinned in the stage source, so the variant reads the instance buffer the standard
+    /// instanced program does, and <c>v.instanceOrigin</c> carries each instance's translation).
+    /// </summary>
+    internal OpenGLSceneProgram Variant(CustomShaderSource custom, bool instanced) =>
+        Variant(custom, GL.GetInteger(GetPName.MaxTextureImageUnits), instanced);
+
     /// <param name="fragmentSamplers">How many samplers a fragment stage may use.</param>
-    internal OpenGLSceneProgram Variant(CustomShaderSource custom, int fragmentSamplers)
+    internal OpenGLSceneProgram Variant(CustomShaderSource custom, int fragmentSamplers, bool instanced = false)
     {
         // The lit stages use up to 16 samplers, which is all that some drivers (macOS) allow — plus the tiled
         // table's, where a seventeenth unit exists. A lit shader that adds textures there blends no probes,
@@ -337,8 +346,14 @@ internal sealed class OpenGLSceneProgram : IDisposable
             fragment = WithDefineAfterVersion(fragment, "OVERCORE_TILED_LIGHTS");
         }
 
+        string vertex = custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex);
+        if (instanced)
+        {
+            vertex = WithDefineAfterVersion(vertex, "OVERCORE_INSTANCED");
+        }
+
         ShaderProgram shader = new(
-            custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex),
+            vertex,
             fragment)
         {
             // An unlit variant drops the lighting uniforms, and every one of them would be reported as missing.

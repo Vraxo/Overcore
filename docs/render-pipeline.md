@@ -38,7 +38,9 @@
 > impostor swap), and increment 4's pooled-target adoption is complete (scene, resolve, prepass, GTAO, bloom and DOF
 > draw into the executors' pooled targets on both backends; only the composite import and the bloom
 > blur's backend-internal temp remain); §4.8 has since landed (both depth passes draw the caster subset
-> `RenderList.BuildShadowCasters` decides). This code was written without a compiler
+> `RenderList.BuildShadowCasters` decides), and with it increment 6's Lootopia gate: the meadow is one shared
+> tuft mesh submitted as script instances (per-frame placements + tints), a custom `vertex()` reading each
+> tuft's root from the new `v.instanceOrigin`, and the merged-patch path deleted. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests`, `OcclusionGridTests`, `StreamingCellTests` and `ShadowCasterListTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
@@ -160,9 +162,10 @@ lit-by and shadowed-by are separate budgets in every engine that has both, Unity
 `DrawBound` re-binds five textures, re-uploads the model matrix, re-resolves the reflection probe at the submesh
 centre and re-uploads shadows *for every submesh of every object*, then draws once. Nothing is grouped by mesh,
 material or program variant, so a scene of N identical crates costs N × (binds + uploads + draws). The engine's
-own workarounds document the cost: Lootopia's grass is thousands of tufts *merged into patch meshes* because, in
-`LootopiaGrass.cs`'s words, "an instanced renderer would pass each tuft's origin per instance; here every vertex
-carries it" — trading vertex memory and per-patch granularity for the absence of instancing. §4.2's render list
+own workarounds document the cost: Lootopia's grass was thousands of tufts *merged into patch meshes* because, in
+`LootopiaGrass.cs`'s former words, "an instanced renderer would pass each tuft's origin per instance; here every vertex
+carries it" — trading vertex memory and per-patch granularity for the absence of instancing. (The merge is gone
+now — §4.6's gate made the meadow one instanced tuft mesh; the quote stays because it names the cost exactly.) §4.2's render list
 sorts by (pass, program variant, material, mesh) and instances repeats, so material state uploads once per frame
 (the SRP-Batcher shape) and per-draw state shrinks to an instance matrix.
 
@@ -334,8 +337,19 @@ proposal follows it exactly:
 > the shared targets; the main graph re-renders its own afterwards, so order makes the overwrite safe.
 > `Graphics.DrawMeshInstanced` queues per-frame script instances (optional per-instance tints; Blend materials
 > refused) that the list groups into `ScriptRuns` — submesh 0, always instanced, uncullled, drawn by every
-> camera and cleared by the drivers at frame end. The Lootopia gate (grass as instanced tufts, merged-patch
-> path deleted) is game-side and still owed.
+> camera and cleared by the drivers at frame end. On OpenGL a script instance's custom shader is honoured
+> through an instanced variant whose `vertex()` runs per instance with `v.instanceOrigin` set from the
+> instance matrix's translation column (the attribute lanes are pinned at locations 7–11 in the stage source,
+> so the variant reads the same instance buffer as the standard program; the variant cache is
+> `_staticInstancedVariants`, prepared per frame like the static ones, and `Variant(custom, instanced: true)`
+> composes it). Veldrid ignores custom shaders as everywhere, so a scripted grass there draws unbended.
+> The Lootopia gate landed with it: the meadow is one shared five-blade tuft mesh drawn as script instances —
+> `LootopiaGrass.Build` returns the mesh plus per-tuft placements (scale + translation, deliberately no turn:
+> `vertex()` bends in object space and the wind/player-push must stay world-aligned) and tints (the drift
+> colour, linearised) — submitted every frame by `LootopiaIslandBuilder.Update`, since script instances are
+> not retained. The merged-patch path (one mesh per 22 m patch, every vertex carrying its tuft's root in
+> UV1) is deleted; the trade is instancing's usual one, that every tuft is the same five blades, varied by
+> placement scale and tint alone.
 
 ### 4.7 LOD, occlusion, streaming
 
@@ -457,7 +471,9 @@ defaults reproduce today's picture except where the increment's own acceptance s
    reference grade within the test's tolerance.
 6. **`RenderTexture`, `Camera.TargetTexture`, script instancing.** Extra cameras render before the main one;
    `Graphics.DrawMeshInstanced` fills the §4.2 buffer by hand. *Gate:* Lootopia's grass re-expressed as
-   instanced tufts (its own comment's design) with the merged-patch path deleted.
+   instanced tufts (its own comment's design) with the merged-patch path deleted. **Landed** (§4.6's note);
+   the profiler half of the broader acceptance — walking the island with no hitch frame over budget — remains
+   owed with increment 7's gate below.
 7. **Occlusion cells + streaming/HLOD.** CPU cell occlusion in the list builder; additive-scene cells with
    impostor swap at distance. *Gate:* the far side of the acceptance POI submits nothing from behind the
    near buildings; walking the island streams cells without a hitch frame over budget in the profiler overlay.

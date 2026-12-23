@@ -431,13 +431,22 @@ internal sealed class OpenGLSceneRendererRenderPass
 
     /// <summary>
     /// Draws one script run: the instanced twin over submesh 0, material state bound exactly as an object
-    /// run's — script instances draw through the standard program (custom shaders are not honoured for
-    /// them; see <see cref="Graphics"/>). The frame's globals were uploaded in Render before this.
+    /// run's. A material with a custom shader draws through its instanced variant instead — <c>vertex()</c>
+    /// runs with <c>v.instanceOrigin</c> set from the instance matrix — prepared with the frame's globals and
+    /// lights the first time it draws this frame, exactly as <see cref="DrawBound"/> prepares one. The
+    /// standard program's globals were uploaded in Render before this.
     /// </summary>
     private void DrawScriptRun(ScriptRun run, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
     {
-        OpenGLSceneProgram program = _renderer._staticInstanced;
+        OpenGLSceneVariant? variant = CustomShaderLibrary.IsShaderPath(run.Material.ShaderName)
+            ? _renderer._staticInstancedVariants.Get(run.Material.ShaderName)
+            : null;
+        OpenGLSceneProgram program = variant?.Program ?? _renderer._staticInstanced;
         program.Use();
+        if (variant is not null && variant.Frame != _renderer._frame!.Number)
+        {
+            PrepareVariant(variant, _renderer._frame!, skinned: false);
+        }
 
         if (run.Material.DoubleSided)
         {
@@ -460,6 +469,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.ActiveTexture(TextureUnit.Texture0);
 
         program.UploadMaterial(material, Matrix4.Identity);
+        variant?.Uniforms.Upload(material, resourceManager, _renderer._frame!.Time, _renderer._frame!.CameraPosition, _renderer._whiteTexture);
         ScriptInstance first = run.Instances[0];
         System.Numerics.Vector3 firstCenter = new(first.Model.M41, first.Model.M42, first.Model.M43);
         program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, firstCenter, _renderer._globalEnvironment, resourceManager));

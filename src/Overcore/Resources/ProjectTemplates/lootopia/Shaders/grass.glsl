@@ -1,6 +1,7 @@
 // The island's meadow: grass that sways in the wind, parts around the player and sinks away in the distance.
-// LootopiaGrass bakes every tuft into one mesh per patch of ground. Each vertex carries its tuft's root (world x, z)
-// in UV1 and its height up the blade, 0 to 1, in UV0.y. The island builder moves playerPosition every frame.
+// Every tuft is one instance of a shared mesh; its root arrives in v.instanceOrigin (the instance matrix's
+// translation) and its height up the blade, 0 to 1, in UV0.y. Placements carry no rotation, so the
+// object-space bends below are world-aligned. The island builder moves playerPosition every frame.
 #pragma unlit
 
 uniform vec3 playerPosition = vec3(0.0, -100.0, 0.0);
@@ -9,8 +10,8 @@ uniform float windStrength = 0.14;
 
 void vertex(inout Vertex v)
 {
-    float h = v.uv.y;
-    vec2 root = v.uv2;
+    float h = clamp(v.uv.y, 0.0, 1.0);
+    vec2 root = v.instanceOrigin.xz;
 
     // A rolling gust sweeping diagonally across the meadow.
     float phase = uTime * 1.75 + root.x * 0.16 + root.y * 0.11;
@@ -34,7 +35,7 @@ void surface(inout Surface s)
 {
     float h = s.uv.y;
 
-    // s.albedo arrives as the tuft's vertex colour: shade it from a dark root to a lime tip.
+    // s.albedo arrives as the tuft's instance tint: shade it from a dark root to a lime tip.
     vec3 color = s.albedo * mix(vec3(0.42, 0.56, 0.38), vec3(1.28, 1.32, 0.62), smoothstep(0.0, 0.92, h));
     color *= 0.72 + 0.32 * h + 0.14 * sin(s.position.x * 0.09 + s.position.z * 0.07);
 

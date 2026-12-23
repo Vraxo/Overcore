@@ -35,6 +35,9 @@ public class LootopiaIslandBuilder : Script
 
     private bool _built;
     private Material? _grass;
+    private Mesh? _tuft;
+    private Matrix4x4[] _tuftPlacements = [];
+    private Vector4[] _tuftTints = [];
 
     public override void Start()
     {
@@ -52,8 +55,13 @@ public class LootopiaIslandBuilder : Script
     {
         base.Update(deltaTime);
 
-        // The grass parts around whoever carries this builder, which is the player.
+        // The grass parts around whoever carries this builder, which is the player. The meadow is one
+        // instanced draw, re-submitted every frame because script instances are not retained between frames.
         _grass?.SetShaderParameter("playerPosition", Transform.WorldPosition);
+        if (_tuft is not null && _grass is not null)
+        {
+            Graphics.DrawMeshInstanced(_tuft, _grass, _tuftPlacements, _tuftTints);
+        }
     }
 
     private void Build()
@@ -171,7 +179,7 @@ public class LootopiaIslandBuilder : Script
             rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
         }
 
-        BuildMeadow(island);
+        BuildMeadow();
 
         // --- gameplay objects ----------------------------------------------------
         foreach ((PickupKind kind, Vector3 spot) in new[]
@@ -239,7 +247,7 @@ public class LootopiaIslandBuilder : Script
         match.StartMatch();
     }
 
-    private void BuildMeadow(GameObject island)
+    private void BuildMeadow()
     {
         using (Stream? shader = ProjectFiles.Open(GrassShader))
         {
@@ -249,14 +257,10 @@ public class LootopiaIslandBuilder : Script
             }
         }
 
-        // One material for every patch. White, so the tufts' own vertex colours are what shows.
+        // One material for the whole meadow. White, so the per-instance tints are what shows. The tufts draw
+        // as script instances from Update; there is no Meadow object to find in the hierarchy.
         _grass = new Material(null, "White") { ShaderName = GrassShader, DoubleSided = true };
-        GameObject meadow = Child("Meadow", island);
-        foreach (Mesh patch in LootopiaGrass.Build(Seed, NearMountain))
-        {
-            GameObject grass = MeshActor(meadow, "Grass", patch, _grass, Vector3.Zero);
-            grass.GetComponent<MeshRenderer>()!.CastShadows = ShadowCastingMode.Off;
-        }
+        (_tuft, _tuftPlacements, _tuftTints) = LootopiaGrass.Build(Seed, NearMountain);
     }
 
     private void BuildHud(Scene? scene, LootopiaMatch match)

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
+using Overcore.Rendering.Pipeline;
 using Overcore.Utils;
 using System.Numerics;
 using Xunit;
@@ -88,40 +89,43 @@ public class LootopiaIslandTests
             GameObject player = new("Player");
             player.Transform.Position = new Vector3(3f, 0f, 4f);
             LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
-            Scene scene = new("Test.scene", [player]);
+            _ = new Scene("Test.scene", [player]);
+            Graphics.ClearPending();
             builder.Start();
             builder.Update(1f / 60f);
 
-            GameObject meadow = FindDescendant(FindRoot(scene, "Island")!, "Meadow")!;
-            List<MeshRenderer> patches =
-                [.. meadow.Transform.Children.Select(child => child.GameObject.GetComponent<MeshRenderer>()!)];
-            patches.Count.Should().BeGreaterThan(1);
-            patches.Should().OnlyContain(patch => patch.CastShadows == ShadowCastingMode.Off
-                && patch.Material.ShaderName == builder.GrassShader
-                && patch.Material.DoubleSided);
+            // The meadow is one instanced draw: every tuft queued as a script instance under the grass
+            // material, all sharing the one tuft mesh (there is no Meadow object in the hierarchy any more).
+            IReadOnlyList<ScriptInstance> instances = Graphics.PendingInstances;
+            instances.Should().NotBeEmpty();
+            instances.Should().OnlyContain(instance => instance.Material.ShaderName == builder.GrassShader
+                && instance.Material.DoubleSided);
+            instances.Select(instance => instance.Mesh).Distinct().Should().HaveCount(1, "one shared tuft mesh");
             // The grass is told where the player is, to part around them.
-            patches[0].Material.ShaderParameters["playerPosition"].Should().Equal(3f, 0f, 4f);
+            instances[0].Material.ShaderParameters["playerPosition"].Should().Equal(3f, 0f, 4f);
         }
         finally
         {
             ProjectFiles.ProjectRoot = previous;
             Directory.Delete(root, recursive: true);
+            Graphics.ClearPending();
         }
     }
 
     [Fact]
-    public void Grass_KeepsEachTuftsRootInTheSecondUvSetAndItsHeightInTheFirst()
+    public void Grass_BuildsOneTuftMeshWithAPlacementAndTintPerTuft()
     {
-        IReadOnlyList<Mesh> patches = LootopiaGrass.Build(7, spot => spot.X > 0f);
-        List<Vertex> vertices = [.. patches.SelectMany(patch => patch.Vertices)];
+        (Mesh tuft, Matrix4x4[] placements, Vector4[] tints) = LootopiaGrass.Build(7, spot => spot.X > 0f);
 
-        vertices.Should().NotBeEmpty();
-        vertices.Should().OnlyContain(vertex => vertex.TexCoord1.X <= 0f, "nothing grows where it is blocked");
-        vertices.Should().OnlyContain(vertex => vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f);
-        // A tuft is five blades of five vertices, all carrying the one root.
-        vertices.Take(25).Select(vertex => vertex.TexCoord1).Distinct().Should().HaveCount(1);
-        LootopiaGrass.Build(7, spot => spot.X > 0f).SelectMany(patch => patch.Vertices).Count()
-            .Should().Be(vertices.Count, "the same seed grows the same meadow");
+        placements.Should().NotBeEmpty();
+        placements.Should().HaveCount(tints.Length);
+        placements.Should().OnlyContain(matrix => matrix.M41 > 0f, "nothing grows where it is blocked");
+        // One shared tuft: five blades of five vertices and three triangles each, height up the blade in UV0.y.
+        tuft.Vertices.Should().HaveCount(25);
+        tuft.Indices.Should().HaveCount(45);
+        tuft.Vertices.Should().OnlyContain(vertex => vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f);
+        LootopiaGrass.Build(7, spot => spot.X > 0f).Placements
+            .Should().HaveCount(placements.Length, "the same seed grows the same meadow");
     }
 
     [Fact]

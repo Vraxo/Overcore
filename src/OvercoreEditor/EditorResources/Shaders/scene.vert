@@ -43,6 +43,9 @@ struct Vertex
     vec2 uv;
     vec2 uv2;
     vec4 color;
+    // The translation column of the per-instance matrix, in instanced pipelines: where this vertex's instance
+    // stands in the world. Zero in every other pipeline (and in the shadow pass, which never instances).
+    vec3 instanceOrigin;
 };
 
 #ifdef OVERCORE_VERTEX
@@ -52,7 +55,11 @@ void vertex(inout Vertex v);
 void main()
 {
 #ifdef OVERCORE_VERTEX
-    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor);
+#ifdef OVERCORE_INSTANCED
+    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor, iInstanceColumn3.xyz);
+#else
+    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor, vec3(0.0));
+#endif
     vertex(v);
     // From here on the attribute names mean the vertex as vertex() left it.
 #define aPosition v.position

@@ -90,6 +90,9 @@ internal class OpenGLSceneRenderer : IDisposable
     /// <summary>The same two programs with a material's custom shader compiled into them.</summary>
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticVariants;
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _skinnedVariants;
+
+    /// <summary>The instanced twin's custom-shader variants, for script instances (§8 increment 6).</summary>
+    internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticInstancedVariants;
     internal readonly int _whiteTexture;
     internal OpenGLSceneFrame? _frame;
     internal long _frameNumber;
@@ -114,6 +117,7 @@ internal class OpenGLSceneRenderer : IDisposable
         _tiledLightTexture = new OpenGLTiledLightTexture(TiledLightTextureUnit);
         _staticVariants = new(source => new OpenGLSceneVariant(_static.Variant(source), source), errorFallback: true);
         _skinnedVariants = new(source => new OpenGLSceneVariant(_skinned.Variant(source), source), errorFallback: true);
+        _staticInstancedVariants = new(source => new OpenGLSceneVariant(_staticInstanced.Variant(source, instanced: true), source), errorFallback: true);
         _whiteTexture = OpenGLCustomUniforms.CreateWhiteTexture();
 
         MeshData = new OpenGLSceneRendererMeshData(this);
@@ -227,6 +231,7 @@ internal class OpenGLSceneRenderer : IDisposable
         _prepassSkinned?.Program.Dispose();
         _staticVariants.Dispose();
         _skinnedVariants.Dispose();
+        _staticInstancedVariants.Dispose();
         GL.DeleteTexture(_whiteTexture);
         _localShadowMatrixTexture.Dispose();
         _tiledLightTexture.Dispose();

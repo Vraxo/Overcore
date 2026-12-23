@@ -19,10 +19,12 @@ namespace Overcore.Core;
 /// </para>
 /// <para>
 /// Only the mesh's first submesh is drawn, with the material supplied here — a mesh needing per-submesh
-/// materials belongs on a <see cref="MeshRenderer"/>. The material draws through the standard instanced
-/// program: a custom shader is not honoured (its vertex bending needs the object-space path), and
-/// transparent (<see cref="MaterialAlphaMode.Blend"/>) materials are refused with a one-time warning —
-/// script instances submit on the opaque path only.
+/// materials belongs on a <see cref="MeshRenderer"/>. The material draws through the instanced program: on
+/// OpenGL a custom shader is honoured through its instanced variant, whose <c>vertex()</c> runs per
+/// instance with <c>v.instanceOrigin</c> set from the instance matrix's translation (the Veldrid backend
+/// ignores custom shaders everywhere, script instances included). Transparent
+/// (<see cref="MaterialAlphaMode.Blend"/>) materials are refused with a one-time warning — script instances
+/// submit on the opaque path only.
 /// </para>
 /// </remarks>
 public static class Graphics

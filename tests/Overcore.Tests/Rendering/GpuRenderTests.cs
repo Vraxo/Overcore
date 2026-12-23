@@ -88,18 +88,22 @@ public class GpuRenderTests
         session.Write("glow.glsl", Glow);
         session.Write("broken.glsl", "void surface(inout Surface s) { s.albedo = nothing; }");
         session.Write("splat.glsl", Splat);
-        session.Write("Shaders/grass.glsl", File.ReadAllText(RepositoryFile(
-            "src", "Overcore", "Resources", "ProjectTemplates", "lootopia", "Shaders", "grass.glsl")));
+        string grassCode = File.ReadAllText(RepositoryFile(
+            "src", "Overcore", "Resources", "ProjectTemplates", "lootopia", "Shaders", "grass.glsl"));
+        session.Write("Shaders/grass.glsl", grassCode);
 
-        // Every pipeline, the skinned ones included, which nothing below draws.
+        // Every pipeline, the skinned ones included, which nothing below draws — and the instanced twin,
+        // through which script instances (the meadow below) draw.
         using (OpenGLSceneProgram skinned = new("Shaders/skin.vert", "Shaders/skin.frag", "skinning"))
         using (OpenGLSceneProgram plain = new("Shaders/scene.vert", "Shaders/scene.frag", "scene"))
+        using (OpenGLSceneProgram plainInstanced = OpenGLSceneProgram.CreateInstanced("Shaders/scene.vert", "Shaders/scene.frag"))
         {
-            foreach (string code in new[] { CustomShaderSource.Template, Paint, Lift, Glow, Splat })
+            foreach (string code in new[] { CustomShaderSource.Template, Paint, Lift, Glow, Splat, grassCode })
             {
                 CustomShaderSource source = CustomShaderSource.Parse(code);
                 using OpenGLSceneProgram skinnedVariant = skinned.Variant(source);
                 using OpenGLSceneProgram plainVariant = plain.Variant(source);
+                using OpenGLSceneProgram instancedVariant = plainInstanced.Variant(source, instanced: true);
                 Depth("shadow.vert", source);
                 Depth("shadow_skinned.vert", source);
             }
@@ -168,13 +172,14 @@ public class GpuRenderTests
         terrain.AppendRenderObjects(scene);
         Material grass = new(null, "White") { ShaderName = "Shaders/grass.glsl", DoubleSided = true };
         grass.SetShaderParameter("playerPosition", new Vector3(-3f, 0f, 2f));
-        foreach (Mesh patch in LootopiaGrass.Build(4173, spot => spot.X > -1f || spot.X < -8f || MathF.Abs(spot.Z) > 8f))
-        {
-            scene.Add(Actor(patch, grass, Vector3.Zero, ShadowCastingMode.Off));
-        }
+        (Mesh tuft, Matrix4x4[] placements, Vector4[] tints) =
+            LootopiaGrass.Build(4173, spot => spot.X > -1f || spot.X < -8f || MathF.Abs(spot.Z) > 8f);
 
         GameObject above = View(new Vector3(0f, 9f, 13f), pitchDegrees: -34f);
+        // Script instances are consumed by the frame that draws them, so queue the meadow before each render.
+        Graphics.DrawMeshInstanced(tuft, grass, placements, tints);
         session.Render(above, scene);
+        Graphics.DrawMeshInstanced(tuft, grass, placements, tints);
         Frame meadow = session.Render(above, scene);
         GameObject.DestroyImmediate(land);
 

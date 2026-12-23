@@ -36,10 +36,16 @@ Runs once per vertex, in object space, before the model matrix. For a skinned me
 | `v.uv` | `vec2` | UV0, before the material's tiling and offset |
 | `v.uv2` | `vec2` | UV1 |
 | `v.color` | `vec4` | Vertex colour |
+| `v.instanceOrigin` | `vec3` | Where the instance stands, in an instanced draw (`Graphics.DrawMeshInstanced`): the instance matrix's translation. Zero in every other draw, and in the shadow pass, which never instances. |
 
 The shadow pass runs `vertex()` too, so shadows move with what casts them. It has `model`, `uTime` and
 `uCameraPosition`, but no `view` or `projection`: a `vertex()` that reads those compiles for the screen and not for
 shadows.
+
+Script instances (`Graphics.DrawMeshInstanced`) run `vertex()` per instance with `v.instanceOrigin` set, so a
+bend that needs each instance's root — wind over a meadow, parting around a player — reads it there instead of
+packing roots into a UV set, as Lootopia's grass once did. Offsets written into `v.position` are in the
+instance's local frame, before its matrix; an instance placed with a turn turns them too.
 
 ## `void surface(inout Surface s)`
 
