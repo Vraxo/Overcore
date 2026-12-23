@@ -169,9 +169,14 @@ public partial class VeldridRenderer : IRenderer
         // The §4.5 source chain, as locals the handlers rewire: bloom extracts from the GTAO output when
         // it ran, composite samples the DOF output when it ran — the graph's rewiring, mirrored here
         // because handlers own the concrete framebuffers.
-        TextureView bloomSourceView = _graphicsManager.FinalColorView;
-        TextureView compositeSourceView = _graphicsManager.FinalColorView;
+        // Null until a handler resolves it: the pooled GTAO/DOF outputs when they ran, else the
+        // imported resolved HDR (increment 4 adoption resolves these from graph handles).
+        TextureView? bloomSourceView = null;
+        TextureView? compositeSourceView = null;
         bool prepassDrawn = false;
+        // Increment 4 adoption (prepass/GTAO/DOF): frameGraph is assigned after registration below
+        // and read only during Execute, when handlers resolve pooled handles from it.
+        FrameGraphResult? frameGraph = null;
 
         // The frame as a graph (docs/render-pipeline.md §1/§4.1), the same description the OpenGL backend
         // executes: handlers close over this frame's locals and call the same sub-renderers in the same
@@ -185,7 +190,9 @@ public partial class VeldridRenderer : IRenderer
         });
         _graphExecutor.Register<PrepassPassData>((pass, frame) =>
         {
-            cl.SetFramebuffer(_graphicsManager.PrepassFramebuffer);
+            // Adopted (increment 4): the pooled prepass target (same attachment signature as the
+            // manager's prepass framebuffer, so its pipelines bind unchanged).
+            cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.PrepassDepthNormal!.Value));
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
             cl.ClearColorTarget(0, new RgbaFloat(0.5f, 0.5f, 0.5f, 1f));
             cl.ClearDepthStencil(1f, 0);
@@ -220,35 +227,56 @@ public partial class VeldridRenderer : IRenderer
         {
             if (prepassDrawn)
             {
-                cl.SetFramebuffer(_graphicsManager.GtaoFramebuffer);
+                // Adopted (increment 4): pooled GTAO target and prepass views; the colour source is
+                // the imported resolved HDR. Pooled views are non-null here (the prepass wrote them).
+                RenderTargetHandle gtao = frameGraph!.GtaoOut!.Value;
+                RenderTargetHandle prepass = frameGraph.PrepassDepthNormal!.Value;
+                cl.SetFramebuffer(_graphExecutor.GetFramebuffer(gtao));
                 cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-                _gtaoRenderer.Render(cl, _graphicsManager.FinalColorView, _graphicsManager.PrepassNormalView, _graphicsManager.PrepassDepthView, view, projection, frame.Uber.AmbientOcclusion);
-                bloomSourceView = _graphicsManager.GtaoColorView;
+                _gtaoRenderer.Render(cl,
+                    _graphExecutor.GetColorView(frameGraph.SceneHdr)!,
+                    _graphExecutor.GetColorView(prepass)!,
+                    _graphExecutor.GetDepthView(prepass)!,
+                    view, projection, frame.Uber.AmbientOcclusion);
+                bloomSourceView = _graphExecutor.GetColorView(gtao);
             }
         });
         _graphExecutor.Register<BloomPassData>((pass, frame) =>
         {
+            bloomSourceView ??= _graphExecutor.GetColorView(frameGraph!.SceneHdr);
             var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
             cl.SetViewport(0, bloomViewport);
             cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
-            _bloomRenderer.RenderBrightPass(cl, bloomSourceView, frame.Uber.BloomThreshold);
+            _bloomRenderer.RenderBrightPass(cl, bloomSourceView!, frame.Uber.BloomThreshold);
             _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
         });
         _graphExecutor.Register<DofPassData>((pass, frame) =>
         {
             if (prepassDrawn)
             {
-                cl.SetFramebuffer(_graphicsManager.DofFramebuffer);
+                // Adopted (increment 4): pooled DOF target over the chain head (the bloom handler
+                // above guarantees bloomSourceView is set by now); composite samples this next.
+                RenderTargetHandle dof = frameGraph!.DofOut!.Value;
+                RenderTargetHandle prepass = frameGraph.PrepassDepthNormal!.Value;
+                cl.SetFramebuffer(_graphExecutor.GetFramebuffer(dof));
                 cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-                _dofRenderer.Render(cl, bloomSourceView, _graphicsManager.PrepassDepthView, projection, frame.Uber.FocusDistance, frame.Uber.Aperture);
-                compositeSourceView = _graphicsManager.DofColorView;
+                _dofRenderer.Render(cl,
+                    (bloomSourceView ?? _graphExecutor.GetColorView(frameGraph.SceneHdr))!,
+                    _graphExecutor.GetDepthView(prepass)!,
+                    projection, frame.Uber.FocusDistance, frame.Uber.Aperture);
+                compositeSourceView = _graphExecutor.GetColorView(dof);
             }
         });
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
             cl.SetFramebuffer(_graphicsManager.SwapchainFramebuffer);
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-            _finalPassRenderer.Render(cl, _graphicsManager.FinalColorView, frame.Uber, lutView);
+            // The composite samples the chain head: DOF output when it ran, else GTAO's, else the
+            // resolved HDR. (This read _graphicsManager.FinalColorView unconditionally until
+            // adoption, so the DOF output never reached the screen on this backend.)
+            _finalPassRenderer.Render(cl,
+                (compositeSourceView ?? bloomSourceView ?? _graphExecutor.GetColorView(frameGraph!.SceneHdr))!,
+                frame.Uber, lutView);
             _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView, lutView);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
@@ -256,7 +284,7 @@ public partial class VeldridRenderer : IRenderer
             _uiRenderer.Render(cl, sceneObjects, (int)windowWidth, (int)windowHeight);
         });
 
-        FrameGraphResult frameGraph = FrameGraph.Build(new FrameGraphOptions
+        frameGraph = FrameGraph.Build(new FrameGraphOptions
         {
             Width = (int)windowWidth,
             Height = (int)windowHeight,
@@ -270,6 +298,11 @@ public partial class VeldridRenderer : IRenderer
             EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _graphicsManager.SwapchainFramebuffer);
+        // Increment 4 adoption (first pass family): the MSAA/resolved pair stays manager-owned and
+        // is imported, so handlers resolve one view identity for SceneHdr; the prepass/GTAO/DOF
+        // targets are the executor pool's from here on. The pair itself adopts with the scene pass.
+        _graphExecutor.SetImportedTarget(frameGraph.SceneHdrMsaa, _graphicsManager.MsaaFramebuffer);
+        _graphExecutor.SetImportedTarget(frameGraph.SceneHdr, _graphicsManager.FinalFramebuffer, _graphicsManager.FinalColorView);
         var context = new FrameContext
         {
             Width = (int)windowWidth,

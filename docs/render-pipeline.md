@@ -34,8 +34,10 @@
 > Increment 6 is in: the `RenderTexture` asset (`Rendering/RenderTexture.cs`, a `ScriptableObject` in the
 > catalog) named by `Camera.TargetTexture`, rendered graph-less by extra cameras before the main pass on both
 > backends, and `Graphics.DrawMeshInstanced` script instances grouped into the list's `ScriptRuns` — see §4.6's
-> implementation note. Increment 7's CPU occlusion core is in (see §4.7's implementation note); its streaming half and
-> increment 4's remaining step (handlers adopting pooled targets from their current owners) are not built. This code was written without a compiler
+> implementation note. Increment 7's CPU occlusion core is in (see §4.7's implementation note); its streaming half is not built, and
+> increment 4's pooled-target adoption has begun (the prepass/GTAO/DOF targets are the executors' pooled
+> framebuffers on both backends, with the scene HDR pair imported from their current owners; bloom and the
+> scene pass adopting theirs are the remaining steps). This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests` and `OcclusionGridTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after

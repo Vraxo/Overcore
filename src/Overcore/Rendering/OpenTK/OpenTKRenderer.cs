@@ -196,10 +196,27 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 eyePosition);
         });
         bool prepassDrawn = false;
+        // Increment 4 adoption (prepass/GTAO/DOF): handles resolved from the pooled targets as the
+        // handlers run; frameGraph is assigned after registration below and read only during Execute.
+        FrameGraphResult? frameGraph = null;
+        int prepassNormalTexture = 0;
+        int prepassDepthTexture = 0;
+        int sceneSourceTexture = 0;
+        int compositeSourceTexture = 0;
         _graphExecutor.Register<PrepassPassData>((pass, frame) =>
         {
-            _postProcessor.BeginPrepass();
+            // Adopted (increment 4): the prepass target is the executor pool's. Same clear the
+            // post-processor's BeginPrepass did — mid-grey colour (the encoded zero normal GTAO reads
+            // as "no surface") and far depth.
+            RenderTargetHandle prepass = frameGraph!.PrepassDepthNormal!.Value;
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _graphExecutor.GetFramebuffer(prepass));
+            GL.Viewport(0, 0, _viewportSize.X, _viewportSize.Y);
+            GL.ClearColor(0.5f, 0.5f, 0.5f, 1.0f);
+            GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+            GL.Enable(EnableCap.DepthTest);
             prepassDrawn = _sceneRenderer.RenderPrepass(sceneObjects, view, projection, culler, occlusionGrid);
+            prepassNormalTexture = _graphExecutor.GetColorTexture(prepass);
+            prepassDepthTexture = _graphExecutor.GetDepthTexture(prepass);
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
@@ -233,20 +250,47 @@ public class OpenTKRenderer : IRenderer, IDisposable
         {
             if (prepassDrawn)
             {
-                _postProcessor.ApplyGtao(frame.Uber.AmbientOcclusion, view, projection);
+                // Adopted (increment 4): pooled GTAO target; source is the imported resolved HDR.
+                RenderTargetHandle gtao = frameGraph!.GtaoOut!.Value;
+                sceneSourceTexture = _graphExecutor.GetColorTexture(frameGraph.SceneHdr);
+                _postProcessor.ApplyGtao(
+                    _graphExecutor.GetFramebuffer(gtao),
+                    sceneSourceTexture, prepassNormalTexture, prepassDepthTexture,
+                    frame.Uber.AmbientOcclusion, view, projection);
+                // Bloom extracts from the GTAO output now (the graph's rewiring, mirrored here).
+                sceneSourceTexture = _graphExecutor.GetColorTexture(gtao);
             }
         });
-        _graphExecutor.Register<BloomPassData>((pass, frame) => _postProcessor.RenderBloom());
+        _graphExecutor.Register<BloomPassData>((pass, frame) =>
+        {
+            if (sceneSourceTexture == 0)
+            {
+                sceneSourceTexture = _graphExecutor.GetColorTexture(frameGraph!.SceneHdr);
+            }
+
+            _postProcessor.RenderBloom(sceneSourceTexture);
+        });
         _graphExecutor.Register<DofPassData>((pass, frame) =>
         {
             if (prepassDrawn)
             {
-                _postProcessor.ApplyDof(frame.Uber.FocusDistance, frame.Uber.Aperture, projection);
+                // Adopted (increment 4): pooled DOF target over the chain head (GTAO output when it
+                // ran — the bloom handler above guarantees sceneSourceTexture is set by now — else
+                // the resolved HDR); the composite samples this output next.
+                RenderTargetHandle dof = frameGraph!.DofOut!.Value;
+                int dofSource = sceneSourceTexture != 0 ? sceneSourceTexture : _graphExecutor.GetColorTexture(frameGraph.SceneHdr);
+                _postProcessor.ApplyDof(
+                    _graphExecutor.GetFramebuffer(dof), dofSource, prepassDepthTexture,
+                    frame.Uber.FocusDistance, frame.Uber.Aperture, projection);
+                compositeSourceTexture = _graphExecutor.GetColorTexture(dof);
             }
         });
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
-            _postProcessor.Composite(frame.Uber);
+            int compositeSource = compositeSourceTexture != 0 ? compositeSourceTexture
+                : sceneSourceTexture != 0 ? sceneSourceTexture
+                : _graphExecutor.GetColorTexture(frameGraph!.SceneHdr);
+            _postProcessor.Composite(frame.Uber, compositeSource);
             GL.Disable(EnableCap.FramebufferSrgb);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
@@ -257,7 +301,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         });
         _graphExecutor.Register<PresentPassData>((pass, frame) => _postProcessor.BlitToScreen());
 
-        FrameGraphResult frameGraph = FrameGraph.Build(new FrameGraphOptions
+        frameGraph = FrameGraph.Build(new FrameGraphOptions
         {
             Width = _viewportSize.X,
             Height = _viewportSize.Y,
@@ -271,6 +315,11 @@ public class OpenTKRenderer : IRenderer, IDisposable
             EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _postProcessor.CompositeFramebuffer);
+        // Increment 4 adoption (first pass family): the scene HDR pair stays post-processor-owned and
+        // is imported, so handlers resolve one texture identity for SceneHdr; the prepass/GTAO/DOF
+        // targets are the executor pool's from here on. The pair itself adopts when the scene pass does.
+        _graphExecutor.SetImportedTarget(frameGraph.SceneHdrMsaa, _postProcessor.MsaaFramebufferHandle);
+        _graphExecutor.SetImportedTarget(frameGraph.SceneHdr, _postProcessor.ResolvedFramebufferHandle, _postProcessor.ResolvedColorTexture);
         var context = new FrameContext
         {
             Width = _viewportSize.X,
