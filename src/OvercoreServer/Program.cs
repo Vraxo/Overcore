@@ -83,8 +83,7 @@ static int Run(ServerArguments options)
     FixedTickClock clock = new(options.TickRate);
     Stopwatch elapsed = Stopwatch.StartNew();
     double previous = 0;
-    double worstMs = 0;
-    double totalMs = 0;
+    TickTimes times = new();
     uint reportEvery = (uint)options.TickRate * 5;
 
     while (!Volatile.Read(ref stop) && (options.Ticks == 0 || simulation.Tick < options.Ticks))
@@ -110,7 +109,7 @@ static int Run(ServerArguments options)
             }
 
             server?.Receive(elapsed.Elapsed.TotalSeconds);
-            long started = Stopwatch.GetTimestamp();
+            times.Begin();
             if (server is null)
             {
                 simulation.Step();
@@ -120,9 +119,7 @@ static int Run(ServerArguments options)
                 server.Step();
             }
 
-            double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            totalMs += ms;
-            worstMs = Math.Max(worstMs, ms);
+            times.End(simulation.Tick);
 
             if (simulation.Tick % reportEvery == 0)
             {
@@ -136,7 +133,7 @@ static int Run(ServerArguments options)
 
     void Report() => Console.WriteLine(
         $"tick {simulation.Tick}  players {simulation.PlayerIds.Count}  clients {server?.ClientCount ?? 0}  " +
-        $"tick time avg {totalMs / Math.Max(1u, simulation.Tick):F3} ms, worst {worstMs:F3} ms  " +
+        $"{times}  " +
         $"dropped {clock.DroppedTicks}  state {simulation.HashState():X16}" +
         (server is { SnapshotsSent: > 0 }
             ? $"  snapshot avg {server.SnapshotBytesSent / server.SnapshotsSent} bytes"
