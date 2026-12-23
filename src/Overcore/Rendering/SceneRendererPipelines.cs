@@ -16,8 +16,15 @@ internal sealed class SceneRendererPipelines
     private readonly SceneRenderer _renderer;
     internal SceneRendererPipelines(SceneRenderer renderer) { _renderer = renderer; }
 
+    /// <summary>The current target's size in pixels, retained for the Forward+ tile grid (see
+    /// <see cref="SetFramebuffer"/>); 1×1 until the first target is set.</summary>
+    internal uint FramebufferWidth { get; private set; } = 1;
+    internal uint FramebufferHeight { get; private set; } = 1;
+
     public void SetFramebuffer(Framebuffer framebuffer)
     {
+        FramebufferWidth = Math.Max(1u, framebuffer.Width);
+        FramebufferHeight = Math.Max(1u, framebuffer.Height);
         _renderer._pipeline?.Dispose();
         _renderer._doubleSidedPipeline?.Dispose();
         _renderer._transparentPipeline?.Dispose();
@@ -28,6 +35,8 @@ internal sealed class SceneRendererPipelines
         _renderer._skinnedTransparentDoubleSidedPipeline?.Dispose();
         _renderer._outlinePipeline?.Dispose();
         _renderer._skinnedOutlinePipeline?.Dispose();
+        _renderer._instancedPipeline?.Dispose();
+        _renderer._instancedDoubleSidedPipeline?.Dispose();
 
         ResourceFactory factory = _renderer._graphicsDevice.ResourceFactory;
 
@@ -89,6 +98,25 @@ internal sealed class SceneRendererPipelines
             transparentDepthStencilState, transparentBlend, FaceCullMode.Back));
         _renderer._transparentDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
             transparentDepthStencilState, transparentBlend, FaceCullMode.None));
+        // The instanced twins: the opaque states over the static fragment stage, with the per-vertex layout and
+        // the per-instance layout side by side. Transparent instancing is not built in this increment — the
+        // render list never marks a blended run instanced, so no pipeline exists for it to need.
+        GraphicsPipelineDescription MakeInstancedPipeline(FaceCullMode cullMode) => new()
+        {
+            BlendState = BlendStateDescription.SingleOverrideBlend,
+            DepthStencilState = mainDepthStencilState,
+            RasterizerState = new RasterizerStateDescription(cullMode, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ResourceLayouts = new[] { _renderer._mvpLayout, _renderer.TextureLayout, _renderer.MaterialLayout, _renderer._environmentLayout, _renderer._shadowLayout },
+            ShaderSet = new ShaderSetDescription(
+                new[] { _renderer._vertexLayout, _renderer._instanceLayout },
+                new[] { _renderer._instancedVertexShader, _renderer._fragmentShader }),
+            Outputs = framebuffer.OutputDescription
+        };
+
+        _renderer._instancedPipeline = factory.CreateGraphicsPipeline(MakeInstancedPipeline(FaceCullMode.Back));
+        _renderer._instancedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeInstancedPipeline(FaceCullMode.None));
+
         _renderer._skinnedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
             mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.Back, skinned: true));
         _renderer._skinnedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
@@ -134,5 +162,60 @@ internal sealed class SceneRendererPipelines
             ShaderSet = new ShaderSetDescription(new[] { _renderer._vertexLayout }, new[] { _renderer._skinnedOutlineVertexShader, _renderer._skinnedOutlineFragmentShader }),
             Outputs = framebuffer.OutputDescription
         });
+    }
+
+    /// <summary>
+    /// The §4.4 prepass pipelines against the depth+normal target: the scene vertex stages (static,
+    /// instanced, skinning) over the prepass fragment stage, which writes only the world normal — depth
+    /// comes from the attachment. Opaque states only; transparent geometry never enters the prepass.
+    /// </summary>
+    public void SetPrepassFramebuffer(Framebuffer framebuffer)
+    {
+        _renderer._prepassPipeline?.Dispose();
+        _renderer._prepassDoubleSidedPipeline?.Dispose();
+        _renderer._prepassInstancedPipeline?.Dispose();
+        _renderer._prepassInstancedDoubleSidedPipeline?.Dispose();
+        _renderer._prepassSkinnedPipeline?.Dispose();
+        _renderer._prepassSkinnedDoubleSidedPipeline?.Dispose();
+
+        ResourceFactory factory = _renderer._graphicsDevice.ResourceFactory;
+        var depthState = new DepthStencilStateDescription(
+            depthTestEnabled: true,
+            depthWriteEnabled: true,
+            comparisonKind: ComparisonKind.LessEqual,
+            stencilTestEnabled: false,
+            stencilFront: new StencilBehaviorDescription(StencilOperation.Keep, StencilOperation.Keep, StencilOperation.Keep, ComparisonKind.Always),
+            stencilBack: new StencilBehaviorDescription(StencilOperation.Keep, StencilOperation.Keep, StencilOperation.Keep, ComparisonKind.Always),
+            stencilReadMask: 0,
+            stencilWriteMask: 0,
+            stencilReference: 0);
+
+        GraphicsPipelineDescription MakePrepassPipeline(FaceCullMode cullMode, bool skinned = false, bool instanced = false) => new()
+        {
+            BlendState = BlendStateDescription.SingleOverrideBlend,
+            DepthStencilState = depthState,
+            RasterizerState = new RasterizerStateDescription(cullMode, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
+            PrimitiveTopology = PrimitiveTopology.TriangleList,
+            ResourceLayouts = skinned
+                ? new[] { _renderer._mvpLayout, _renderer._boneLayout }
+                : new[] { _renderer._mvpLayout },
+            ShaderSet = new ShaderSetDescription(
+                instanced
+                    ? new[] { _renderer._vertexLayout, _renderer._instanceLayout }
+                    : new[] { _renderer._vertexLayout },
+                skinned
+                    ? new[] { _renderer._skinnedVertexShader, _renderer._prepassFragmentShader }
+                    : instanced
+                        ? new[] { _renderer._instancedVertexShader, _renderer._prepassFragmentShader }
+                        : new[] { _renderer._vertexShader, _renderer._prepassFragmentShader }),
+            Outputs = framebuffer.OutputDescription
+        };
+
+        _renderer._prepassPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.Back));
+        _renderer._prepassDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.None));
+        _renderer._prepassInstancedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.Back, instanced: true));
+        _renderer._prepassInstancedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.None, instanced: true));
+        _renderer._prepassSkinnedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.Back, skinned: true));
+        _renderer._prepassSkinnedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.None, skinned: true));
     }
 }

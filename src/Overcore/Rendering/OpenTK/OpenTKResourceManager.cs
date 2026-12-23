@@ -63,7 +63,7 @@ public class OpenTKResourceManager : ResourceManagerBase
         GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
         SetTextureParameters(TextureTarget.Texture2D);
 
-        var newTexture = new OpenTKTexture(handle);
+        var newTexture = new OpenTKTexture(handle, width: imageData.Value.Width, height: imageData.Value.Height);
         cache.Add(name, newTexture);
         return newTexture;
     }
@@ -88,7 +88,7 @@ public class OpenTKResourceManager : ResourceManagerBase
         GL.GenerateMipmap(GenerateMipmapTarget.Texture2D);
         SetTextureParameters(TextureTarget.Texture2D);
 
-        ITexture texture = new OpenTKTexture(handle);
+        ITexture texture = new OpenTKTexture(handle, width: imageData.Value.Width, height: imageData.Value.Height);
         _embeddedTextures.Add(key, texture);
         return texture;
     }

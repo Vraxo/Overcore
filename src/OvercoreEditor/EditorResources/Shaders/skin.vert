@@ -40,6 +40,9 @@ struct Vertex
     vec2 uv;
     vec2 uv2;
     vec4 color;
+    // The translation column of the per-instance matrix, in instanced pipelines: where this vertex's instance
+    // stands in the world. Zero in every other pipeline (and in the shadow pass, which never instances).
+    vec3 instanceOrigin;
 };
 
 #ifdef OVERCORE_VERTEX
@@ -92,7 +95,7 @@ void main()
 #ifdef OVERCORE_VERTEX
     // vertex() sees the posed vertex, so it moves a character the way it moves anything else. From here on the
     // names below mean what it left.
-    Vertex v = Vertex(skinnedPosition, skinnedNormal, aTexCoord, aTexCoord1, aColor);
+    Vertex v = Vertex(skinnedPosition, skinnedNormal, aTexCoord, aTexCoord1, aColor, vec3(0.0));
     vertex(v);
     skinnedPosition = v.position;
     skinnedNormal = v.normal;

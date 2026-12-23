@@ -49,8 +49,14 @@ public sealed class ViewCuller
     /// clip plane.</summary>
     public float FallbackDistance { get; }
 
+    /// <summary>Tangent of half the camera's vertical field of view — what turns a world radius at a depth into a
+    /// fraction of screen height, the screen-height question LOD selection asks (docs/render-pipeline.md §4.7).
+    /// Zero when the culler has no camera (<see cref="Everything"/>, <see cref="FromLayers"/>): screen height then
+    /// has no answer, and callers treat that as "finest detail", never as "coarsest".</summary>
+    public float TanHalfVerticalFov { get; }
+
     private ViewCuller(Frustum? frustum, LayerCullDistances layers, Vector3 eye, Vector3 forward, Vector3 up,
-        float fallbackDistance)
+        float fallbackDistance, float tanHalfVerticalFov)
     {
         Frustum = frustum;
         Layers = layers;
@@ -58,11 +64,12 @@ public sealed class ViewCuller
         Forward = forward;
         Up = up;
         FallbackDistance = fallbackDistance;
+        TanHalfVerticalFov = tanHalfVerticalFov;
     }
 
     /// <summary>A culler that rejects nothing: what a renderer without a camera draws with.</summary>
     public static ViewCuller Everything { get; } =
-        new(null, LayerCullDistances.Everything, Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY, float.PositiveInfinity);
+        new(null, LayerCullDistances.Everything, Vector3.Zero, -Vector3.UnitZ, Vector3.UnitY, float.PositiveInfinity, 0f);
 
     /// <summary>The culler a camera describes at a viewport's aspect ratio: its frustum, its mask and its
     /// per-layer distances, with its own far plane as the fallback distance.</summary>
@@ -80,7 +87,8 @@ public sealed class ViewCuller
             frustum.Eye,
             frustum.Forward,
             frustum.Up,
-            camera.FarClipPlane);
+            camera.FarClipPlane,
+            MathF.Tan(camera.FieldOfViewRadians * 0.5f));
     }
 
     /// <summary>A culler with no frustum but a camera's layer policy — the case a renderer test wants to exercise
@@ -96,7 +104,7 @@ public sealed class ViewCuller
         float length = forward.Length();
         Vector3 normalized = length < 1e-6f ? -Vector3.UnitZ : forward / length;
 
-        return new ViewCuller(null, layers, eye, normalized, Vector3.UnitY, fallbackDistance);
+        return new ViewCuller(null, layers, eye, normalized, Vector3.UnitY, fallbackDistance, 0f);
     }
 
     /// <summary>

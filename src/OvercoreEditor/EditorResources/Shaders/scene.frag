@@ -1,6 +1,4 @@
 #version 330 core
-#define MAX_POINT_LIGHTS 4
-#define MAX_SPOT_LIGHTS 4
 
 in vec4 fsin_Color;
 in vec2 fsin_TexCoord;
@@ -22,23 +20,6 @@ struct DirLight {
     vec3 color;
     float intensity;
     float ambientStrength;
-};
-
-struct PointLight {
-    vec3 position;
-    vec3 color;
-    float intensity;
-    float range;
-};
-
-struct SpotLight {
-    vec3 position;
-    vec3 direction;
-    vec3 color;
-    float intensity;
-    float range;
-    float innerCutOff;
-    float outerCutOff;
 };
 
 out vec4 FragColor;
@@ -89,10 +70,10 @@ uniform float uShadowBlendBand;
 uniform vec4 uShadowTexelSize;
 uniform int uReceiveShadows;
 uniform vec3 uCameraForward;
-uniform sampler2DArray uLocalShadowMap;
+uniform sampler2D uLocalShadowMap;
 uniform sampler2D uLocalShadowMatrices;
-uniform vec4 uLocalShadowInfo[4];
-uniform vec4 uLocalShadowParameters[4];
+uniform vec4 uLocalShadowInfo[16];
+uniform vec4 uLocalShadowParameters[16];
 uniform vec4 uLocalShadowMeta;
 
 
@@ -190,11 +171,20 @@ uniform int uDoubleSided;
 uniform DirLight uDirLight;
 uniform bool uHasDirLight;
 
-uniform PointLight uPointLights[MAX_POINT_LIGHTS];
-uniform int uNumPointLights;
+// Forward+ locals (docs/render-pipeline.md §4.3): one packed texture holds the light table, a per-tile
+// (offset, count) table and the flattened tile lists; uTiledLights is (tile cols, tile rows, table texels).
+// The fetch width is OpenGLTiledLightTexture.Width's — the two must agree. The sampler is declared only where
+// a seventeenth texture unit exists (this stage already uses sixteen); OpenGLSceneProgram defines
+// OVERCORE_TILED_LIGHTS on those drivers and the tile loop below compiles out elsewhere.
+#ifdef OVERCORE_TILED_LIGHTS
+uniform sampler2D uTiledLightTexture;
+uniform vec4 uTiledLights;
 
-uniform SpotLight uSpotLights[MAX_SPOT_LIGHTS];
-uniform int uNumSpotLights;
+vec4 TiledTexel(int index)
+{
+    return texelFetch(uTiledLightTexture, ivec2(index % 2048, index / 2048), 0);
+}
+#endif
 
 
 // How much of the directional light reaches this fragment: 1 is fully lit, 0 is fully shadowed.
@@ -281,6 +271,12 @@ mat4 LocalShadowMatrix(int index)
         texelFetch(uLocalShadowMatrices, ivec2(texel + 2, 0), 0),
         texelFetch(uLocalShadowMatrices, ivec2(texel + 3, 0), 0));
 }
+vec4 LocalShadowRect(int slot)
+{
+    // The face's atlas tile (minU, minV, sizeU, sizeV), one texel per slot after the matrices in the same data
+    // texture; uLocalShadowMeta.z is where the rect row starts.
+    return texelFetch(uLocalShadowMatrices, ivec2(int(uLocalShadowMeta.z + 0.5) + slot, 0), 0);
+}
 
 float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                         vec3 lightPosition, float lightRange, float ndotl)
@@ -295,7 +291,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             continue;
 
         vec4 parameters = uLocalShadowParameters[i];
-        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
+        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * info.w;
         int face = 0;
         if (type == 0)
         {
@@ -309,7 +305,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                 face = direction.z >= 0.0 ? 4 : 5;
         }
 
-        int layer = int(info.z + 0.5) + face;
+        int slot = int(info.z + 0.5) + face;
 
         // ShadowBias is a distance in world units, as it is for the sun. The light is the centre of each projection,
         // so a point moved that far towards it lands on the same texel, only nearer.
@@ -317,7 +313,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         vec3 toLight = lightPosition - offsetPosition;
         vec3 biasedPosition = offsetPosition
             + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
-        vec4 clip = LocalShadowMatrix(layer) * vec4(biasedPosition, 1.0);
+        vec4 clip = LocalShadowMatrix(slot) * vec4(biasedPosition, 1.0);
         if (clip.w <= 0.0)
             return 1.0;
         vec3 projected = clip.xyz / clip.w;
@@ -327,7 +323,12 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             projected.z < 0.0 || projected.z > 1.0 || storedDepth > 1.0)
             return 1.0;
 
-        vec3 coordinate = vec3(uv, float(layer));
+        // The face was rendered into a tile of the one atlas texture; its rect maps this light's 0..1 frustum
+        // coordinates onto the tile. PCF taps clamp into the rect, so a tap at the frustum's rim repeats the edge
+        // texel instead of reading the neighbouring tile.
+        vec4 rect = LocalShadowRect(slot);
+        vec2 atlasUv = rect.xy + uv * rect.zw;
+        vec2 halfTexel = vec2(uLocalShadowMeta.y) * 0.5;
         float visibility = 1.0;
         if (parameters.w > 0.5)
         {
@@ -339,7 +340,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             {
                 float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
                 float depth = texture(uLocalShadowMap,
-                    coordinate + vec3(vec2(x, y) * texel, 0.0)).r;
+                    clamp(atlasUv + vec2(x, y) * texel, rect.xy + halfTexel, rect.xy + rect.zw - halfTexel)).r;
                 sum += weight * step(storedDepth, depth);
                 total += weight;
             }
@@ -347,7 +348,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         }
         else
         {
-            visibility = step(storedDepth, texture(uLocalShadowMap, coordinate).r);
+            visibility = step(storedDepth, texture(uLocalShadowMap, atlasUv).r);
         }
         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
     }
@@ -705,39 +706,64 @@ void main()
         }
     }
 
-    for (int i = 0; i < uNumPointLights; i++)
+#ifdef OVERCORE_TILED_LIGHTS
+    // Forward+ tiled locals: this fragment's tile names the table slots it evaluates, replacing the fixed
+    // per-type uniform arrays (and their 4+4 cap). Table rows per light are
+    // [position+range, color+intensity, spotDirection+cosOuter, (cosInner, shadowSlot, type, spare)];
+    // a negative intensity is the bake-contribution flag this program has always read. Assignment is a
+    // superset test (range sphere against tile slice), so shading stays exact per fragment.
+    if (uTiledLights.x > 0.5)
     {
-        PointLight light = uPointLights[i];
-        if (mixedLightmap && light.intensity < 0.0)
-            continue;
-        vec3 delta = light.position - FragPos;
-        float distanceToLight = length(delta);
-        float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
-        float localShadow = LocalShadowFactor(0, i, FragPos, norm, light.position, light.range,
-                                              max(dot(norm, normalize(delta)), 0.0));
-        result += PbrLight(light.color, abs(light.intensity) * falloff, norm, viewDir,
-                           normalize(delta), albedo, metallic, roughness) * localShadow;
-    }
+        ivec2 tileCoord = ivec2(int(gl_FragCoord.x) / 16, int(gl_FragCoord.y) / 16);
+        tileCoord.x = min(tileCoord.x, int(uTiledLights.x) - 1);
+        tileCoord.y = min(tileCoord.y, int(uTiledLights.y) - 1);
+        // CPU tile row 0 is the top of the screen; gl_FragCoord counts up from the bottom.
+        int tileIndex = (int(uTiledLights.y) - 1 - tileCoord.y) * int(uTiledLights.x) + tileCoord.x;
+        vec4 tileEntry = TiledTexel(int(uTiledLights.z) + tileIndex);
+        int listStart = int(uTiledLights.z) + int(uTiledLights.x) * int(uTiledLights.y);
+        int tileOffset = int(tileEntry.x + 0.5);
+        int tileCount = int(tileEntry.y + 0.5);
 
-    for (int i = 0; i < uNumSpotLights; i++)
-    {
-        SpotLight light = uSpotLights[i];
-        if (mixedLightmap && light.intensity < 0.0)
-            continue;
-        vec3 delta = light.position - FragPos;
-        float distanceToLight = length(delta);
-        vec3 l = normalize(delta);
-        float theta = dot(l, normalize(-light.direction));
-        float cone = clamp((theta - light.outerCutOff)
-                         / max(light.innerCutOff - light.outerCutOff, 0.0001), 0.0, 1.0);
-        float falloff = pow(clamp(1.0 - distanceToLight / max(light.range, 0.001), 0.0, 1.0), 2.0);
-        float localShadow = LocalShadowFactor(1, i, FragPos, norm, light.position, light.range,
-                                              max(dot(norm, l), 0.0));
-        result += PbrLight(light.color, abs(light.intensity) * falloff * cone, norm, viewDir,
-                           l, albedo, metallic, roughness) * localShadow;
-    }
+        for (int k = 0; k < tileCount; k++)
+        {
+            int slot = int(TiledTexel(listStart + tileOffset + k).x + 0.5);
+            vec4 positionRange = TiledTexel(slot * 4);
+            vec4 colorIntensity = TiledTexel(slot * 4 + 1);
+            if (mixedLightmap && colorIntensity.w < 0.0)
+                continue;
+            vec4 lanes = TiledTexel(slot * 4 + 3);
 
-    if (uHasEnvironment == 0 && !uHasDirLight && uNumPointLights == 0 && uNumSpotLights == 0)
+            vec3 delta = positionRange.xyz - FragPos;
+            float distanceToLight = length(delta);
+            vec3 l = normalize(delta);
+            float falloff = pow(clamp(1.0 - distanceToLight / max(positionRange.w, 0.001), 0.0, 1.0), 2.0);
+            float intensity = abs(colorIntensity.w) * falloff;
+
+            if (lanes.z > 0.5)
+            {
+                vec4 directionCos = TiledTexel(slot * 4 + 2);
+                float theta = dot(l, normalize(-directionCos.xyz));
+                float cone = clamp((theta - directionCos.w)
+                                 / max(lanes.x - directionCos.w, 0.0001), 0.0, 1.0);
+                intensity *= cone;
+            }
+
+            float localShadow = lanes.y > -0.5
+                ? LocalShadowFactor(int(lanes.z + 0.5), int(lanes.y + 0.5), FragPos, norm, positionRange.xyz, positionRange.w,
+                                    max(dot(norm, l), 0.0))
+                : 1.0;
+            result += PbrLight(colorIntensity.rgb, intensity, norm, viewDir,
+                               l, albedo, metallic, roughness) * localShadow;
+        }
+    }
+#endif
+
+#ifdef OVERCORE_TILED_LIGHTS
+    bool noTiledLocals = uTiledLights.z < 0.5;
+#else
+    bool noTiledLocals = true;
+#endif
+    if (uHasEnvironment == 0 && !uHasDirLight && noTiledLocals)
         result = mixedLightmap ? vec3(0.0) : albedo;
 
     result += s.emission;

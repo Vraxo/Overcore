@@ -46,11 +46,11 @@ public sealed class ShadowFrame
     /// <summary>One per cascade: the depth range it covers, in world units of camera view depth.</summary>
     public IReadOnlyList<CascadeRange> Ranges => _ranges;
 
-    /// <summary>Point and spot shadow views, with texture-array layers local to the local-shadow target.</summary>
+    /// <summary>Point and spot shadow views, each with its tiles in the local shadow atlas.</summary>
     public IReadOnlyList<LocalShadowLight> LocalLights { get; private set; } = [];
 
-    /// <summary>Side length of the local-light shadow target; independent from the directional cascade target.</summary>
-    public int LocalResolution { get; private set; } = Shadows.DefaultResolution;
+    /// <summary>Side length of the local-light shadow atlas; independent from the directional cascade target.</summary>
+    public int LocalAtlasSide { get; private set; } = LocalShadowAtlas.Side;
 
     /// <summary>The camera's eight slice corners for each cascade, world space, laid out one cascade at a time.</summary>
     /// <remarks>
@@ -109,7 +109,7 @@ public sealed class ShadowFrame
         Shadows settings = Shadows.Resolve(objects);
         Light[] orderedLights = (lights ?? objects.SelectMany(gameObject => gameObject.GetComponents<Light>())).ToArray();
         Light? directional = FirstCastingLight(orderedLights);
-        List<LocalShadowLight> localLights = BuildLocalLights(orderedLights, out int localResolution);
+        List<LocalShadowLight> localLights = BuildLocalLights(orderedLights);
         if (directional is null && localLights.Count == 0)
             return None;
 
@@ -143,7 +143,7 @@ public sealed class ShadowFrame
             Light = directional,
             LightDirection = directional is null ? -Vector3.UnitY : -directionToLight,
             Resolution = side,
-            LocalResolution = localResolution,
+            LocalAtlasSide = LocalShadowAtlas.Side,
             LocalLights = localLights,
             _fits = fits,
             _ranges = ranges,
@@ -152,18 +152,19 @@ public sealed class ShadowFrame
         };
     }
 
-    private static List<LocalShadowLight> BuildLocalLights(IEnumerable<Light> lights, out int resolution)
+    private static List<LocalShadowLight> BuildLocalLights(IEnumerable<Light> lights)
     {
-        const int maximumLocalLights = 4;
-        const int maximumLocalResolution = 1024;
-        List<LocalShadowLight> result = [];
+        // Candidates first, in document order: who is in the room is this loop's only decision (the caps
+        // are counts — lights and faces, the receivers' array sizes), and how big each one's shadow may be
+        // is the atlas's (see LocalShadowAtlas). Keeping the two apart is what lets a late light cast at
+        // a negotiated size instead of not casting at all.
+        List<(Light Light, LightType Type, int LightIndex, int FaceCount)> candidates = [];
         Dictionary<LightType, int> typeIndices = new()
         {
             [LightType.Point] = 0,
             [LightType.Spot] = 0
         };
-        int nextLayer = 0;
-        resolution = Shadows.TexelsOf(ShadowResolution.Medium);
+        int candidateFaces = 0;
         foreach (Light light in lights)
         {
             if (!light.Enabled || light.GameObject is not { ActiveInHierarchy: true })
@@ -172,18 +173,46 @@ public sealed class ShadowFrame
             if (type != LightType.Point && type != LightType.Spot)
                 continue;
 
+            // The index within the type is the identity the tiled table and the receivers match on, and it
+            // counts every enabled light of the type — casting or not — so a shadowless neighbour cannot
+            // shift a caster's slot between the gather and the table.
             int lightIndex = typeIndices[type]++;
-            if (lightIndex >= 4 || light.Shadows == ShadowType.None || result.Count >= maximumLocalLights)
+            if (light.Shadows == ShadowType.None)
                 continue;
 
-            resolution = Math.Max(resolution, Math.Min(maximumLocalResolution, Shadows.TexelsOf(light.ShadowResolution)));
             int faceCount = type == LightType.Point ? 6 : 1;
+            if (candidates.Count >= LocalShadowAtlas.MaxLights
+                || candidateFaces + faceCount > LocalShadowAtlas.MaxFaces)
+            {
+                continue;
+            }
+
+            candidates.Add((light, type, lightIndex, faceCount));
+            candidateFaces += faceCount;
+        }
+
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        LocalShadowAtlas.Placement[] placements = new LocalShadowAtlas().Resolve(
+            [.. candidates.Select(candidate => new LocalShadowAtlas.Request(
+                candidate.FaceCount, Shadows.TexelsOf(candidate.Light.ShadowResolution)))]);
+
+        List<LocalShadowLight> result = [];
+        int nextSlot = 0;
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            (Light light, LightType type, int lightIndex, int faceCount) = candidates[i];
+            LocalShadowAtlas.Placement placement = placements[i];
             Matrix4x4[] matrices = CreateLocalViewProjections(light, type, faceCount);
-            result.Add(new LocalShadowLight(light, type, lightIndex, nextLayer, faceCount, matrices,
+            result.Add(new LocalShadowLight(light, type, lightIndex, nextSlot, faceCount, matrices,
+                placement.Tiles, placement.TileTexels,
                 light.Transform.WorldPosition, NormalizeDirection(light.Transform.Forward),
                 Math.Max(light.Range, 0.02f), Math.Clamp(light.ShadowStrength, 0f, 1f),
                 Math.Max(light.ShadowBias, 0f), Math.Max(light.ShadowNormalBias, 0f), light.Shadows));
-            nextLayer += faceCount;
+            nextSlot += faceCount;
         }
         return result;
     }

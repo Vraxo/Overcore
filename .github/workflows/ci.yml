@@ -195,7 +195,7 @@ jobs:
           "$work/build/StandAlone/glslang" --version | head -1
           echo "GLSLANG=$work/build/StandAlone/glslang" >> "$GITHUB_ENV"
 
-      # Every stage on its own, then the ten pairs the engine actually links into programs. The link is the half
+      # Every stage on its own, then the fifteen pairs the engine actually links into programs. The link is the half
       # that a per-file check misses: a vertex stage can declare `out vec2 vTexCoords` and its fragment stage
       # `in vec3 vTexCoords`, each file legal and the program unbuildable.
       #
@@ -234,6 +234,10 @@ jobs:
           grid.vert grid.frag
           skybox.vert skybox.frag
           particle.vert particle.frag
+          scene.vert prepass.frag
+          skin.vert prepass.frag
+          post_quad.vert gtao.frag
+          post_quad.vert dof.frag
           PAIRS
 
           if [ "$failed" -ne 0 ]; then

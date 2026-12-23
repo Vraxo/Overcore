@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
 using OpenTK.Graphics.OpenGL4;
@@ -26,7 +27,8 @@ internal sealed class OpenGLSceneRendererRenderPass
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
         ViewCuller? culler = null,
-        SceneFog? fog = null)
+        SceneFog? fog = null,
+        OcclusionGrid? occlusion = null)
     {
         // Materialised once: each pass walks the list, and the scene's objects are a live collection a script may
         // have added to _renderer frame.
@@ -58,13 +60,18 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.ActiveTexture(OpenGLSceneRenderer.BrdfLutTextureUnit);
         GL.BindTexture(TextureTarget.Texture2D, _renderer._brdfLutHandle);
         GL.ActiveTexture(OpenGLSceneRenderer.LocalShadowTextureUnit);
-        GL.BindTexture(TextureTarget.Texture2DArray, localShadowTexture);
+        GL.BindTexture(TextureTarget.Texture2D, localShadowTexture);
 
         // One data texture for both programs, filled once per frame. Packing is done on the CPU because the receiver
-        // needs all 24 slots every frame, including the identity-filled ones the frame does not use.
+        // needs all 64 slots every frame, including the identity-filled ones the frame does not use.
         LocalShadowMatrixData.Pack(shadows, _renderer._localShadowMatrixData);
         _renderer._localShadowMatrixTexture.Bind();
         _renderer._localShadowMatrixTexture.Upload(_renderer._localShadowMatrixData);
+
+        // The opaque list is built here, before the programs are given the frame, because the Forward+ tile
+        // assignment reads it: every program's local lights come from this one assignment and light table.
+        RenderList list = RenderList.BuildOpaqueStatic(objects, _renderer._culler, Graphics.PendingInstances, occlusion);
+        System.Numerics.Vector4 tiledHeader = BuildTiledLights(list, objects, lit, view, projection, shadows);
 
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
         // itself; the alternative is uploading the view matrix into whatever the other program keeps at that index.
@@ -80,18 +87,30 @@ internal sealed class OpenGLSceneRendererRenderPass
             lit,
             shadows,
             new System.Numerics.Vector3(eye.X, eye.Y, eye.Z),
-            Time.ElapsedTime);
+            Time.ElapsedTime,
+            tiledHeader);
 
         _renderer._static.Use();
         _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
+        _renderer._static.UploadTiledLights(tiledHeader);
         _renderer._static.UploadLocalShadowData(shadows);
 
-        DrawObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
+        // The instanced twin gets the same frame state as the static program, for the same reason it does: a
+        // program's uniforms belong to it, and a run must never find another program's matrices in its slots.
+        _renderer._staticInstanced.Use();
+        _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._staticInstanced.UploadLights(lit, encodeBakeFlags: true);
+        _renderer._staticInstanced.UploadTiledLights(tiledHeader);
+        _renderer._staticInstanced.UploadLocalShadowData(shadows);
+
+        DrawObjects(list, shadows, shadowTexture, cameraForward, resourceManager);
+        DrawScriptRuns(list, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
         _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
         _renderer._skinned.UploadLights(lit);
+        _renderer._skinned.UploadTiledLights(tiledHeader);
         _renderer._skinned.UploadLocalShadowData(shadows);
 
         // The palette lives on its own unit, so it is named once for the program rather than per draw.
@@ -121,30 +140,358 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.BindTexture(TextureTarget.TextureCubeMap, 0);
         GL.ActiveTexture(OpenGLSceneRenderer.SecondaryPrefilteredTextureUnit);
         GL.BindTexture(TextureTarget.TextureCubeMap, 0);
+        GL.ActiveTexture(OpenGLSceneRenderer.TiledLightTextureUnit);
+        GL.BindTexture(TextureTarget.Texture2D, 0);
         GL.ActiveTexture(TextureUnit.Texture0);
     }
 
-    internal void DrawObjects(List<GameObject> objects, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    /// <summary>
+    /// One frame's Forward+ assignment and light table, uploaded to the texture both programs sample. Geometry
+    /// spheres cover every enabled mesh renderer in the frame — the list's submeshes tightly, plus whole meshes
+    /// for everything the list excluded (skinned, transparent, custom-shader), because a tile with no geometry
+    /// in it receives no lights and those objects still shade through this loop. Over-inclusion only widens tile
+    /// depth ranges (more assignments, identical shading), so the union is the safe shape.
+    /// </summary>
+    private System.Numerics.Vector4 BuildTiledLights(
+        RenderList list, List<GameObject> objects, List<Light> lights, Matrix4 view, Matrix4 projection, ShadowFrame shadows)
     {
-        foreach (GameObject go in objects)
+        int[] viewport = new int[4];
+        GL.GetInteger(GetPName.Viewport, viewport);
+        int width = Math.Max(1, viewport[2]);
+        int height = Math.Max(1, viewport[3]);
+
+        List<ForwardPlus.TileGeometrySphere> geometry = ForwardPlus.GeometrySpheres(list);
+        foreach (GameObject gameObject in objects)
         {
-            // A skinned mesh is drawn by the other pass, through the program that reads its bones. A ShadowsOnly
-            // caster is drawn by the depth pass alone, which is the entire meaning of that mode. A morph-only mesh
-            // has a SkinnedMesh but no skeleton, and draws here with its blend shapes applied.
-            if (!ShadowCasters.IsVisible(go)
-                || go.GetComponent<SkinnedMesh>()?.Skeleton is not null
-                || go.GetComponent<MeshRenderer>() is not { } renderer
-                || renderer.Mesh is null
-                || !renderer.Enabled
-                || !go.ActiveInHierarchy
-                || go.GetComponent<Skybox>() is not null
-                || !_renderer._culler.IsVisible(go, renderer.Mesh.AABB, go.Transform.GetModelMatrix()))
+            foreach (MeshRenderer renderer in gameObject.GetComponents<MeshRenderer>())
             {
+                if (renderer.Enabled && renderer.GameObject is { ActiveInHierarchy: true } && renderer.Mesh is { } mesh)
+                {
+                    geometry.Add(ForwardPlus.WorldSphere(mesh, renderer.GameObject.Transform.GetModelMatrix()));
+                }
+            }
+        }
+
+        var viewNumerics = new System.Numerics.Matrix4x4(
+            view.M11, view.M12, view.M13, view.M14,
+            view.M21, view.M22, view.M23, view.M24,
+            view.M31, view.M32, view.M33, view.M34,
+            view.M41, view.M42, view.M43, view.M44);
+        var projectionNumerics = new System.Numerics.Matrix4x4(
+            projection.M11, projection.M12, projection.M13, projection.M14,
+            projection.M21, projection.M22, projection.M23, projection.M24,
+            projection.M31, projection.M32, projection.M33, projection.M34,
+            projection.M41, projection.M42, projection.M43, projection.M44);
+        (float near, float far) = ForwardPlus.ClipPlanes(projectionNumerics);
+        ForwardPlus.CameraBasis camera = ForwardPlus.FromViewProjection(viewNumerics, projectionNumerics, near, far);
+
+        (ForwardPlus.TileAssignment assignment, System.Numerics.Vector4[] packed) = ForwardPlus.BuildTiledLights(
+            camera, width, height, _renderer._culler.Layers.CullingMask, lights, geometry, shadows, encodeBakeFlags: true);
+
+        if (assignment.DroppedByBudget > 0)
+        {
+            Overcore.Core.Logging.Logger.Warning(
+                $"[Forward+] {assignment.DroppedByBudget} local light(s) dropped by the {ForwardPlus.DefaultLightBudget}-light budget this frame.");
+        }
+
+        _renderer._tiledLightTexture.Bind();
+        return _renderer._tiledLightTexture.Upload(packed, assignment);
+    }
+
+    internal void DrawObjects(RenderList list, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        // The opaque static pass submits through the render list built in Render: culling, grouping and
+        // instancing eligibility are decided once, backend-neutrally (the filters this loop used to apply by
+        // hand live in RenderList.BuildOpaqueStatic — skinned-skeleton objects excluded to their own pass,
+        // ShadowsOnly to the depth pass, morph-only meshes included here with their blend shapes per draw).
+
+        foreach (RenderRun run in list.Runs)
+        {
+            if (run.IsInstanced)
+            {
+                DrawInstancedRun(run, shadows, shadowTexture, cameraForward, resourceManager);
+            }
+            else
+            {
+                RenderInstance instance = run.First;
+                DrawSingleObject(instance.GameObject, instance.Renderer, shadows, shadowTexture, cameraForward, resourceManager, run.Submesh);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The §4.4 prepass draw: the same opaque geometry the scene pass draws (render list for static and
+    /// instanced, the skinned walk for palettes), through prepass programs whose fragment stage writes only
+    /// the world normal; depth comes from the fixed-function attachment the caller bound. Transparent and
+    /// custom-shader objects are excluded (GTAO/DOF treat them as background), and alpha cutout is not
+    /// honoured, so cutout geometry writes solid normals — the known v1 limitation. Returns false when no
+    /// prepass program exists, so the caller leaves GTAO/DOF off rather than sampling a stale target.
+    /// </summary>
+    internal bool RenderPrepass(IEnumerable<GameObject> objects, Matrix4 view, Matrix4 projection, ViewCuller? culler, OcclusionGrid? occlusion = null)
+    {
+        if (_renderer._prepass is not { } staticProgram)
+        {
+            return false;
+        }
+
+        ViewCuller visible = culler ?? _renderer._culler;
+        List<GameObject> objectList = [.. objects];
+        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible, Graphics.PendingInstances, occlusion);
+
+        foreach (RenderRun run in list.Runs)
+        {
+            if (run.IsInstanced)
+            {
+                if (_renderer._prepassInstanced is not { } instancedProgram)
+                {
+                    continue;
+                }
+
+                instancedProgram.Program.Use();
+                GL.UniformMatrix4(instancedProgram.View, false, ref view);
+                GL.UniformMatrix4(instancedProgram.Projection, false, ref projection);
+                Matrix4 identity = Matrix4.Identity;
+                GL.UniformMatrix4(instancedProgram.Model, false, ref identity);
+                SetPrepassCull(run.DoubleSided);
+
+                OpenGLInstancedMeshData instancedData = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+                instancedData.UploadInstances(run.Instances);
+                GL.BindVertexArray(instancedData.VaoHandle);
+                IntPtr instancedIndexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+                GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, instancedIndexOffset, run.Instances.Count);
+                GL.BindVertexArray(0);
                 continue;
             }
 
-            DrawSingleObject(go, renderer, shadows, shadowTexture, cameraForward, resourceManager);
+            RenderInstance instance = run.First;
+            staticProgram.Program.Use();
+            GL.UniformMatrix4(staticProgram.View, false, ref view);
+            GL.UniformMatrix4(staticProgram.Projection, false, ref projection);
+            Matrix4 model = new(
+                instance.Model.M11, instance.Model.M12, instance.Model.M13, instance.Model.M14,
+                instance.Model.M21, instance.Model.M22, instance.Model.M23, instance.Model.M24,
+                instance.Model.M31, instance.Model.M32, instance.Model.M33, instance.Model.M34,
+                instance.Model.M41, instance.Model.M42, instance.Model.M43, instance.Model.M44);
+            GL.UniformMatrix4(staticProgram.Model, false, ref model);
+            SetPrepassCull(run.Material.DoubleSided);
+
+            OpenGLMeshRendererData data = _renderer.MeshData.GetOrCreateBackendData(instance.Renderer);
+            data.UpdateBlendShapes(instance.GameObject.GetComponent<SkinnedMesh>());
+            GL.BindVertexArray(data.VaoHandle);
+            IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+            GL.DrawElements(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            GL.BindVertexArray(0);
         }
+
+        foreach (ScriptRun run in list.ScriptRuns)
+        {
+            if (_renderer._prepassInstanced is not { } instancedProgram)
+            {
+                break;
+            }
+
+            instancedProgram.Program.Use();
+            GL.UniformMatrix4(instancedProgram.View, false, ref view);
+            GL.UniformMatrix4(instancedProgram.Projection, false, ref projection);
+            Matrix4 identityMatrix = Matrix4.Identity;
+            GL.UniformMatrix4(instancedProgram.Model, false, ref identityMatrix);
+            SetPrepassCull(run.Material.DoubleSided);
+
+            OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+            data.UploadInstances(run.Instances);
+            GL.BindVertexArray(data.VaoHandle);
+            MeshSubmesh submesh = run.Mesh.Submeshes[0];
+            IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+            GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+            GL.BindVertexArray(0);
+        }
+
+        if (_renderer._prepassSkinned is { } skinnedProgram)
+        {
+            foreach (GameObject go in objectList)
+            {
+                if (!ShadowCasters.IsVisible(go)
+                    || go.GetComponent<SkinnedMesh>() is not { } skinned
+                    || skinned.Skeleton is not { } skeleton
+                    || go.GetComponent<MeshRenderer>() is not { } renderer
+                    || renderer.Mesh is null
+                    || !renderer.Enabled
+                    || !go.ActiveInHierarchy
+                    || go.GetComponent<Skybox>() is not null
+                    || !visible.IsVisible(go, renderer.Mesh.AABB, go.Transform.GetModelMatrix()))
+                {
+                    continue;
+                }
+
+                OpenGLSkinnedMeshData data = _renderer.MeshData.GetOrCreateSkinnedData(renderer, skeleton);
+                data.UpdateBlendShapes(skinned);
+                data.UpdatePalette(skeleton, go.Transform.GetModelMatrix());
+                data.BoneTexture.Bind();
+
+                skinnedProgram.Program.Use();
+                GL.UniformMatrix4(skinnedProgram.View, false, ref view);
+                GL.UniformMatrix4(skinnedProgram.Projection, false, ref projection);
+                GL.Uniform1(skinnedProgram.BoneTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
+                Matrix4 skinnedModel = OpenGLSceneRendererUtilities.ToOpenTKMatrix(go.Transform.GetModelMatrix());
+                GL.UniformMatrix4(skinnedProgram.Model, false, ref skinnedModel);
+
+                GL.BindVertexArray(data.VaoHandle);
+                foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+                {
+                    Material material = renderer.GetMaterial(submesh.MaterialIndex);
+                    if (material.AlphaMode == MaterialAlphaMode.Blend)
+                    {
+                        continue;
+                    }
+
+                    SetPrepassCull(material.DoubleSided);
+                    IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+                    GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+                }
+
+                GL.BindVertexArray(0);
+            }
+        }
+
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(CullFaceMode.Back);
+        return true;
+    }
+
+    private static void SetPrepassCull(bool doubleSided)
+    {
+        if (doubleSided)
+        {
+            GL.Disable(EnableCap.CullFace);
+        }
+        else
+        {
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+        }
+    }
+
+    /// <summary>
+    /// Draws one instanced run: material state bound once, the run's instance buffer streamed, one instanced
+    /// call for every instance. The run's grouping key guarantees the state bound here — material, cull mode,
+    /// receive-shadows — is the state every instance in the run declared; what varies per instance is only the
+    /// instance buffer, which is the point.
+    /// </summary>
+    private void DrawInstancedRun(RenderRun run, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        OpenGLSceneProgram program = _renderer._staticInstanced;
+        program.Use();
+
+        if (run.DoubleSided)
+            GL.Disable(EnableCap.CullFace);
+        else
+        {
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+        }
+
+        Material material = run.Material;
+        OpenGLSceneRendererMaterialBinding.ResolveMaterialTextures(material, resourceManager);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0, _renderer._whiteTexture);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
+        // Instanced instances carry no lightmap (the render list excludes lightmapped renderers), so the mode is
+        // pinned off rather than left at whatever a previous draw with this program set.
+        program.UploadLightmap(0);
+        GL.ActiveTexture(TextureUnit.Texture0);
+
+        // The model uniform stays identity: the instanced stage multiplies by the instance matrix instead. It is
+        // uploaded anyway so the program's material block is complete, exactly as a static draw leaves it.
+        program.UploadMaterial(material, Matrix4.Identity);
+        program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, run.First.WorldCenter, _renderer._globalEnvironment, resourceManager));
+        program.UploadShadows(shadows, shadowTexture, cameraForward, run.ReceiveShadows);
+
+        OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+        data.UploadInstances(run.Instances);
+
+        GL.BindVertexArray(data.VaoHandle);
+        IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+        GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        GL.BindVertexArray(0);
+
+        // DrawBound leaves the cull state at the static default; an instanced run must leave it there too, or the
+        // next ordinary draw through a program that assumes back-face culling inherits this run's double-sidedness.
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(CullFaceMode.Back);
+
+        OpenGLSceneRendererUtilities.CheckGLError("Draw instanced run");
+    }
+
+    /// <summary>Draws every script run in the list (§8 increment 6) through the instanced twin.</summary>
+    private void DrawScriptRuns(RenderList list, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        foreach (ScriptRun run in list.ScriptRuns)
+        {
+            DrawScriptRun(run, shadows, shadowTexture, cameraForward, resourceManager);
+        }
+    }
+
+    /// <summary>
+    /// Draws one script run: the instanced twin over submesh 0, material state bound exactly as an object
+    /// run's. A material with a custom shader draws through its instanced variant instead — <c>vertex()</c>
+    /// runs with <c>v.instanceOrigin</c> set from the instance matrix — prepared with the frame's globals and
+    /// lights the first time it draws this frame, exactly as <see cref="DrawBound"/> prepares one. The
+    /// standard program's globals were uploaded in Render before this.
+    /// </summary>
+    private void DrawScriptRun(ScriptRun run, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        OpenGLSceneVariant? variant = CustomShaderLibrary.IsShaderPath(run.Material.ShaderName)
+            ? _renderer._staticInstancedVariants.Get(run.Material.ShaderName)
+            : null;
+        OpenGLSceneProgram program = variant?.Program ?? _renderer._staticInstanced;
+        program.Use();
+        if (variant is not null && variant.Frame != _renderer._frame!.Number)
+        {
+            PrepareVariant(variant, _renderer._frame!, skinned: false);
+        }
+
+        if (run.Material.DoubleSided)
+        {
+            GL.Disable(EnableCap.CullFace);
+        }
+        else
+        {
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+        }
+
+        Material material = run.Material;
+        OpenGLSceneRendererMaterialBinding.ResolveMaterialTextures(material, resourceManager);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0, _renderer._whiteTexture);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
+        program.UploadLightmap(0);
+        GL.ActiveTexture(TextureUnit.Texture0);
+
+        program.UploadMaterial(material, Matrix4.Identity);
+        variant?.Uniforms.Upload(material, resourceManager, _renderer._frame!.Time, _renderer._frame!.CameraPosition, _renderer._whiteTexture);
+        ScriptInstance first = run.Instances[0];
+        System.Numerics.Vector3 firstCenter = new(first.Model.M41, first.Model.M42, first.Model.M43);
+        program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, firstCenter, _renderer._globalEnvironment, resourceManager));
+        program.UploadShadows(shadows, shadowTexture, cameraForward, true);
+
+        OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+        data.UploadInstances(run.Instances);
+
+        GL.BindVertexArray(data.VaoHandle);
+        MeshSubmesh submesh = run.Mesh.Submeshes[0];
+        IntPtr indexOffset = (int)(submesh.IndexStart * sizeof(uint));
+        GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        GL.BindVertexArray(0);
+
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(CullFaceMode.Back);
+
+        OpenGLSceneRendererUtilities.CheckGLError("Draw script run");
     }
 
     /// <summary>
@@ -289,12 +636,16 @@ internal sealed class OpenGLSceneRendererRenderPass
         ShadowFrame shadows,
         int shadowTexture,
         Vector3 cameraForward,
-        IResourceManager? resourceManager)
+        IResourceManager? resourceManager,
+        MeshSubmesh? submeshOnly = null)
     {
+        // DrawBound's contract is that the caller has the pass program bound — and after an instanced run the
+        // bound program is the instanced twin, not this one — so bind here rather than trust the frame's start.
+        _renderer._static.Use();
         OpenGLMeshRendererData data = _renderer.MeshData.GetOrCreateBackendData(renderer);
         data.UpdateBlendShapes(go.GetComponent<SkinnedMesh>());
 
-        DrawBound(_renderer._static, go, renderer, data.VaoHandle, shadows, shadowTexture, cameraForward, resourceManager);
+        DrawBound(_renderer._static, go, renderer, data.VaoHandle, shadows, shadowTexture, cameraForward, resourceManager, submeshOnly: submeshOnly);
 
         OpenGLSceneRendererUtilities.CheckGLError($"Draw '{go.Name}'");
     }
@@ -312,6 +663,7 @@ internal sealed class OpenGLSceneRendererRenderPass
     {
         variant.Program.UploadGlobals(frame.View, frame.Projection, frame.HasEnvironment, frame.EnvironmentMaxLod, frame.Fog);
         variant.Program.UploadLights(frame.Lights, encodeBakeFlags: !skinned);
+        variant.Program.UploadTiledLights(frame.TiledLightHeader);
         variant.Program.UploadLocalShadowData(frame.Shadows);
         if (skinned)
         {

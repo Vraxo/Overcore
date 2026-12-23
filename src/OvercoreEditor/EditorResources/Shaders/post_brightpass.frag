@@ -2,7 +2,7 @@
 out vec4 FragColor;
 in vec2 TexCoords;
 uniform sampler2D image;
-const float threshold = 1.1;
+uniform float threshold;
 void main()
 {
     vec3 color = texture(image, TexCoords).rgb;

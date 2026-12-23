@@ -79,6 +79,14 @@ public static class ComponentDeserializer
         sceneLoader.RegisterComponentFactory("Animator", CreateAndPopulateComponent<Animator>);
         sceneLoader.RegisterComponentFactory("SkinnedMesh", CreateAndPopulateComponent<SkinnedMesh>);
 
+        // Streaming cells (docs/render-pipeline.md §4.7) and the sprite impostors they swap to: ordinary
+        // generic components whose references (focus object, impostor sprite) the loader's deferred pass
+        // resolves. SpriteRenderer needs its factory for the same reason — a cell's impostor is authored with
+        // one, and without it the sprite would silently drop out of the loaded scene.
+        sceneLoader.RegisterComponentFactory("SpriteRenderer", CreateAndPopulateComponent<SpriteRenderer>);
+        sceneLoader.RegisterComponentFactory("StreamingManager", CreateAndPopulateComponent<StreamingManager>);
+        sceneLoader.RegisterComponentFactory("StreamingCell", CreateAndPopulateComponent<StreamingCell>);
+
         RegisterBuiltInScriptFactories(sceneLoader);
     }
 

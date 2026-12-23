@@ -312,6 +312,7 @@ public class Scene : IDisposable
         SceneParticleStep.Advance(this, deltaTime);
         SceneBillboardStep.Advance(this);
         _ticker.AdvanceLateUpdate();
+        SceneStreamingStep.Advance(this, deltaTime);
         _ticker.AdvanceCoroutines(CoroutinePhase.EndOfFrame, 0.0f);
 
         PendingDestruction.Flush(deltaTime);

@@ -44,6 +44,9 @@ struct Vertex
     vec2 uv;
     vec2 uv2;
     vec4 color;
+    // The translation column of the per-instance matrix, in instanced pipelines: where this vertex's instance
+    // stands in the world. Zero in every other pipeline (and in the shadow pass, which never instances).
+    vec3 instanceOrigin;
 };
 
 #ifdef OVERCORE_VERTEX
@@ -54,7 +57,7 @@ void main()
 {
 #ifdef OVERCORE_VERTEX
     // The same vertex() as the colour pass, so a shadow moves with whatever casts it.
-    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor);
+    Vertex v = Vertex(aPosition, aNormal, aTexCoord, aTexCoord1, aColor, vec3(0.0));
     vertex(v);
 #define aPosition v.position
 #define aTexCoord v.uv

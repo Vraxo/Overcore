@@ -4,6 +4,7 @@ using Overcore.Core;
 using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
+using Overcore.Utils;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
 using System.Diagnostics;
@@ -95,33 +96,17 @@ internal sealed class OpenGLSceneProgram : IDisposable
         public int Ambient;
     }
 
-    private struct PointLightUniforms
-    {
-        public int Position;
-        public int Color;
-        public int Intensity;
-        public int Range;
-    }
-
-    private struct SpotLightUniforms
-    {
-        public int Position;
-        public int Direction;
-        public int Color;
-        public int Intensity;
-        public int Range;
-        public int InnerCut;
-        public int OuterCut;
-    }
-
     private readonly ShaderProgram _shader;
     private readonly MatrixUniforms _matrices;
     private readonly MaterialUniforms _material;
+    private readonly MaterialConstantCache _materialConstants = new();
     private readonly DirLightUniforms _dirLight;
-    private readonly int _numPointLights;
-    private readonly PointLightUniforms[] _pointLights = new PointLightUniforms[OpenGLSceneRenderer.MaxPointLights];
-    private readonly int _numSpotLights;
-    private readonly SpotLightUniforms[] _spotLights = new SpotLightUniforms[OpenGLSceneRenderer.MaxSpotLights];
+
+    /// <summary>The Forward+ light table's sampler and header uniforms (tile grid, table size — see
+    /// <see cref="OpenGLTiledLightTexture"/>). Locations, fetched once like every other uniform here; a custom
+    /// shader's fragment stage has neither, and uniform uploads to location −1 are ignored by GL.</summary>
+    private readonly int _tiledLightTexture;
+    private readonly int _tiledLightHeader;
 
     /// <summary>
     /// The receiver's uniforms. A struct rather than a block of locals so each program keeps its own indices: the
@@ -161,8 +146,8 @@ internal sealed class OpenGLSceneProgram : IDisposable
     private readonly int _localShadowMap;
     private readonly int _localShadowMatrices;
     private readonly int _localShadowMeta;
-    private readonly int[] _localShadowInfo = new int[4];
-    private readonly int[] _localShadowParameters = new int[4];
+    private readonly int[] _localShadowInfo = new int[LocalShadowAtlas.MaxLights];
+    private readonly int[] _localShadowParameters = new int[LocalShadowAtlas.MaxLights];
 
     /// <summary>One cascade's four matrices, uploaded as one array. Shared, because it is per frame.</summary>
     private readonly float[] _shadowMatrixScratch = new float[OpenGLSceneRenderer.MaxShadowCascades * 16];
@@ -173,12 +158,35 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
     public OpenGLSceneProgram(string vertexPath, string fragmentPath, string description)
         : this(
-            ShaderProgram.FromFiles(vertexPath, fragmentPath)
-                ?? throw new InvalidOperationException(
-                    ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders.")),
+            LoadStandardProgram(vertexPath, fragmentPath, description),
             vertexPath,
             fragmentPath)
     {
+    }
+
+    /// <summary>
+    /// The standard stages as shipped, with <c>OVERCORE_TILED_LIGHTS</c> defined when the driver exposes a
+    /// seventeenth fragment texture unit. The lit stages already declare sixteen samplers — all some drivers
+    /// (macOS) allow — so the tiled table's sampler exists only where it fits; elsewhere the assignment and
+    /// table are still built (and the texture never created), but no program declares the table and the tile
+    /// loops compile out. Null-on-missing-files keeps <see cref="ShaderProgram.FromFiles"/>' error path.
+    /// </summary>
+    private static ShaderProgram LoadStandardProgram(string vertexPath, string fragmentPath, string description)
+    {
+        string? resolvedVertex = EditorResources.Find(vertexPath);
+        string? resolvedFragment = EditorResources.Find(fragmentPath);
+        if (resolvedVertex is null || resolvedFragment is null
+            || GL.GetInteger(GetPName.MaxTextureImageUnits) <= 16)
+        {
+            return ShaderProgram.FromFiles(vertexPath, fragmentPath)
+                ?? throw new InvalidOperationException(
+                    ShaderProgram.DescribeLoadFailure($"Failed to load {description} shaders."));
+        }
+
+        string vertex = File.ReadAllText(resolvedVertex);
+        string fragment = WithDefineAfterVersion(
+            File.ReadAllText(resolvedFragment), "OVERCORE_TILED_LIGHTS");
+        return new ShaderProgram(vertex, fragment);
     }
 
     private OpenGLSceneProgram(ShaderProgram shader, string vertexPath, string fragmentPath)
@@ -275,19 +283,8 @@ internal sealed class OpenGLSceneProgram : IDisposable
             Ambient = Location("uDirLight.ambientStrength")
         };
 
-        _numPointLights = Location("uNumPointLights");
-        for (int i = 0; i < OpenGLSceneRenderer.MaxPointLights; i++)
-        {
-            string baseName = $"uPointLights[{i}]";
-
-            _pointLights[i] = new PointLightUniforms
-            {
-                Position = Location($"{baseName}.position"),
-                Color = Location($"{baseName}.color"),
-                Intensity = Location($"{baseName}.intensity"),
-                Range = Location($"{baseName}.range")
-            };
-        }
+        _tiledLightTexture = Location("uTiledLightTexture");
+        _tiledLightHeader = Location("uTiledLights");
 
         _shadow = new()
         {
@@ -309,28 +306,12 @@ internal sealed class OpenGLSceneProgram : IDisposable
         _localShadowMap = Location("uLocalShadowMap");
         _localShadowMatrices = Location("uLocalShadowMatrices");
         _localShadowMeta = Location("uLocalShadowMeta");
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < LocalShadowAtlas.MaxLights; i++)
         {
             _localShadowInfo[i] = Location($"uLocalShadowInfo[{i}]");
             _localShadowParameters[i] = Location($"uLocalShadowParameters[{i}]");
         }
 
-        _numSpotLights = Location("uNumSpotLights");
-        for (int i = 0; i < OpenGLSceneRenderer.MaxSpotLights; i++)
-        {
-            string baseName = $"uSpotLights[{i}]";
-
-            _spotLights[i] = new SpotLightUniforms
-            {
-                Position = Location($"{baseName}.position"),
-                Direction = Location($"{baseName}.direction"),
-                Color = Location($"{baseName}.color"),
-                Intensity = Location($"{baseName}.intensity"),
-                Range = Location($"{baseName}.range"),
-                InnerCut = Location($"{baseName}.innerCutOff"),
-                OuterCut = Location($"{baseName}.outerCutOff")
-            };
-        }
     }
 
     /// <summary>
@@ -340,23 +321,115 @@ internal sealed class OpenGLSceneProgram : IDisposable
     public OpenGLSceneProgram Variant(CustomShaderSource custom) =>
         Variant(custom, GL.GetInteger(GetPName.MaxTextureImageUnits));
 
+    /// <summary>
+    /// The instanced twin's variant of <paramref name="custom"/>: the same shader composed into the vertex
+    /// stage with <c>OVERCORE_INSTANCED</c> defined, so <c>vertex()</c> runs and sees the per-instance lanes
+    /// (locations 7–11 are pinned in the stage source, so the variant reads the instance buffer the standard
+    /// instanced program does, and <c>v.instanceOrigin</c> carries each instance's translation).
+    /// </summary>
+    internal OpenGLSceneProgram Variant(CustomShaderSource custom, bool instanced) =>
+        Variant(custom, GL.GetInteger(GetPName.MaxTextureImageUnits), instanced);
+
     /// <param name="fragmentSamplers">How many samplers a fragment stage may use.</param>
-    internal OpenGLSceneProgram Variant(CustomShaderSource custom, int fragmentSamplers)
+    internal OpenGLSceneProgram Variant(CustomShaderSource custom, int fragmentSamplers, bool instanced = false)
     {
-        // The lit stages use up to 16 samplers, which is all that some drivers (macOS) allow. A lit shader that adds
-        // textures there blends no probes, which frees four.
+        // The lit stages use up to 16 samplers, which is all that some drivers (macOS) allow — plus the tiled
+        // table's, where a seventeenth unit exists. A lit shader that adds textures there blends no probes,
+        // which frees four.
         int textures = custom.Properties.Count(property => property.Type == ShaderPropertyType.Texture);
-        bool singleProbe = !custom.Unlit && textures > 0 && 16 + textures > fragmentSamplers;
+        int baseSamplers = fragmentSamplers > 16 ? 17 : 16;
+        bool singleProbe = !custom.Unlit && textures > 0 && baseSamplers + textures > fragmentSamplers;
+
+        string fragment = custom.Compose(
+            OpenGLCustomUniforms.ReadStage(_fragmentPath), ShaderStageKind.Fragment, singleProbe);
+        if (!custom.Unlit && fragmentSamplers > 16)
+        {
+            fragment = WithDefineAfterVersion(fragment, "OVERCORE_TILED_LIGHTS");
+        }
+
+        string vertex = custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex);
+        if (instanced)
+        {
+            vertex = WithDefineAfterVersion(vertex, "OVERCORE_INSTANCED");
+        }
 
         ShaderProgram shader = new(
-            custom.Compose(OpenGLCustomUniforms.ReadStage(_vertexPath), ShaderStageKind.Vertex),
-            custom.Compose(OpenGLCustomUniforms.ReadStage(_fragmentPath), ShaderStageKind.Fragment, singleProbe))
+            vertex,
+            fragment)
         {
             // An unlit variant drops the lighting uniforms, and every one of them would be reported as missing.
             WarnOnMissingUniforms = false
         };
 
         return new OpenGLSceneProgram(shader, _vertexPath, _fragmentPath);
+    }
+
+    /// <summary>
+    /// The instanced twin of the static program: the same stages with <c>OVERCORE_INSTANCED</c> defined after
+    /// <c>#version</c> (the same insertion <see cref="CustomShaderSource.Compose"/> makes for custom shaders), so
+    /// the vertex stage reads per-instance attributes instead of the model uniform. Built from the files rather
+    /// than copies of them, so the two programs cannot drift apart in the lighting they share.
+    /// </summary>
+    internal static OpenGLSceneProgram CreateInstanced(string vertexPath, string fragmentPath)
+    {
+        string vertex = WithDefineAfterVersion(OpenGLCustomUniforms.ReadStage(vertexPath), "OVERCORE_INSTANCED");
+        string fragment = OpenGLCustomUniforms.ReadStage(fragmentPath);
+        if (GL.GetInteger(GetPName.MaxTextureImageUnits) > 16)
+        {
+            fragment = WithDefineAfterVersion(fragment, "OVERCORE_TILED_LIGHTS");
+        }
+        return new OpenGLSceneProgram(new ShaderProgram(vertex, fragment), vertexPath, fragmentPath);
+    }
+
+    /// <summary>
+    /// One §4.4 prepass program: a scene vertex stage (static, its instanced twin, or the skinning stage)
+    /// over the depth/normal fragment stage, built from the same files as the lit programs so the transforms
+    /// cannot drift. Null when the prepass stage is missing or fails to link — GTAO/DOF then degrade to off
+    /// for the frame instead of taking the renderer down with them.
+    /// </summary>
+    internal static ShaderProgram? CreatePrepassProgram(string vertexPath, string fragmentPath, bool instanced)
+    {
+        try
+        {
+            string vertex = OpenGLCustomUniforms.ReadStage(vertexPath);
+            if (instanced)
+            {
+                vertex = WithDefineAfterVersion(vertex, "OVERCORE_INSTANCED");
+            }
+
+            string fragment = OpenGLCustomUniforms.ReadStage(fragmentPath);
+            var program = new ShaderProgram(vertex, fragment);
+            if (program.Handle == 0)
+            {
+                program.Dispose();
+                return null;
+            }
+
+            return program;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static string WithDefineAfterVersion(string source, string define)
+    {
+        string normalized = source.Replace("\r\n", "\n", StringComparison.Ordinal);
+
+        int version = normalized.IndexOf("#version", StringComparison.Ordinal);
+        if (version < 0)
+        {
+            throw new InvalidOperationException("A shader stage has to start with #version.");
+        }
+
+        int split = normalized.IndexOf('\n', version) + 1;
+        if (split <= 0)
+        {
+            split = normalized.Length;
+        }
+
+        return normalized[..split] + $"#define {define}\n" + normalized[split..];
     }
 
     public int Handle => _shader.Handle;
@@ -366,8 +439,16 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
     public void Use() => _shader.Use();
 
+    /// <summary>Material-constant uploads this program actually performed this frame — distinct materials drawn,
+    /// not draws. The render-pipeline increment-2 gate, readable by a GPU test.</summary>
+    internal int MaterialConstantUploadsThisFrame => _materialConstants.UploadsThisFrame;
+
     public void UploadGlobals(Matrix4 view, Matrix4 projection, bool hasEnvironment, float environmentMaxLod, SceneFog? fog = null)
     {
+        // UploadGlobals is each program's once-per-frame door (the frame upload in Render, PrepareVariant for
+        // custom-shader variants), so the material cache's frame ends here: from the next draw, each material's
+        // constants upload once again, and no later.
+        _materialConstants.ResetFrame();
         GL.Uniform1(_material.Texture, 0);
         GL.Uniform1(_material.MetallicRoughnessTexture, 3);
         GL.Uniform1(_material.NormalTexture, 4);
@@ -385,6 +466,8 @@ internal sealed class OpenGLSceneProgram : IDisposable
         GL.Uniform1(_material.GlobalPrefilteredEnvironment, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.GlobalPrefilteredTextureUnit));
         GL.Uniform1(_material.SecondaryIrradiance, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.SecondaryIrradianceTextureUnit));
         GL.Uniform1(_material.SecondaryPrefilteredEnvironment, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.SecondaryPrefilteredTextureUnit));
+        // The tiled-light table's sampler, named every frame for the same variant reason as the shadow map's.
+        GL.Uniform1(_tiledLightTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.TiledLightTextureUnit));
         GL.UniformMatrix4(_matrices.View, false, ref view);
         GL.UniformMatrix4(_matrices.Projection, false, ref projection);
 
@@ -413,9 +496,13 @@ internal sealed class OpenGLSceneProgram : IDisposable
         // itself is bound and uploaded once per frame by the renderer; both programs sample the same one.
         GL.Uniform1(_localShadowMatrices, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.LocalShadowMatrixTextureUnit));
 
-        float resolution = Math.Max(1, frame.LocalResolution);
-        GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, 4), 1f / resolution, resolution, 0f);
-        for (int index = 0; index < 4; index++)
+        // Meta: (casting count, one atlas texel in UV — the PCF tap step, rect-texel row start in the data
+        // texture, 0). The per-light texel size the normal offset scales by travels in info.w instead,
+        // because atlas tiles negotiate their own resolutions.
+        float atlasSide = Math.Max(1, frame.LocalAtlasSide);
+        GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, LocalShadowAtlas.MaxLights),
+            1f / atlasSide, LocalShadowMatrixData.RectTexelOffset, 0f);
+        for (int index = 0; index < LocalShadowAtlas.MaxLights; index++)
         {
             Vector4 info = Vector4.Zero;
             Vector4 parameters = Vector4.Zero;
@@ -423,7 +510,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
             {
                 LocalShadowLight light = frame.LocalLights[index];
                 info = new Vector4(light.Type == LightType.Point ? 0f : 1f,
-                    light.LightIndex, light.FirstLayer, light.FaceCount);
+                    light.LightIndex, light.FirstSlot, 1f / Math.Max(1, light.TileTexels));
                 parameters = new Vector4(light.Strength, light.Bias, light.NormalBias,
                     light.ShadowType == ShadowType.Soft ? 1f : 0f);
             }
@@ -434,7 +521,14 @@ internal sealed class OpenGLSceneProgram : IDisposable
 
     public void UploadMaterial(Material material, Matrix4 model)
     {
+        // The model is per-draw and always uploads; everything below it is per-material and uploads once per
+        // frame per program (MaterialConstantCache — docs/render-pipeline.md §4.2's batching gate: uploads then
+        // count distinct materials, never objects). A sorted run of same-material draws pays one upload total.
         GL.UniformMatrix4(_matrices.Model, false, ref model);
+        if (!_materialConstants.ShouldUpload(material))
+        {
+            return;
+        }
         GL.Uniform2(_material.Tiling, material.TextureTiling.X, material.TextureTiling.Y);
         GL.Uniform2(_material.TextureOffset, material.TextureOffset.X, material.TextureOffset.Y);
         GL.Uniform1(_material.TextureRotation, material.TextureRotation);
@@ -547,37 +641,19 @@ internal sealed class OpenGLSceneProgram : IDisposable
             GL.Uniform1(_dirLight.ContributesToLightmap, 0);
         }
 
-        List<Light> points = activeLights.Where(light => light.Type == LightType.Point).Take(OpenGLSceneRenderer.MaxPointLights).ToList();
-        GL.Uniform1(_numPointLights, points.Count);
+        // Point and spot lights no longer travel as uniforms at all: they are assigned to screen tiles on the CPU
+        // and read from the tiled-light texture (UploadTiledLights), so neither type has a per-program cap left.
+    }
 
-        for (int i = 0; i < points.Count; i++)
-        {
-            Light light = points[i];
-            PointLightUniforms u = _pointLights[i];
-
-            GL.Uniform3(u.Position, light.Transform.WorldPosition.ToOpenTK());
-            GL.Uniform3(u.Color, light.Color.ToOpenTK());
-            GL.Uniform1(u.Intensity, encodeBakeFlags && light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
-            GL.Uniform1(u.Range, light.Range);
-        }
-
-        List<Light> spots = activeLights.Where(light => light.Type == LightType.Spot).Take(OpenGLSceneRenderer.MaxSpotLights).ToList();
-        GL.Uniform1(_numSpotLights, spots.Count);
-
-        for (int i = 0; i < spots.Count; i++)
-        {
-            Light light = spots[i];
-            SpotLightUniforms u = _spotLights[i];
-            Transform transform = light.GameObject.Transform;
-
-            GL.Uniform3(u.Position, transform.WorldPosition.ToOpenTK());
-            GL.Uniform3(u.Direction, transform.Forward.ToOpenTK());
-            GL.Uniform3(u.Color, light.Color.ToOpenTK());
-            GL.Uniform1(u.Intensity, encodeBakeFlags && light.ContributeToLightmap ? -MathF.Abs(light.Intensity) : MathF.Abs(light.Intensity));
-            GL.Uniform1(u.Range, light.Range);
-            GL.Uniform1(u.InnerCut, MathF.Cos(light.InnerConeAngle * (MathF.PI / 180.0f)));
-            GL.Uniform1(u.OuterCut, MathF.Cos(light.OuterConeAngle * (MathF.PI / 180.0f)));
-        }
+    /// <summary>
+    /// Points this program's tile loops at the frame's tiled-light texture contents: the header
+    /// <see cref="OpenGLTiledLightTexture.Upload"/> returned (tile columns, tile rows, table texel count). The
+    /// texture itself is bound once per frame by the renderer; this only names where its regions start. A zero
+    /// header (no surviving lights, or no seventeenth texture unit) leaves both loops empty.
+    /// </summary>
+    public void UploadTiledLights(System.Numerics.Vector4 header)
+    {
+        GL.Uniform4(_tiledLightHeader, header.X, header.Y, header.Z, header.W);
     }
 
 

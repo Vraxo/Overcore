@@ -366,19 +366,21 @@ public sealed class ScriptableObjectTests : IDisposable
     {
         var entries = ScriptableObjectCatalog.ForAssetTypes([typeof(MeleeData), typeof(WeaponData)]);
 
-        entries.Should().HaveCount(5, "built-in AudioMixer, AudioRandomContainer, and TerrainData assets are offered in every project");
+        entries.Should().HaveCount(6, "built-in AudioMixer, AudioRandomContainer, RenderTexture, and TerrainData assets are offered in every project");
         entries.Select(entry => entry.AssetType).Should().Contain(
         [
             typeof(Overcore.Audio.AudioMixer),
             typeof(Overcore.Audio.AudioRandomContainer),
             typeof(WeaponData),
             typeof(MeleeData),
+            typeof(Overcore.Rendering.RenderTexture),
             typeof(Overcore.Terrain.TerrainData)
         ]);
         entries[0].AssetType.Should().Be(typeof(Overcore.Audio.AudioMixer), "'Audio/Audio Mixer' sorts first");
         entries[1].AssetType.Should().Be(typeof(Overcore.Audio.AudioRandomContainer), "then 'Audio/Audio Random Container'");
         entries[2].AssetType.Should().Be(typeof(WeaponData), "then 'Items/Weapon'");
         entries[3].AssetType.Should().Be(typeof(MeleeData), "then 'Melee Data'");
-        entries[4].AssetType.Should().Be(typeof(Overcore.Terrain.TerrainData), "then 'Terrain/Terrain Data'");
+        entries[4].AssetType.Should().Be(typeof(Overcore.Rendering.RenderTexture), "then 'Rendering/Render Texture'");
+        entries[5].AssetType.Should().Be(typeof(Overcore.Terrain.TerrainData), "then 'Terrain/Terrain Data'");
     }
 }

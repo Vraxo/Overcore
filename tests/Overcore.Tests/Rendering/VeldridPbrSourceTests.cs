@@ -37,8 +37,8 @@ public class VeldridPbrSourceTests
         source.Should().Contain("texture(sampler2D(OcclusionTexture, OcclusionSampler), aoUv)");
         source.Should().Contain("texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv)");
         source.Should().Contain("DirectPbr(DirectionalColorAmbient.rgb");
-        source.Should().Contain("PointPositionRange[i]");
-        source.Should().Contain("SpotPositionRange[i]");
+        source.Should().Contain("vec4 positionRange = Entries[slot * 4];");
+        source.Should().Contain("result += DirectPbr(colorIntensity.rgb, intensity, n, v, l, base.rgb, metallic, roughness) * localShadow;");
         source.Should().Contain("AlphaMode == MaterialAlphaMode.Blend");
         source.Should().Contain("OrderByDescending(draw => draw.ViewDepth)");
         source.Should().Contain("sourceAlphaFactor: BlendFactor.One");
@@ -69,7 +69,7 @@ public class VeldridPbrSourceTests
     public void VeldridDirectionalShadowPassUsesCascadeArrayAndMaterialAlphaCutouts()
     {
         string shadow = File.ReadAllText(Path.Combine(RepositoryRoot(), "src", "Overcore", "Rendering", "VeldridShadowRenderer.cs"));
-        shadow.Should().Contain("ShadowCasters.Collect(gameObjects)");
+        shadow.Should().Contain("RenderList.BuildShadowCasters(gameObjects.ToList(), frame.Culler ?? ViewCuller.Everything)");
         shadow.Should().Contain("ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler)");
         shadow.Should().Contain("ShadowCasters.IsVisibleToLight(gameObject, light)");
         shadow.Should().Contain("Texture2D((uint)side, (uint)side, 1, (uint)layers");

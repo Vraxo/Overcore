@@ -70,6 +70,10 @@ public static class ComponentCatalog
         // The scene's shadow settings. Ordering it beside the light is deliberate: a scene has one of these, and it is
         // the counterpart of the light that casts.
         new Entry("Shadows", typeof(Shadows)),
+
+        // The scene's finish (docs/render-pipeline.md §4.5): sits with Shadows because both are scene-scope,
+        // first-enabled-wins settings components the renderers resolve before their composite/depth work.
+        new Entry("Volume", typeof(Volume)),
         new Entry("Reflection Probe", typeof(ReflectionProbe)),
         new Entry("Rigid Body", typeof(RigidBody)),
         new Entry("Character Controller", typeof(CharacterController)),
@@ -86,6 +90,9 @@ public static class ComponentCatalog
         new Entry("Audio Listener", typeof(AudioListener)),
         new Entry("Audio Reverb Zone", typeof(AudioReverbZone)),
         new Entry("Skinned Mesh", typeof(SkinnedMesh)),
+        new Entry("LOD Group", typeof(LODGroup)),
+        new Entry("Streaming Manager", typeof(StreamingManager)),
+        new Entry("Streaming Cell", typeof(StreamingCell)),
         new Entry("Rig Builder", typeof(RigBuilder)),
         new Entry("Rig", typeof(Rig)),
         new Entry("Two Bone IK Constraint", typeof(TwoBoneIKConstraint)),
@@ -160,7 +167,8 @@ public static class ScriptableObjectCatalog
     [
         new Entry("Audio/Audio Mixer", "NewAudioMixer", 0, typeof(Overcore.Audio.AudioMixer)),
         new Entry("Audio/Audio Random Container", "NewAudioRandomContainer", 1, typeof(Overcore.Audio.AudioRandomContainer)),
-        new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData))
+        new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData)),
+        new Entry("Rendering/Render Texture", "NewRenderTexture", 0, typeof(Overcore.Rendering.RenderTexture))
     ];
 
     /// <summary>

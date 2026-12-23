@@ -73,12 +73,12 @@ names and the same meaning:
 
 | `Light` member | Type | Default | Meaning |
 | :--- | :--- | :--- | :--- |
-| `Shadows` | `ShadowType` | `Soft` | `None`, `Hard`, `Soft`. `Soft` uses a weighted 3x3 PCF filter; `None` still lets the light be a receiver of other lights' shadows. Directional lights use cascades, point lights use six perspective faces, and spot lights use one perspective projection. Local maps support four casting local lights per frame and are capped at 1024 texels per side. |
+| `Shadows` | `ShadowType` | `Soft` | `None`, `Hard`, `Soft`. `Soft` uses a weighted 3x3 PCF filter; `None` still lets the light be a receiver of other lights' shadows. Directional lights use cascades, point lights use six perspective faces, and spot lights use one perspective projection. Local maps pack into one 2048² atlas texture: up to 16 casting locals (≤64 faces) per frame, each tile at most 1024 texels a side and negotiated down under texel pressure (§8). |
 | `ShadowStrength` | `float` `0..1` | `1` | How dark the shadow is. `0.4` is a shadow that lets a fifth of the light through — Unity's answer to a scene with no bounce lighting. |
 | `ShadowBias` | `float` | `0.02` | Depth bias, in world units along the light (§6.1). |
 | `ShadowNormalBias` | `float` | `0.4` | Normal offset, in shadow-map texels (§6.1). |
 | `ShadowNearPlane` | `float` | `0.2` | Directional receivers ignore shadows nearer than this camera-space depth; local point/spot projections use it as their near clip plane. |
-| `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels for directional maps; local maps currently cap at 1024 texels a side to bound array memory. |
+| `ShadowResolution` | `ShadowResolution` | `High` | `Low`, `Medium`, `High`, `VeryHigh` = 512, 1024, 2048, 4096 texels for directional maps; local tiles cap at 1024 texels a side inside the atlas — the atlas texel budget binds, not an array size (§8). |
 | `CullingMask` | `LayerMask` | `Everything` | The layers this light reaches. A light that reaches no layer the camera draws is dropped before its uniforms are uploaded; a caster on a layer the casting light does not list is absent from that light's depth map (§5.2). |
 
 `Light.CullingMask` **is** on this list now — it was deliberately absent while `Light` had no mask at all, and the
@@ -366,12 +366,27 @@ There is one directional light casting per frame, so there is one allocation to 
 obvious alternative, a texture array per light, is what a two-directional-light future would need and is not what this
 increment builds.
 
+**Local lights have a different target, and it is not an array.** Each point/spot face renders into a tile of one
+square atlas texture (`LocalShadowAtlasTarget`, 2048² of `DepthComponent24`, nearest, clamped — the same terms as
+above). A layer array could not negotiate resolutions: every layer shares one size, so one 1024 light would force
+all of them to 1024². Tiles let each light ask for its own `ShadowResolution` (≤1024) and negotiate down when the
+texel budget runs out — `LocalShadowAtlas` packs the frame, by count first at 256² tiles and then growing
+resolutions in admission order (§8 states the budget). The pass clears the atlas once and renders each face under
+its tile's viewport, so no face ever depth-tests against another's texels.
+
 ### 5.2 What is drawn
 
 Every `GameObject` that is `ActiveInHierarchy`, has a `MeshRenderer` with a non-null `Mesh`, `Enabled` true and
 `CastShadows` not `Off` — **and its `Skybox`, if any, is excluded**: the sky is a source of light, not an occluder.
 That exclusion is the same one both existing passes already apply, and it is easy to lose in a third pass written by
 copying the first.
+
+**Which list.** Since docs/render-pipeline.md §4.8, that set is built once by
+`RenderList.BuildShadowCasters(objects, culler)` and both depth passes draw from the resulting
+`ShadowCasterInstance`s: the camera culler's layer policy applies at the builder (the frustum does not — an
+off-screen caster still shadows into the slice), and an enabled `LODGroup` claims its levels, so exactly one
+level casts, picked by screen height over the caster-valid levels. The per-light mask and per-cascade slice
+tests below still apply on top of the subset, per map.
 
 **Which light.** Casters are drawn for the one directional light the frame shades from — the first enabled one the
 scene lists, which is exactly the light `Program.UploadLights` picks with
@@ -598,6 +613,20 @@ is a scene that is simply, uniformly lit:
 | `uReceiveShadows` | `int` | `0` short-circuits the whole receiver. |
 | `uCameraForward` | `vec3` | The view depth's axis (§6.3). Already derivable from the existing view matrix, but uploaded so the shader does not invert a matrix per fragment. |
 
+Point and spot receivers ride the same programs on a parallel contract, matched by `(type, index-within-type)`
+against the Forward+ tiled table's lanes:
+
+| Uniform | Type | Meaning |
+| :--- | :--- | :--- |
+| `uLocalShadowMap` | `sampler2D` | The atlas (§5.1): every admitted face is a tile, addressed by its rect below. Unit 11. |
+| `uLocalShadowMatrices` | `sampler2D` (data) | One slot per face: four texels per matrix (`LocalShadowMatrix`), then one rect texel per slot (`LocalShadowRect`: minU, minV, sizeU, sizeV). Unit 6, beside the bone palette's data texture. |
+| `uLocalShadowInfo[16]` | `vec4[16]` | Per casting light: (type, index within type, first slot, 1/tileTexels). The last is the normal offset's texel size for that light's negotiated tile. |
+| `uLocalShadowParameters[16]` | `vec4[16]` | (strength, bias, normalBias, soft) per casting light, as `Light` sets them. |
+| `uLocalShadowMeta` | `vec4` | (casting count, 1/atlasSide — the PCF tap step in atlas UV, rect-row texel offset in the data texture, 0). |
+
+PCF taps clamp into the face's rect before sampling, so a tap at the frustum's rim repeats the edge texel rather
+than reading the neighbouring tile; with NEAREST filtering that is exact, not an approximation.
+
 A light whose `Shadows` is `None` never reaches the shader: `ShadowFrame.Build` returns `ShadowFrame.None`, the depth
 pass draws nothing, and the receiver uploads `uReceiveShadows = 0`. That is a stronger version of the original intent
 below it — no separate "shadows off" code path in the shader, only a uniform that short-circuits the receiver — and it
@@ -611,7 +640,7 @@ in a scene that does is the same short circuit rather than a per-object shader v
 `OpenTKRenderer.RenderScenePass` gains one step, and it goes first:
 
 ```
-1. shadow pass, cascade 0..n-1  (depth only, no colour, no MSAA)
+1. shadow pass, cascades then local faces  (depth only, no colour, no MSAA; locals into atlas tiles)
 2. skybox                       (unchanged, no shadows)
 3. static scene pass            (with receiver)
 4. skinned scene pass           (with receiver)
@@ -683,7 +712,13 @@ bias, or which term it multiplies, and all of §6 is that kind of claim. The gat
 - **One directional light casts.** Two directional lights already shade as one, and now cast as one (§5.2). Unity
   shadows every light that says it should; matching that is a texture array per light and a second cascade set, and it
   belongs with the point/spot work rather than before it.
-- **Local shadow budget is bounded.** Up to four point/spot lights cast in a frame, with point lights consuming six array layers each and spot lights one. Local map resolution is capped at 1024; scenes that need many high-resolution local shadows need atlas budgeting and GPU/runtime profiling before that limit can safely rise.
+- **Local shadow budget is an atlas, not a count.** Up to 16 point/spot lights cast in a frame (≤64 faces), packed
+  as tiles of one 2048² depth texture — a bounded 12 MB at `DepthComponent24`, where the old layer array's worst
+  case (four 1024 point lights) was already 72 MB with no bound stated. Admission is by count first (everybody fits
+  at 256²), then resolutions grow toward each light's `ShadowResolution` (≤1024) in scene order, so a crowded
+  frame degrades tile size rather than dropping casters wholesale; the 17th casting light, and any light past 64
+  faces, casts nothing. Raising the atlas side (4096² = 48 MB) is a profiling decision, not a correctness one, and
+  stays behind that constant until a scene measures the need.
 - **No occlusion culling, and no culling hierarchy.** §5.2 tests each caster's box against each cascade's slice (and
   now against the camera's `ViewCuller` first — `docs/culling.md`), so an object is not drawn into a cascade that
   cannot see it — but the test is an iteration over a flat list, so it is `casters × cascades` box tests a frame. A BVH over the scene's objects is what removes that, and it is what a scene
@@ -793,6 +828,11 @@ second is `glslang` agreeing the file is legal GLSL, and neither is a rendered f
 | ✔ Every stage compiles, and all ten programs link, in CI under `glslang` | the class of error no C# test can see: mismatched varyings, a name used before its declaration, a storage qualifier the stage may not use |
 | ✔ The cascade index is declared before the array is subscripted with it | the exact bug that shipped, in both receivers |
 | ✔ The pairs CI compiles are the pairs the renderers link | that a program added to a renderer without a line in the workflow is a program nobody is checking |
+| ✔ Six medium spots all cast in the atlas, negotiating 1024/1024/1024/512/256/256 | §5.1's texel budget: admission by count, then resolution in order — six casters where the layer cap allowed four |
+| ✔ A medium point light negotiates its cube to 512 tiles, not off | the halving ladder, and that a light is placed whole or not at all |
+| ✔ Every local tile is a square inside the atlas and no two overlap | that a shared texel can never blend two lights' depths |
+| ✔ The seventeenth casting local is past the receiver arrays | the 16-light cap the uniform arrays size |
+| ✔ The matrices-then-rects row packs 64 slots (320 texels); unused slots are identity with zero rects | the data-texture contract both receivers fetch, §6.5 |
 
 ## 10. Where the code lives
 
@@ -809,6 +849,9 @@ layer reuses rather than adds.
 | ✔ Per-light shadow properties | `src/Overcore/Rendering/Light.cs` |
 | ✔ Per-renderer casting and receiving modes | `src/Overcore/Rendering/MeshRenderer.cs` |
 | ✔ The layered depth texture and its per-layer framebuffer | `src/Overcore/Rendering/OpenTK/ShadowDepthTarget.cs` |
+| ✔ The local atlas packing: texel budget, shelf layout, count-then-resolution admission | `src/Overcore/Rendering/Shadows/LocalShadowAtlas.cs` |
+| ✔ The atlas depth texture (2D, one framebuffer, tile viewports) | `src/Overcore/Rendering/OpenTK/LocalShadowAtlasTarget.cs` |
+| ✔ The matrices-and-rects data row the receivers fetch | `src/Overcore/Rendering/Shadows/LocalShadowMatrixData.cs`, `src/Overcore/Rendering/OpenTK/OpenGLLocalShadowMatrixTexture.cs` |
 | ✔ The four depth passes, the caster cull and the pass's GL state | `src/Overcore/Rendering/OpenTK/OpenGLShadowRenderer.cs` |
 | ✔ The receiver's uniforms and their upload | `src/Overcore/Rendering/OpenTK/OpenGLSceneRenderer.cs` |
 | ✔ The component factory, and the mesh renderer's non-nested properties | `src/Overcore/Scenes/ComponentDeserializer.cs` |

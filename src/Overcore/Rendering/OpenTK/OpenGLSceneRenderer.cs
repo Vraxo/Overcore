@@ -15,8 +15,12 @@ internal class OpenGLSceneRenderer : IDisposable
 {
     internal readonly record struct TransparentDraw(float ViewDepth, GameObject GameObject, MeshRenderer Renderer, MeshSubmesh Submesh);
 
-    internal const int MaxPointLights = 4;
-    internal const int MaxSpotLights = 4;
+    /// <summary>
+    /// The Forward+ light table's unit (table, tile table and tile lists in one texture). Texture16 is the first
+    /// unit past the sixteen every other sampler already owns; where a driver exposes no seventeenth image unit
+    /// the texture is not created and the receivers' tile loops stay empty.
+    /// </summary>
+    internal const TextureUnit TiledLightTextureUnit = TextureUnit.Texture16;
 
     /// <summary>The cascade array's length in the shader, which GLSL 330 requires to be a literal.</summary>
     internal const int MaxShadowCascades = 4;
@@ -52,6 +56,7 @@ internal class OpenGLSceneRenderer : IDisposable
     internal static int SamplerIndex(TextureUnit unit) => unit - TextureUnit.Texture0;
     internal readonly int _brdfLutHandle;
     internal readonly OpenGLLocalShadowMatrixTexture _localShadowMatrixTexture;
+    internal readonly OpenGLTiledLightTexture _tiledLightTexture;
     internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     internal List<GameObject> _frameObjects = [];
     internal ViewCuller _culler = ViewCuller.Everything;
@@ -64,12 +69,30 @@ internal class OpenGLSceneRenderer : IDisposable
     /// </summary>
 
     internal readonly OpenGLSceneProgram _static;
+
+    /// <summary>The static program's instanced twin (render-list runs), reading per-instance attributes.</summary>
+    internal readonly OpenGLSceneProgram _staticInstanced;
     internal readonly OpenGLSceneProgram _skinned;
     internal readonly int _boneTextureLocation;
+
+    /// <summary>
+    /// A §4.4 prepass program with its cached uniform locations. Raw <see cref="ShaderProgram"/>s, not
+    /// <see cref="OpenGLSceneProgram"/>s: the prepass uploads only model/view/projection (and the bone
+    /// palette unit for the skinning twin) — anything else it might set does not exist in these programs.
+    /// Null when the prepass stage failed to build; <see cref="RenderPrepass"/> then reports false.
+    /// </summary>
+    internal readonly record struct PrepassProgram(ShaderProgram Program, int Model, int View, int Projection, int BoneTexture);
+
+    internal readonly PrepassProgram? _prepass;
+    internal readonly PrepassProgram? _prepassInstanced;
+    internal readonly PrepassProgram? _prepassSkinned;
 
     /// <summary>The same two programs with a material's custom shader compiled into them.</summary>
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticVariants;
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _skinnedVariants;
+
+    /// <summary>The instanced twin's custom-shader variants, for script instances (§8 increment 6).</summary>
+    internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticInstancedVariants;
     internal readonly int _whiteTexture;
     internal OpenGLSceneFrame? _frame;
     internal long _frameNumber;
@@ -80,19 +103,44 @@ internal class OpenGLSceneRenderer : IDisposable
     public OpenGLSceneRenderer()
     {
         _static = new OpenGLSceneProgram("Shaders/scene.vert", "Shaders/scene.frag", "scene");
+        _staticInstanced = OpenGLSceneProgram.CreateInstanced("Shaders/scene.vert", "Shaders/scene.frag");
 
         // The skinning program: the same lighting, with the bone palette applied in the vertex stage. A second program
         // rather than a branch, because the branch would cost every static vertex a texture fetch it never uses.
         _skinned = new OpenGLSceneProgram("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
         _boneTextureLocation = _skinned.Location("uBoneTexture");
+        _prepass = CreatePrepass("Shaders/scene.vert", "Shaders/prepass.frag", instanced: false);
+        _prepassInstanced = CreatePrepass("Shaders/scene.vert", "Shaders/prepass.frag", instanced: true);
+        _prepassSkinned = CreatePrepass("Shaders/skin.vert", "Shaders/prepass.frag", instanced: false);
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
+        _tiledLightTexture = new OpenGLTiledLightTexture(TiledLightTextureUnit);
         _staticVariants = new(source => new OpenGLSceneVariant(_static.Variant(source), source), errorFallback: true);
         _skinnedVariants = new(source => new OpenGLSceneVariant(_skinned.Variant(source), source), errorFallback: true);
+        _staticInstancedVariants = new(source => new OpenGLSceneVariant(_staticInstanced.Variant(source, instanced: true), source), errorFallback: true);
         _whiteTexture = OpenGLCustomUniforms.CreateWhiteTexture();
 
         MeshData = new OpenGLSceneRendererMeshData(this);
         RenderPass = new OpenGLSceneRendererRenderPass(this);
+    }
+
+    private static PrepassProgram? CreatePrepass(string vertexPath, string fragmentPath, bool instanced)
+    {
+        ShaderProgram? program = OpenGLSceneProgram.CreatePrepassProgram(vertexPath, fragmentPath, instanced);
+        if (program is null)
+        {
+            return null;
+        }
+
+        // The bone uniform exists only on the skinning twin; asking the others would warn for a location
+        // that is legitimately absent, so missing-uniform warnings are off for all three.
+        program.WarnOnMissingUniforms = false;
+        return new PrepassProgram(
+            program,
+            program.GetUniformLocation("model"),
+            program.GetUniformLocation("view"),
+            program.GetUniformLocation("projection"),
+            program.GetUniformLocation("uBoneTexture"));
     }
 
     internal static int CreateBrdfLut()
@@ -149,8 +197,22 @@ internal class OpenGLSceneRenderer : IDisposable
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
         ViewCuller? culler = null,
-        SceneFog? fog = null) =>
-        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog);
+        SceneFog? fog = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog, occlusion);
+
+    /// <summary>
+    /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
+    /// target the caller bound. Returns false when no prepass program could be built — GTAO/DOF then
+    /// stay off for the frame rather than sampling a stale target.
+    /// </summary>
+    public bool RenderPrepass(
+        IEnumerable<GameObject> gameObjects,
+        Matrix4 view,
+        Matrix4 projection,
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.RenderPrepass(gameObjects, view, projection, culler, occlusion);
 
     internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton) =>
         MeshData.GetOrCreateSkinnedData(renderer, skeleton);
@@ -160,12 +222,19 @@ internal class OpenGLSceneRenderer : IDisposable
 
     public void Dispose()
     {
+        MeshData.DisposeInstancedData();
         _static.Dispose();
+        _staticInstanced.Dispose();
         _skinned.Dispose();
+        _prepass?.Program.Dispose();
+        _prepassInstanced?.Program.Dispose();
+        _prepassSkinned?.Program.Dispose();
         _staticVariants.Dispose();
         _skinnedVariants.Dispose();
+        _staticInstancedVariants.Dispose();
         GL.DeleteTexture(_whiteTexture);
         _localShadowMatrixTexture.Dispose();
+        _tiledLightTexture.Dispose();
         GL.DeleteTexture(_brdfLutHandle);
     }
 }

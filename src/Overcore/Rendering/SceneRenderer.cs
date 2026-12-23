@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -13,8 +14,13 @@ namespace Overcore;
 
 public class SceneRenderer : IDisposable
 {
+    /// <summary>Vec4 entries the tiled-light structured buffer holds: table (budget-capped), tile table and
+    /// tile lists together. Lists past this capacity truncate with a warning, as on the OpenGL texture.</summary>
+    internal const int TiledLightCapacity = 1_048_576;
+
     internal readonly DeviceBuffer _mvpBuffer;
     internal readonly DeviceBuffer _lightingBuffer;
+    internal readonly DeviceBuffer _tiledLightBuffer;
     internal readonly DeviceBuffer _shadowPropertiesBuffer;
     internal readonly DeviceBuffer _localShadowPropertiesBuffer;
     internal Pipeline _pipeline;
@@ -43,6 +49,25 @@ public class SceneRenderer : IDisposable
     internal ResourceSet? _environmentSet;
     internal readonly Dictionary<(object Local, object Secondary, object Global), ResourceSet> _environmentSets = [];
 
+    // Mesh-keyed backend data for script runs (§8 increment 6): script instances have no MeshRenderer to
+    // cache on (BackendData lives there), so the draw creates its data by mesh and keeps it here.
+    private readonly Dictionary<Mesh, VeldridMeshRendererData> _scriptMeshData = [];
+
+    /// <summary>Returns the mesh-keyed backend data for a script run's mesh, creating it on first use
+    /// (§8 increment 6). The MeshRenderer-keyed cache cannot serve script instances — they have no
+    /// MeshRenderer to cache on — so their data lives in <see cref="_scriptMeshData"/> for the renderer's
+    /// lifetime.</summary>
+    internal VeldridMeshRendererData GetOrCreateMeshData(Mesh mesh)
+    {
+        if (!_scriptMeshData.TryGetValue(mesh, out VeldridMeshRendererData? data))
+        {
+            data = new VeldridMeshRendererData(_graphicsDevice, mesh);
+            _scriptMeshData.Add(mesh, data);
+        }
+
+        return data;
+    }
+
     // Outline rendering resources
     internal readonly Shader _outlineVertexShader;
     internal readonly Shader _outlineFragmentShader;
@@ -60,6 +85,22 @@ public class SceneRenderer : IDisposable
     internal Pipeline _skinnedTransparentPipeline;
     internal Pipeline _skinnedTransparentDoubleSidedPipeline;
     internal Pipeline _skinnedOutlinePipeline;
+
+    // Instanced static pipelines: the opaque states with a second, per-instance vertex layout bound at slot 1.
+    internal readonly Shader _instancedVertexShader;
+    internal readonly VertexLayoutDescription _instanceLayout;
+    internal Pipeline _instancedPipeline;
+    internal Pipeline _instancedDoubleSidedPipeline;
+
+    // §4.4 prepass: the scene vertex stages over a normal-only fragment stage, against the depth+normal
+    // target (see SceneRendererPipelines.SetPrepassFramebuffer). Opaque states only.
+    internal readonly Shader _prepassFragmentShader;
+    internal Pipeline _prepassPipeline;
+    internal Pipeline _prepassDoubleSidedPipeline;
+    internal Pipeline _prepassInstancedPipeline;
+    internal Pipeline _prepassInstancedDoubleSidedPipeline;
+    internal Pipeline _prepassSkinnedPipeline;
+    internal Pipeline _prepassSkinnedDoubleSidedPipeline;
 
     internal readonly record struct TransparentDraw(
         float ViewDepth,
@@ -85,16 +126,20 @@ public class SceneRenderer : IDisposable
         ResourceFactory factory = gd.ResourceFactory;
 
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _lightingBuffer = factory.CreateBuffer(new BufferDescription(30 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _lightingBuffer = factory.CreateBuffer(new BufferDescription(7 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
+            BufferUsage.StructuredBufferReadOnly | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription((24 * 4 + 4 + 4 + 1) * 16,
+        _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(
+            ((LocalShadowMatrixData.MatrixCount * 4) + (LocalShadowAtlas.MaxLights * 2) + LocalShadowAtlas.MaxFaces + 1) * 16,
             BufferUsage.UniformBuffer | BufferUsage.Dynamic));
 
         _mvpLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("MvpBuffer", ResourceKind.UniformBuffer, ShaderStages.Vertex),
             new ResourceLayoutElementDescription("LightingProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("ShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
-            new ResourceLayoutElementDescription("LocalShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
+            new ResourceLayoutElementDescription("LocalShadowProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("TiledLights", ResourceKind.StructuredBufferReadOnly, ShaderStages.Fragment)));
         _environmentLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("IrradianceTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
             new ResourceLayoutElementDescription("IrradianceSampler", ResourceKind.Sampler, ShaderStages.Fragment),
@@ -123,7 +168,7 @@ public class SceneRenderer : IDisposable
         _fallbackShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 4,
             PixelFormat.D24_UNorm_S8_UInt, TextureUsage.DepthStencil | TextureUsage.Sampled));
         _fallbackShadowView = factory.CreateTextureView(_fallbackShadowTexture);
-        _fallbackLocalShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 24,
+        _fallbackLocalShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1,
             PixelFormat.D24_UNorm_S8_UInt, TextureUsage.DepthStencil | TextureUsage.Sampled));
         _fallbackLocalShadowView = factory.CreateTextureView(_fallbackLocalShadowTexture);
         _shadowSampler = factory.CreateSampler(new SamplerDescription
@@ -154,13 +199,23 @@ public class SceneRenderer : IDisposable
                 new ResourceLayoutElementDescription("MaterialProperties", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
 
         _mvpResourceSet = factory.CreateResourceSet(new ResourceSetDescription(_mvpLayout,
-            _mvpBuffer, _lightingBuffer, _shadowPropertiesBuffer, _localShadowPropertiesBuffer));
+            _mvpBuffer, _lightingBuffer, _shadowPropertiesBuffer, _localShadowPropertiesBuffer, _tiledLightBuffer));
 
         _boneLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("BoneTexture", ResourceKind.TextureReadOnly, ShaderStages.Vertex),
             new ResourceLayoutElementDescription("BoneSampler", ResourceKind.Sampler, ShaderStages.Vertex)));
 
         (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = SceneRendererShaders.LoadShaders(factory);
+        _instancedVertexShader = SceneRendererShaders.LoadInstancedVertexShader(factory);
+        _prepassFragmentShader = SceneRendererShaders.LoadPrepassFragmentShader(factory);
+        // The per-instance slot: five Float4 lanes (four matrix columns, one tint) at an instance step rate of 1.
+        // Locations 7–11 follow the per-vertex layout's seven elements, which is what the instanced stage declares.
+        _instanceLayout = new VertexLayoutDescription((uint)InstanceData.SizeInBytes, 1,
+            new VertexElementDescription("InstanceColumn0", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn1", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn2", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceColumn3", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4),
+            new VertexElementDescription("InstanceTint", VertexElementSemantic.TextureCoordinate, VertexElementFormat.Float4));
         (_outlineVertexShader, _outlineFragmentShader, _skinnedOutlineVertexShader, _skinnedOutlineFragmentShader) = SceneRendererShaders.LoadOutlineShaders(factory);
 
         Pipelines = new SceneRendererPipelines(this);
@@ -188,9 +243,25 @@ public class SceneRenderer : IDisposable
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
         TextureView? localShadowMap,
-        ViewCuller? culler = null) =>
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
         RenderPass.Render(commandList, view, projection, scene, backendDataProvider, lights, cameraPosition, cameraForward,
-            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler);
+            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler, occlusion);
+
+    /// <summary>
+    /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
+    /// target the caller bound. Returns false when no prepass pipeline could be built — GTAO/DOF then
+    /// stay off for the frame rather than sampling a stale target.
+    /// </summary>
+    public bool RenderPrepass(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        IEnumerable<GameObject> scene,
+        Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.RenderPrepass(commandList, view, projection, scene, backendDataProvider, culler, occlusion);
 
     public void RenderOutline(CommandList commandList, Matrix4x4 view, Matrix4x4 projection, GameObject gameObject, dynamic backendData) =>
         RenderPass.RenderOutline(commandList, view, projection, gameObject, backendData);
@@ -207,7 +278,17 @@ public class SceneRenderer : IDisposable
         _skinnedTransparentDoubleSidedPipeline?.Dispose();
         _outlinePipeline?.Dispose();
         _skinnedOutlinePipeline?.Dispose();
+        _instancedPipeline?.Dispose();
+        _instancedDoubleSidedPipeline?.Dispose();
+        _prepassPipeline?.Dispose();
+        _prepassDoubleSidedPipeline?.Dispose();
+        _prepassInstancedPipeline?.Dispose();
+        _prepassInstancedDoubleSidedPipeline?.Dispose();
+        _prepassSkinnedPipeline?.Dispose();
+        _prepassSkinnedDoubleSidedPipeline?.Dispose();
         _vertexShader.Dispose();
+        _instancedVertexShader.Dispose();
+        _prepassFragmentShader.Dispose();
         _fragmentShader.Dispose();
         _skinnedVertexShader.Dispose();
         _skinnedFragmentShader.Dispose();
@@ -239,5 +320,13 @@ public class SceneRenderer : IDisposable
         _mvpResourceSet.Dispose();
         _mvpBuffer.Dispose();
         _lightingBuffer.Dispose();
+        _tiledLightBuffer.Dispose();
+        RenderPass.DisposeInstanceBuffer();
+        foreach (VeldridMeshRendererData data in _scriptMeshData.Values)
+        {
+            data.Dispose();
+        }
+
+        _scriptMeshData.Clear();
     }
 }

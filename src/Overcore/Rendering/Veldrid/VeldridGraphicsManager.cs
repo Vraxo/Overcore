@@ -1,4 +1,4 @@
-﻿using Veldrid;
+using Veldrid;
 using Veldrid.Sdl2;
 
 namespace Overcore;
@@ -28,6 +28,21 @@ public class VeldridGraphicsManager : IDisposable
     public Framebuffer BloomTempFramebuffer { get; private set; }
     public Veldrid.Texture BloomTempColorTarget { get; private set; }
     public TextureView BloomTempColorView { get; private set; }
+
+    // §4.4 prepass: world normal (colour) + sampleable D32 depth, full resolution
+    public Framebuffer PrepassFramebuffer { get; private set; }
+    public Veldrid.Texture PrepassNormalTarget { get; private set; }
+    public TextureView PrepassNormalView { get; private set; }
+    public Veldrid.Texture PrepassDepthTarget { get; private set; }
+    public TextureView PrepassDepthView { get; private set; }
+
+    // §4.5 GTAO / DOF intermediates, resolved-HDR shaped (the graph's GtaoOut/DofOut descriptors)
+    public Framebuffer GtaoFramebuffer { get; private set; }
+    public Veldrid.Texture GtaoColorTarget { get; private set; }
+    public TextureView GtaoColorView { get; private set; }
+    public Framebuffer DofFramebuffer { get; private set; }
+    public Veldrid.Texture DofColorTarget { get; private set; }
+    public TextureView DofColorView { get; private set; }
 
 
     public Framebuffer SwapchainFramebuffer => GraphicsDevice.SwapchainFramebuffer;
@@ -100,6 +115,31 @@ public class VeldridGraphicsManager : IDisposable
         BloomTempColorView = GraphicsDevice.ResourceFactory.CreateTextureView(BloomTempColorTarget);
 
         BloomTempFramebuffer = GraphicsDevice.ResourceFactory.CreateFramebuffer(new FramebufferDescription(null, BloomTempColorTarget));
+
+        // §4.4 prepass: world normal (R16G16B16A16F) + sampleable D32 depth, full resolution.
+        PrepassNormalTarget = GraphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, (uint)height, 1, 1, colorFormat,
+            TextureUsage.RenderTarget | TextureUsage.Sampled));
+        PrepassNormalView = GraphicsDevice.ResourceFactory.CreateTextureView(PrepassNormalTarget);
+        PrepassDepthTarget = GraphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, (uint)height, 1, 1, PixelFormat.D32_Float_S8_UInt,
+            TextureUsage.DepthStencil | TextureUsage.Sampled));
+        PrepassDepthView = GraphicsDevice.ResourceFactory.CreateTextureView(PrepassDepthTarget);
+        PrepassFramebuffer = GraphicsDevice.ResourceFactory.CreateFramebuffer(new FramebufferDescription(
+            PrepassDepthTarget, PrepassNormalTarget));
+
+        // §4.5 GTAO / DOF intermediates.
+        GtaoColorTarget = GraphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, (uint)height, 1, 1, colorFormat,
+            TextureUsage.RenderTarget | TextureUsage.Sampled));
+        GtaoColorView = GraphicsDevice.ResourceFactory.CreateTextureView(GtaoColorTarget);
+        GtaoFramebuffer = GraphicsDevice.ResourceFactory.CreateFramebuffer(new FramebufferDescription(null, GtaoColorTarget));
+
+        DofColorTarget = GraphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, (uint)height, 1, 1, colorFormat,
+            TextureUsage.RenderTarget | TextureUsage.Sampled));
+        DofColorView = GraphicsDevice.ResourceFactory.CreateTextureView(DofColorTarget);
+        DofFramebuffer = GraphicsDevice.ResourceFactory.CreateFramebuffer(new FramebufferDescription(null, DofColorTarget));
     }
 
     private void DisposeResources()
@@ -120,6 +160,20 @@ public class VeldridGraphicsManager : IDisposable
         BloomTempColorView?.Dispose();
         BloomTempColorTarget?.Dispose();
         BloomTempFramebuffer?.Dispose();
+
+        PrepassNormalView?.Dispose();
+        PrepassNormalTarget?.Dispose();
+        PrepassDepthView?.Dispose();
+        PrepassDepthTarget?.Dispose();
+        PrepassFramebuffer?.Dispose();
+
+        GtaoColorView?.Dispose();
+        GtaoColorTarget?.Dispose();
+        GtaoFramebuffer?.Dispose();
+
+        DofColorView?.Dispose();
+        DofColorTarget?.Dispose();
+        DofFramebuffer?.Dispose();
     }
 
     public void Dispose()

@@ -1,6 +1,8 @@
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Text;
@@ -34,7 +36,7 @@ public sealed class VeldridShadowRenderer : IDisposable
     private Framebuffer[] _layerFramebuffers = [];
     private Veldrid.Texture? _localDepthTexture;
     private TextureView? _localDepthView;
-    private Framebuffer[] _localFramebuffers = [];
+    private Framebuffer? _localFramebuffer;
     private ResourceFactory Factory => _device.ResourceFactory;
 
     public TextureView? ShadowMapView => _depthView;
@@ -72,12 +74,14 @@ public sealed class VeldridShadowRenderer : IDisposable
 
         if (frame.Cascades.Count > 0)
             EnsureTarget(frame.Resolution, frame.Cascades.Count);
-        int localLayerCount = frame.LocalLights.Sum(light => light.FaceCount);
-        if (localLayerCount > 0)
-            EnsureLocalTarget(frame.LocalResolution, localLayerCount);
-        EnsurePipeline(_layerFramebuffers.FirstOrDefault() ?? _localFramebuffers.First());
+        if (frame.LocalLights.Count > 0)
+            EnsureLocalTarget(frame.LocalAtlasSide);
+        EnsurePipeline(_layerFramebuffers.FirstOrDefault() ?? _localFramebuffer!);
 
-        List<GameObject> casters = [.. ShadowCasters.Collect(gameObjects)];
+        // §4.8: the casters are the render list's subset — the same builder the OpenGL depth pass consumes, so
+        // colour and depth cannot disagree about what exists. Per-light mask and per-cascade fit still apply.
+        IReadOnlyList<ShadowCasterInstance> casters =
+            RenderList.BuildShadowCasters(gameObjects.ToList(), frame.Culler ?? ViewCuller.Everything);
         commandList.SetGraphicsResourceSet(0, _mvpSet);
 
         for (int layer = 0; layer < frame.Cascades.Count; layer++)
@@ -89,34 +93,44 @@ public sealed class VeldridShadowRenderer : IDisposable
                 casters, rendererData, resources);
         }
 
-        foreach (LocalShadowLight light in frame.LocalLights)
-        for (int face = 0; face < light.FaceCount; face++)
+        if (frame.LocalLights.Count > 0)
         {
-            int layer = light.FirstLayer + face;
-            commandList.SetFramebuffer(_localFramebuffers[layer]);
-            commandList.SetViewport(0, new Viewport(0, 0, frame.LocalResolution, frame.LocalResolution, 0, 1));
+            // One clear for the whole atlas, then every face renders into its tile. Veldrid viewports are
+            // top-left origin while the frame's tiles are bottom-left, hence the y flip; the rects packed
+            // for the receiver flip the same way, so the two agree.
+            commandList.SetFramebuffer(_localFramebuffer!);
             commandList.ClearDepthStencil(1f, 0);
-            DrawCasters(commandList, light.ViewProjections[face], null, frame, light.Light,
-                casters, rendererData, resources);
+
+            foreach (LocalShadowLight light in frame.LocalLights)
+            for (int face = 0; face < light.FaceCount; face++)
+            {
+                Vector4 tile = light.Tiles[face];
+                commandList.SetViewport(0, new Viewport(tile.X, frame.LocalAtlasSide - tile.Y - tile.W, tile.Z, tile.W, 0, 1));
+                DrawCasters(commandList, light.ViewProjections[face], null, frame, light.Light,
+                    casters, rendererData, resources);
+            }
         }
 
         return frame.Cascades.Count > 0 ? _depthView : null;
     }
 
     private void DrawCasters(CommandList commandList, Matrix4x4 lightViewProjection, int? cascade,
-        ShadowFrame frame, Light? light, List<GameObject> casters,
+        ShadowFrame frame, Light? light, IReadOnlyList<ShadowCasterInstance> casters,
         Func<MeshRenderer, VeldridMeshRendererData> rendererData, IResourceManager resources)
     {
-        foreach (GameObject gameObject in casters)
+        foreach (ShadowCasterInstance caster in casters)
         {
-            MeshRenderer? renderer = gameObject.GetComponent<MeshRenderer>();
-            if (renderer?.Mesh is null || !renderer.Enabled || renderer.CastShadows == ShadowCastingMode.Off ||
-                !ShadowCasters.IsVisibleToLight(gameObject, light) ||
+            GameObject gameObject = caster.GameObject;
+            MeshRenderer renderer = caster.Renderer;
+
+            // The subset already guarantees a live caster renderer; what remains per map is this light's mask
+            // and this cascade's slice.
+            if (!ShadowCasters.IsVisibleToLight(gameObject, light) ||
                 !ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler))
                 continue;
 
             VeldridMeshRendererData data = rendererData(renderer);
-            Matrix4x4 model = gameObject.Transform.GetModelMatrix();
+            Matrix4x4 model = caster.Model;
             SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
             bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
             data.UpdateBlendShapes(commandList, skinnedMesh);
@@ -167,23 +181,19 @@ public sealed class VeldridShadowRenderer : IDisposable
         }
     }
 
-    private void EnsureLocalTarget(int resolution, int layers)
+    private void EnsureLocalTarget(int side)
     {
-        int side = Math.Max(1, resolution);
-        if (_localDepthTexture is not null && _localDepthTexture.Width == (uint)side && _localDepthTexture.ArrayLayers == (uint)layers)
+        side = Math.Max(1, side);
+        if (_localDepthTexture is not null && _localDepthTexture.Width == (uint)side)
             return;
 
         DisposeLocalTarget();
-        _localDepthTexture = Factory.CreateTexture(TextureDescription.Texture2D((uint)side, (uint)side, 1, (uint)layers,
+        _localDepthTexture = Factory.CreateTexture(TextureDescription.Texture2D((uint)side, (uint)side, 1, 1,
             PixelFormat.D24_UNorm_S8_UInt, TextureUsage.DepthStencil | TextureUsage.Sampled));
         _localDepthView = Factory.CreateTextureView(new TextureViewDescription(_localDepthTexture));
-        _localFramebuffers = new Framebuffer[layers];
-        for (int layer = 0; layer < layers; layer++)
-        {
-            FramebufferAttachmentDescription depth = new(_localDepthTexture, (uint)layer);
-            _localFramebuffers[layer] = Factory.CreateFramebuffer(
-                new FramebufferDescription(depth, Array.Empty<FramebufferAttachmentDescription>()));
-        }
+        FramebufferAttachmentDescription depth = new(_localDepthTexture, 0);
+        _localFramebuffer = Factory.CreateFramebuffer(
+            new FramebufferDescription(depth, Array.Empty<FramebufferAttachmentDescription>()));
     }
 
     private void EnsurePipeline(Framebuffer output)
@@ -291,9 +301,8 @@ public sealed class VeldridShadowRenderer : IDisposable
 
     private void DisposeLocalTarget()
     {
-        foreach (Framebuffer framebuffer in _localFramebuffers)
-            framebuffer.Dispose();
-        _localFramebuffers = [];
+        _localFramebuffer?.Dispose();
+        _localFramebuffer = null;
         _localDepthView?.Dispose();
         _localDepthTexture?.Dispose();
         _localDepthView = null;

@@ -110,6 +110,31 @@ public class SceneManager : IDisposable
         OnActiveSceneChanged?.Invoke(ActiveScene);
     }
 
+    /// <summary>Opens an additive scene as a guest in the running world: it joins the open set (and starts with
+    /// it when the manager has started) without taking over as the active scene, so the host scene keeps winning
+    /// camera/skybox/fog and stays the static <see cref="Scene.Active"/> that scripts instantiate into. Only when
+    /// nothing is active does the additive scene become active — it is the world, after all. The
+    /// <see cref="Scene"/> constructor names every new scene as the static active one; this puts the host back.</summary>
+    private void OpenAdditiveScene(Scene scene)
+    {
+        if (_openScenes.All(s => s.Id != scene.Id))
+        {
+            _openScenes.Add(scene);
+        }
+
+        if (ActiveScene is null)
+        {
+            ActiveScene = scene;
+            Scene.Active = scene;
+            global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(scene, scene.GameObjects);
+            OnActiveSceneChanged?.Invoke(ActiveScene);
+            return;
+        }
+
+        Scene.Active = ActiveScene;
+        global::Overcore.Terrain.TerrainRuntime.SyncScene(scene, scene.GameObjects);
+    }
+
     public void CloseScene(Scene scene)
     {
         UnloadScene(scene);
@@ -304,7 +329,15 @@ public class SceneManager : IDisposable
         }
 
         Scene scene = new(scenePath, loaded);
-        OpenScene(scene);
+        if (mode == LoadSceneMode.Additive)
+        {
+            // A guest fragment (a streaming cell's scene) must not dethrone the host: see OpenAdditiveScene.
+            OpenAdditiveScene(scene);
+        }
+        else
+        {
+            OpenScene(scene);
+        }
 
         if (mode == LoadSceneMode.Single)
         {

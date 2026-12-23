@@ -3,6 +3,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Rendering.Shadows;
+using System.Numerics;
 using Xunit;
 
 namespace Overcore.Tests.Rendering;
@@ -105,6 +106,83 @@ public class ShadowFrameTests
         frame.LocalLights.Should().ContainSingle();
         frame.LocalLights[0].Light.Should().BeSameAs(casting);
         frame.LocalLights[0].LightIndex.Should().Be(0);
+    }
+
+    private static GameObject CastingLocal(LightType type, ShadowResolution resolution)
+    {
+        GameObject gameObject = new("lamp");
+        gameObject.AddComponent(new Light
+        {
+            Type = type,
+            Shadows = ShadowType.Hard,
+            Range = 20f,
+            ShadowResolution = resolution,
+        });
+        return gameObject;
+    }
+
+    [Fact]
+    public void SixMediumSpotsAllCastAndNegotiateWithinOneAtlas()
+    {
+        GameObject[] lamps = [.. Enumerable.Range(0, 6).Select(_ => CastingLocal(LightType.Spot, ShadowResolution.Medium))];
+        ShadowFrame frame = ShadowFrame.Build(lamps, Camera(), 1f);
+
+        // The old array budget stopped at four casting locals outright. The atlas admits by count first
+        // (everybody at 256), then grows resolutions in order: three full 1024 tiles, one negotiated to
+        // 512, and the tail at the floor — six casters where there were four.
+        frame.LocalLights.Should().HaveCount(6);
+        frame.LocalLights.Select(light => light.TileTexels).Should().Equal(1024, 1024, 1024, 512, 256, 256);
+    }
+
+    [Fact]
+    public void AMediumPointLightNegotiatesItsCubeDownToFitTheAtlas()
+    {
+        ShadowFrame frame = ShadowFrame.Build([CastingLocal(LightType.Point, ShadowResolution.Medium)], Camera(), 1f);
+
+        LocalShadowLight light = frame.LocalLights[0];
+        light.Tiles.Should().HaveCount(6);
+        // Six 1024 tiles need three shelf rows (3072 texels of height); six 512 tiles need two.
+        light.TileTexels.Should().Be(512);
+    }
+
+    [Fact]
+    public void LocalTilesStayInsideTheAtlasAndNeverOverlap()
+    {
+        GameObject[] lamps =
+        [
+            CastingLocal(LightType.Point, ShadowResolution.Medium),
+            CastingLocal(LightType.Spot, ShadowResolution.Low),
+            CastingLocal(LightType.Point, ShadowResolution.Low),
+            CastingLocal(LightType.Spot, ShadowResolution.Medium),
+            CastingLocal(LightType.Spot, ShadowResolution.Medium),
+        ];
+        ShadowFrame frame = ShadowFrame.Build(lamps, Camera(), 1f);
+
+        List<Vector4> tiles = [.. frame.LocalLights.SelectMany(light => light.Tiles)];
+        tiles.Should().NotBeEmpty();
+        tiles.Should().OnlyContain(tile => tile.X >= 0 && tile.Y >= 0
+            && tile.X + tile.Z <= LocalShadowAtlas.Side && tile.Y + tile.W <= LocalShadowAtlas.Side
+            && tile.Z == tile.W, "every tile is a square inside the atlas");
+        frame.LocalLights.Sum(light => light.FaceCount).Should().Be(tiles.Count);
+
+        // Pairwise disjoint: a shared texel would sample one light's depth as another's shadow.
+        for (int i = 0; i < tiles.Count; i++)
+        for (int j = i + 1; j < tiles.Count; j++)
+        {
+            Vector4 a = tiles[i];
+            Vector4 b = tiles[j];
+            bool overlap = a.X < b.X + b.Z && b.X < a.X + a.Z && a.Y < b.Y + b.W && b.Y < a.Y + a.W;
+            overlap.Should().BeFalse($"tiles {i} and {j} overlap");
+        }
+    }
+
+    [Fact]
+    public void TheSeventeenthCastingLocalIsBeyondTheReceiverArrays()
+    {
+        GameObject[] lamps = [.. Enumerable.Range(0, 17).Select(_ => CastingLocal(LightType.Spot, ShadowResolution.Low))];
+        ShadowFrame frame = ShadowFrame.Build(lamps, Camera(), 1f);
+
+        frame.LocalLights.Should().HaveCount(LocalShadowAtlas.MaxLights);
     }
 
     [Fact]
