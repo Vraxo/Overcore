@@ -34,10 +34,10 @@
 > Increment 6 is in: the `RenderTexture` asset (`Rendering/RenderTexture.cs`, a `ScriptableObject` in the
 > catalog) named by `Camera.TargetTexture`, rendered graph-less by extra cameras before the main pass on both
 > backends, and `Graphics.DrawMeshInstanced` script instances grouped into the list's `ScriptRuns` — see §4.6's
-> implementation note. Increment 7 is not built; increment 4's remaining step is handlers adopting pooled targets
-> from their current owners. This code was written without a compiler
+> implementation note. Increment 7's CPU occlusion core is in (see §4.7's implementation note); its streaming half and
+> increment 4's remaining step (handlers adopting pooled targets from their current owners) are not built. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
-> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests` and `RenderTextureTests`; the GPU draws — including the gated twelve-lamp test in
+> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests` and `OcclusionGridTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
 > [Culling](culling.md), [Shadows](shadows.md) and [Materials & PBR](materials.md): the structure that decides
 > *in what order, with what state, and to which targets* a frame is drawn. Today that structure is two hand-written
@@ -353,6 +353,19 @@ In dependency order, each reusing a precedent already in tree:
   hidden from the hierarchy) is the shape, with cells as authored scene fragments instead of generated terrain.
   Texture mip streaming (force-mip bias by distance, tail-only residency) is named in §9: the bundle system
   loads whole entries today (`docs/addressables.md` §8), and pretending otherwise would be dishonest here.
+
+> **Increment 7 (occlusion half) is in** (both backends): `OcclusionGrid`
+> (`Rendering/Culling/OcclusionGrid.cs`) divides the view into a 48×27 direction-space grid; the render-list
+> builder stamps it with every collected candidate's world bounds (a cell stamps only when all four corner
+> rays and the centre ray hit the bounds — corner coverage implies whole-cell coverage for a convex cone)
+> and submits only candidates whose every touched cell is stamped nearer than their closest point, less a
+> half-metre margin. Opt-in per camera (`Camera.OcclusionCulling`, default off); shadow casters, skinned
+> and transparent draws are unaffected, and script instances are never occluded. The stated approximation:
+> a stamp's depth is the maximum entry distance sampled at five points in the cell, so entry distance can
+> vary a little beyond the samples within a cell — the margin absorbs that, and footprints err large while
+> stamps err small everywhere else. Streaming cells and the HLOD impostor swap are **not** built: that half
+> of the gate (walking the island without a hitch frame) stays owed, as does increment 4's pooled-target
+> adoption.
 
 ### 4.8 Shadows consume the list
 

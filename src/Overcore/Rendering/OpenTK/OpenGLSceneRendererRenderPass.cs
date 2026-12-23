@@ -27,7 +27,8 @@ internal sealed class OpenGLSceneRendererRenderPass
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
         ViewCuller? culler = null,
-        SceneFog? fog = null)
+        SceneFog? fog = null,
+        OcclusionGrid? occlusion = null)
     {
         // Materialised once: each pass walks the list, and the scene's objects are a live collection a script may
         // have added to _renderer frame.
@@ -69,7 +70,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         // The opaque list is built here, before the programs are given the frame, because the Forward+ tile
         // assignment reads it: every program's local lights come from this one assignment and light table.
-        RenderList list = RenderList.BuildOpaqueStatic(objects, _renderer._culler, Graphics.PendingInstances);
+        RenderList list = RenderList.BuildOpaqueStatic(objects, _renderer._culler, Graphics.PendingInstances, occlusion);
         System.Numerics.Vector4 tiledHeader = BuildTiledLights(list, objects, lit, view, projection, shadows);
 
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
@@ -226,7 +227,7 @@ internal sealed class OpenGLSceneRendererRenderPass
     /// honoured, so cutout geometry writes solid normals — the known v1 limitation. Returns false when no
     /// prepass program exists, so the caller leaves GTAO/DOF off rather than sampling a stale target.
     /// </summary>
-    internal bool RenderPrepass(IEnumerable<GameObject> objects, Matrix4 view, Matrix4 projection, ViewCuller? culler)
+    internal bool RenderPrepass(IEnumerable<GameObject> objects, Matrix4 view, Matrix4 projection, ViewCuller? culler, OcclusionGrid? occlusion = null)
     {
         if (_renderer._prepass is not { } staticProgram)
         {
@@ -235,7 +236,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         ViewCuller visible = culler ?? _renderer._culler;
         List<GameObject> objectList = [.. objects];
-        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible, Graphics.PendingInstances);
+        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible, Graphics.PendingInstances, occlusion);
 
         foreach (RenderRun run in list.Runs)
         {

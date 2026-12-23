@@ -193,8 +193,9 @@ internal class OpenGLSceneRenderer : IDisposable
         int localShadowTexture = 0,
         IResourceManager? resourceManager = null,
         ViewCuller? culler = null,
-        SceneFog? fog = null) =>
-        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog);
+        SceneFog? fog = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog, occlusion);
 
     /// <summary>
     /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
@@ -205,8 +206,9 @@ internal class OpenGLSceneRenderer : IDisposable
         IEnumerable<GameObject> gameObjects,
         Matrix4 view,
         Matrix4 projection,
-        ViewCuller? culler = null) =>
-        RenderPass.RenderPrepass(gameObjects, view, projection, culler);
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.RenderPrepass(gameObjects, view, projection, culler, occlusion);
 
     internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton) =>
         MeshData.GetOrCreateSkinnedData(renderer, skeleton);

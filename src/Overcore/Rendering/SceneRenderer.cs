@@ -242,9 +242,25 @@ public class SceneRenderer : IDisposable
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
         TextureView? localShadowMap,
-        ViewCuller? culler = null) =>
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
         RenderPass.Render(commandList, view, projection, scene, backendDataProvider, lights, cameraPosition, cameraForward,
-            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler);
+            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler, occlusion);
+
+    /// <summary>
+    /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
+    /// target the caller bound. Returns false when no prepass pipeline could be built — GTAO/DOF then
+    /// stay off for the frame rather than sampling a stale target.
+    /// </summary>
+    public bool RenderPrepass(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        IEnumerable<GameObject> scene,
+        Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null) =>
+        RenderPass.RenderPrepass(commandList, view, projection, scene, backendDataProvider, culler, occlusion);
 
     public void RenderOutline(CommandList commandList, Matrix4x4 view, Matrix4x4 projection, GameObject gameObject, dynamic backendData) =>
         RenderPass.RenderOutline(commandList, view, projection, gameObject, backendData);

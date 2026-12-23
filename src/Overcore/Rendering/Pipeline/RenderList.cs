@@ -224,10 +224,14 @@ public sealed class RenderList
     /// <param name="culler">The frame's culling policy — whole-mesh and per-submesh tests, plus the eye and forward axis the depth sort reads.</param>
     /// <param name="scriptInstances">This frame's script-submitted instances (§8 increment 6), grouped into
     /// <see cref="ScriptRuns"/> by (mesh, material) in first-seen order. Null (the default) submits none.</param>
+    /// <param name="occlusion">This camera's CPU occlusion grid (§4.7, increment 7), or null (the default)
+    /// to submit everything frustum-culling kept. When supplied, opaque submissions are collected, stamped
+    /// into the grid, and only unoccluded candidates submit; script instances are never occluded.</param>
     public static RenderList BuildOpaqueStatic(
         IReadOnlyList<GameObject> objects,
         ViewCuller culler,
-        IReadOnlyList<ScriptInstance>? scriptInstances = null)
+        IReadOnlyList<ScriptInstance>? scriptInstances = null,
+        OcclusionGrid? occlusion = null)
     {
         ArgumentNullException.ThrowIfNull(objects);
         ArgumentNullException.ThrowIfNull(culler);
@@ -244,6 +248,16 @@ public sealed class RenderList
             gameObject.ActiveInHierarchy
             && gameObject.GetComponents<ReflectionProbe>().Any(probe =>
                 probe.Enabled && (probe.Environment is not null || !string.IsNullOrWhiteSpace(probe.Cubemap))));
+
+        // Occlusion collection (§4.7, increment 7): with a grid supplied, submissions are gathered here
+        // (filters and whole-mesh cull already passed), stamped into the grid together, and only the
+        // unoccluded ones reach SubmitCollected below — an occluder must be stamped before the objects
+        // behind it are judged, which scene order cannot promise. Without a grid this stays null and
+        // submission is exactly as before. A candidate with no opaque submesh never reaches the list, so
+        // it must not stamp either: transparent geometry occludes nothing.
+        List<(GameObject Go, MeshRenderer Renderer, int LodLevel, float ScreenHeight, Matrix4x4 Model, BoundingBox WorldBounds)>? pending = occlusion is null
+            ? null
+            : [];
 
         // One renderer's submission, shared by the ordinary path and the LOD-selected path below: the colour-pass
         // filters both backends applied (a ShadowsOnly caster draws in the depth pass alone; a skeleton draws
@@ -266,6 +280,22 @@ public sealed class RenderList
                 return;
             }
 
+            if (pending is not null)
+            {
+                if (renderer.Mesh.Submeshes.Any(submesh => renderer.GetMaterial(submesh.MaterialIndex) is { AlphaMode: not MaterialAlphaMode.Blend }))
+                {
+                    (Vector3 min, Vector3 max) = Frustum.WorldBounds(renderer.Mesh.AABB, model);
+                    pending.Add((Go: go, Renderer: renderer, LodLevel: lodLevel, ScreenHeight: screenHeight, Model: model, WorldBounds: new BoundingBox { Min = min, Max = max }));
+                }
+
+                return;
+            }
+
+            SubmitCollected(go, renderer, lodLevel, screenHeight, model);
+        }
+
+        void SubmitCollected(GameObject go, MeshRenderer renderer, int lodLevel, float screenHeight, Matrix4x4 model)
+        {
             SkinnedMesh? skinnedMesh = go.GetComponent<SkinnedMesh>();
             foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
             {
@@ -404,6 +434,26 @@ public sealed class RenderList
             int selected = LODGroup.SelectLevelIndex(relativeHeight, valid);
             MeshRenderer selectedRenderer = valid[selected].Renderer;
             SubmitObject(selectedRenderer.GameObject, selectedRenderer, authoredIndices[selected], relativeHeight);
+        }
+
+        // Occlusion replay (§4.7, increment 7): stamp every candidate, then submit the survivors. The
+        // bounds are the whole-mesh AABBs the candidates passed frustum culling with, so a candidate can
+        // only be removed by geometry nearer than itself — never by the frustum's own verdict twice.
+        if (pending is not null)
+        {
+            OcclusionGrid grid = occlusion!;
+            foreach (var candidate in pending)
+            {
+                grid.Stamp(candidate.WorldBounds);
+            }
+
+            foreach (var candidate in pending)
+            {
+                if (!grid.IsOccluded(candidate.WorldBounds))
+                {
+                    SubmitCollected(candidate.Go, candidate.Renderer, candidate.LodLevel, candidate.ScreenHeight, candidate.Model);
+                }
+            }
         }
 
         // Script-submitted instances (§8 increment 6): grouped by (mesh, material) in first-seen order and

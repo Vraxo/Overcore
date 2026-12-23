@@ -146,6 +146,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         Matrix4 projection = cameraPass.Projection;
         System.Numerics.Matrix4x4 viewNumerics = cameraPass.ViewNumerics;
         System.Numerics.Matrix4x4 projectionNumerics = cameraPass.ProjectionNumerics;
+        OcclusionGrid? occlusionGrid = cameraPass.Occlusion;
 
         // Composite UI into the post-processed scene texture before it is shown or captured. This keeps the same
         // image in the standalone runtime, native editor viewport and headless/web editor viewport paths.
@@ -198,7 +199,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _graphExecutor.Register<PrepassPassData>((pass, frame) =>
         {
             _postProcessor.BeginPrepass();
-            prepassDrawn = _sceneRenderer.RenderPrepass(sceneObjects, view, projection, culler);
+            prepassDrawn = _sceneRenderer.RenderPrepass(sceneObjects, view, projection, culler, occlusionGrid);
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
@@ -219,7 +220,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
 
             _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
-                _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler, fog);
+                _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler, fog, occlusionGrid);
             _particleRenderer.Render(sceneObjects, view, projection, _resourceManager, culler);
             if (!isRuntimeMode)
             {
@@ -349,6 +350,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         public System.Numerics.Matrix4x4 ViewNumerics;
         public System.Numerics.Matrix4x4 ProjectionNumerics;
         public float AspectRatio;
+        public OcclusionGrid? Occlusion;
     }
 
     /// <summary>Renders one target-bound extra camera into its <see cref="RenderTexture"/> (§4.6): no graph, no
@@ -390,7 +392,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         GL.Disable(EnableCap.Blend);
         _skyboxRenderer.Render(skybox, state.View, state.Projection);
         _sceneRenderer.Render(sceneObjects, extraLights, state.View, state.Projection, state.ShadowFrame,
-            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, state.Culler, fog);
+            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, state.Culler, fog, state.Occlusion);
         _particleRenderer.Render(sceneObjects, state.View, state.Projection, _resourceManager, state.Culler);
 
         if (target.ResolvedFramebuffer is not null)
@@ -452,6 +454,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             ViewNumerics = viewNumerics,
             ProjectionNumerics = projectionNumerics,
             AspectRatio = aspectRatio,
+            Occlusion = camera.OcclusionCulling ? OcclusionGrid.FromCamera(camera, aspectRatio) : null,
         };
     }
 

@@ -129,6 +129,7 @@ public partial class VeldridRenderer : IRenderer
         // The same policy the OpenGL backend builds: one culler per frame, shared by the depth pass and the colour
         // pass, so the two backends drop exactly the same objects for exactly the same reasons.
         ViewCuller culler = ViewCuller.FromCamera(mainCamera, aspect);
+        OcclusionGrid? occlusionGrid = mainCamera.OcclusionCulling ? OcclusionGrid.FromCamera(mainCamera, aspect) : null;
 
         // Mirrors the OpenGL backend: a light that reaches no layer this camera draws is dropped before its uniforms
         // are uploaded, and the shadow frame is built from the same list so the local-shadow light indices agree.
@@ -188,7 +189,7 @@ public partial class VeldridRenderer : IRenderer
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
             cl.ClearColorTarget(0, new RgbaFloat(0.5f, 0.5f, 0.5f, 1f));
             cl.ClearDepthStencil(1f, 0);
-            prepassDrawn = _sceneRenderer.RenderPrepass(cl, view, projection, sceneObjects, GetOrCreateBackendData, culler);
+            prepassDrawn = _sceneRenderer.RenderPrepass(cl, view, projection, sceneObjects, GetOrCreateBackendData, culler, occlusionGrid);
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
         {
@@ -203,7 +204,7 @@ public partial class VeldridRenderer : IRenderer
 
             _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
                 mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
-                shadowFrame, shadowMap, localShadowMap, culler);
+                shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid);
             if (selectedObject?.GetComponent<MeshRenderer>() is not null)
             {
                 _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));
@@ -333,6 +334,7 @@ public partial class VeldridRenderer : IRenderer
         Matrix4x4 view = camera.GetViewMatrix();
         Matrix4x4 projection = camera.GetProjectionMatrix(aspect);
         ViewCuller culler = ViewCuller.FromCamera(camera, aspect);
+        OcclusionGrid? occlusionGrid = camera.OcclusionCulling ? OcclusionGrid.FromCamera(camera, aspect) : null;
         List<Light> extraLights = allLights.Where(culler.ReachesDrawnLayers).ToList();
         ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, camera, aspect, lights: extraLights, viewCuller: culler);
 
@@ -353,7 +355,7 @@ public partial class VeldridRenderer : IRenderer
 
         _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, extraLights,
             camera.Transform.WorldPosition, camera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
-            shadowFrame, shadowMap, localShadowMap, culler);
+            shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid);
 
         cl.SetFramebuffer(target.ResolvedFramebuffer);
         cl.SetViewport(0, new Viewport(0, 0, texture.Width, texture.Height, 0, 1));

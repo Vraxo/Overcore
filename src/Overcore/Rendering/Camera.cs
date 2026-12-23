@@ -101,6 +101,13 @@ public class Camera : Component
     /// </summary>
     public RenderTexture? TargetTexture { get; set; }
 
+    /// <summary>Whether this camera culls opaque static geometry fully hidden behind nearer opaque
+    /// geometry (docs/render-pipeline.md §4.7, increment 7): a coarse CPU occlusion grid stamped from the
+    /// frame's visible opaque bounds and consulted by the render-list builder before submission. Off by
+    /// default — the grid costs a stamp per visible opaque candidate per frame — and it only ever removes
+    /// draws the eye cannot see; shadow casters, skinned and transparent draws are unaffected either way.</summary>
+    public bool OcclusionCulling { get; set; }
+
     // ---------------------------------------------------------------- culling
 
     private LayerMask _cullingMask = LayerMask.Everything;

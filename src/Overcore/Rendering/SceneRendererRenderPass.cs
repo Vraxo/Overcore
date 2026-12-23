@@ -46,7 +46,8 @@ internal sealed class SceneRendererRenderPass
         ShadowFrame shadowFrame,
         TextureView? shadowMap,
         TextureView? localShadowMap,
-        ViewCuller? culler = null)
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null)
     {
         ViewCuller visible = culler ?? ViewCuller.Everything;
         commandList.SetPipeline(_renderer._pipeline);
@@ -59,7 +60,7 @@ internal sealed class SceneRendererRenderPass
         // static frame. Skinned and transparent draws keep the walk below: the list excludes both by filtering,
         // and their ordering rules (palette first, transparent back-to-front) are unchanged. The list is built
         // before the lighting upload because the Forward+ assignment reads it.
-        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances);
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances, occlusion);
         Vector4 tiledHeader = UploadTiledLights(commandList, renderList, sceneObjects, litLights, view, projection, visible, shadowFrame);
         UploadLighting(commandList, litLights, cameraPosition, fog, tiledHeader);
         _renderer.Shadows.UploadShadowProperties(commandList, shadowFrame, cameraForward);
@@ -145,7 +146,8 @@ internal sealed class SceneRendererRenderPass
         Matrix4x4 projection,
         IEnumerable<GameObject> scene,
         Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
-        ViewCuller? culler = null)
+        ViewCuller? culler = null,
+        OcclusionGrid? occlusion = null)
     {
         if (_renderer._prepassPipeline is null)
         {
@@ -154,7 +156,7 @@ internal sealed class SceneRendererRenderPass
 
         ViewCuller visible = culler ?? ViewCuller.Everything;
         List<GameObject> sceneObjects = [.. scene];
-        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances);
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances, occlusion);
 
         foreach (RenderRun run in renderList.Runs)
         {
