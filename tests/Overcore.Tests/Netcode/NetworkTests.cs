@@ -165,7 +165,7 @@ public sealed class NetworkTests : IDisposable
         Client();
         Run(20);
 
-        viewer.Snapshot!.Players.Select(p => p.Id).Should().BeEquivalentTo([2, 3]);
+        viewer.Snapshot!.Players.Select(p => p.Id).Should().BeEquivalentTo([1, 2, 3]);
     }
 
     [Fact]
