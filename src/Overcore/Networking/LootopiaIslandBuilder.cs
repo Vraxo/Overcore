@@ -339,6 +339,10 @@ public class LootopiaIslandBuilder : Script
             RaycastTarget = false,
         });
 
+        GameObject crosshair = Ui(hud, "Crosshair", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(4f, 4f));
+        crosshair.AddComponent(new Image { Color = Vector3.One, Alpha = 0.8f, RaycastTarget = false });
+
         GameObject hitmarker = Ui(hud, "Hitmarker", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
             new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(10f, 10f));
         hitmarker.AddComponent(new Image { Color = Vector3.One, Alpha = 0f, RaycastTarget = false });

@@ -36,6 +36,7 @@ public sealed class PredictionTests : IDisposable
         _simulation = new ServerSimulation(new ServerSimulationOptions
         {
             ProjectDirectory = Path.Combine(AppContext.BaseDirectory, "Resources", "ProjectTemplates", "lootopia"),
+            Rules = new LootopiaCombat(),
             CreatePlayer = id =>
             {
                 GameObject player = new($"Player {id}");
@@ -57,13 +58,14 @@ public sealed class PredictionTests : IDisposable
     }
 
     private LootopiaMovementState Step(LootopiaMovementState state, PlayerCommand command) =>
-        LootopiaMovement.Step(state, command, Interval * _speedHack, _body);
+        LootopiaSimulation.Step(state, command, Interval * _speedHack, _body, out _);
 
     private void Correct(ServerSnapshot snapshot)
     {
         _sync.Observe(snapshot.Buffered);
         PlayerSnapshot own = snapshot.Players.Single(p => p.Id == _client.PlayerId);
         LootopiaStateCodec.TryRead(own.State.Span, out LootopiaMovementState server, out _).Should().BeTrue();
+        LootopiaStateCodec.TryReadOwner(snapshot.OwnState.Span, ref server.Arsenal, out _).Should().BeTrue();
         _prediction.Reconcile(snapshot.LastCommandTick, server, ref _state, Step);
     }
 
@@ -91,7 +93,9 @@ public sealed class PredictionTests : IDisposable
     // Changes direction every second and jumps now and then: enough to meet the island's obstacles.
     private static PlayerCommand Wander(uint tick) => new(
         tick, 0, 127, (tick / 60) * 1.9f, 0f,
-        PlayerButtons.Sprint | (tick % 100 == 0 ? PlayerButtons.Jump : PlayerButtons.None));
+        PlayerButtons.Sprint | (tick % 100 == 0 ? PlayerButtons.Jump : PlayerButtons.None)
+        | (tick / 120 % 2 == 0 ? PlayerButtons.Fire : PlayerButtons.None)
+        | (tick % 400 == 0 ? PlayerButtons.Reload : PlayerButtons.None));
 
     private static PlayerCommand Still(uint tick) => new(tick, 0, 0, 0f, 0f, PlayerButtons.None);
 
@@ -136,6 +140,10 @@ public sealed class PredictionTests : IDisposable
         // Fifteen seconds and 450 snapshots, of which only a handful may find anything to correct.
         (_prediction.Corrections - before).Should().BeLessThan(10);
         Disagreement().Should().BeLessThan(0.03f);
+        // Weapons are predicted too: the client's ammunition is the server's.
+        LootopiaArsenal server = ((LootopiaPawn)_simulation.GetPawn(_client.PlayerId)).State.Arsenal;
+        _state.Arsenal.Ammo.Should().Be(server.Ammo).And.BeLessThan(LootopiaMatch.RifleMagazineSize);
+        _state.Arsenal.Reserve.Should().Be(server.Reserve);
     }
 
     [Theory]

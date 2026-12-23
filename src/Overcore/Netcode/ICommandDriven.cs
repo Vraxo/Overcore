@@ -4,10 +4,13 @@ namespace Overcore.Netcode;
 public interface ICommandDriven
 {
     /// <summary>The most bytes <see cref="WriteState"/> may write.</summary>
-    const int MaxStateSize = 48;
+    const int MaxStateSize = 64;
 
     /// <summary>Writes what a client needs to know of this player and returns the number of bytes.</summary>
     int WriteState(Span<byte> destination);
+
+    /// <summary>Writes what only this player's own client is told, at most <see cref="MaxStateSize"/> bytes.</summary>
+    int WriteOwnerState(Span<byte> destination) => 0;
 
     /// <summary>Advances by one tick. Must depend only on the component's state, the command and the step.</summary>
     void Simulate(in PlayerCommand command, float deltaTime);

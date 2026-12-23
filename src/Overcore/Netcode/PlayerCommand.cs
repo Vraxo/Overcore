@@ -33,16 +33,22 @@ public enum PlayerButtons : ushort
 /// <param name="Yaw">Look heading in radians.</param>
 /// <param name="Pitch">Look elevation in radians, up positive.</param>
 /// <param name="Buttons">Held and pressed buttons.</param>
+/// <param name="ViewTick">The server tick the sender was drawing other players at, or 0 if it was not.</param>
+/// <param name="ViewFraction">How far past <paramref name="ViewTick"/>, in 256ths of a tick.</param>
 public readonly record struct PlayerCommand(
-    uint Tick, sbyte MoveX, sbyte MoveY, float Yaw, float Pitch, PlayerButtons Buttons)
+    uint Tick, sbyte MoveX, sbyte MoveY, float Yaw, float Pitch, PlayerButtons Buttons,
+    uint ViewTick = 0, byte ViewFraction = 0)
 {
     /// <summary>Encoded size in bytes.</summary>
-    public const int Size = 16;
+    public const int Size = 21;
 
     /// <summary>The steepest look elevation a command may carry.</summary>
     public const float MaxPitch = 1.35f;
 
     private const float AxisScale = 127f;
+
+    /// <summary><see cref="ViewTick"/> and <see cref="ViewFraction"/> together.</summary>
+    public double ViewTime => ViewTick + (ViewFraction / 256.0);
 
     /// <summary>The move stick: X right, Y forward, each in [-1, 1].</summary>
     public Vector2 Move => new(Math.Max(MoveX, (sbyte)-127) / AxisScale, Math.Max(MoveY, (sbyte)-127) / AxisScale);
@@ -64,6 +70,8 @@ public readonly record struct PlayerCommand(
         BinaryPrimitives.WriteSingleLittleEndian(destination[6..], Yaw);
         BinaryPrimitives.WriteSingleLittleEndian(destination[10..], Pitch);
         BinaryPrimitives.WriteUInt16LittleEndian(destination[14..], (ushort)Buttons);
+        BinaryPrimitives.WriteUInt32LittleEndian(destination[16..], ViewTick);
+        destination[20] = ViewFraction;
     }
 
     /// <summary>
@@ -84,7 +92,9 @@ public readonly record struct PlayerCommand(
             (sbyte)source[5],
             yaw,
             Math.Clamp(pitch, -MaxPitch, MaxPitch),
-            (PlayerButtons)BinaryPrimitives.ReadUInt16LittleEndian(source[14..]));
+            (PlayerButtons)BinaryPrimitives.ReadUInt16LittleEndian(source[14..]),
+            BinaryPrimitives.ReadUInt32LittleEndian(source[16..]),
+            source[20]);
         return true;
     }
 }

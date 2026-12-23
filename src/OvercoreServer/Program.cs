@@ -30,6 +30,7 @@ static int Run(ServerArguments options)
         ProjectDirectory = options.Project,
         ScenePath = options.Scene,
         TickRate = options.TickRate,
+        Rules = new LootopiaCombat(),
         CreatePlayer = id =>
         {
             GameObject player = new($"Player {id}");

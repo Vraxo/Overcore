@@ -24,7 +24,13 @@ public record struct LootopiaMovementState
     public bool Crouched;
     public bool Sliding;
 
-    public static LootopiaMovementState At(Vector3 position) => new() { Position = position, Grounded = position.Y <= 0f };
+    /// <summary>Eliminated and waiting to come back: the player cannot act.</summary>
+    public bool Dead;
+
+    public LootopiaArsenal Arsenal;
+
+    public static LootopiaMovementState At(Vector3 position) =>
+        new() { Position = position, Grounded = position.Y <= 0f, Arsenal = LootopiaArsenal.Full };
 }
 
 /// <summary>

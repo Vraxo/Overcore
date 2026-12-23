@@ -22,7 +22,11 @@ public readonly record struct PlayerSnapshot(int Id, ReadOnlyMemory<byte> State)
 /// <param name="Buffered">How many more of this client's commands the server had waiting.</param>
 /// <param name="Players">Every player, this client's included.</param>
 public sealed record ServerSnapshot(
-    uint Tick, uint LastCommandTick, int Buffered, IReadOnlyList<PlayerSnapshot> Players);
+    uint Tick, uint LastCommandTick, int Buffered, IReadOnlyList<PlayerSnapshot> Players)
+{
+    /// <summary>What <see cref="ICommandDriven.WriteOwnerState"/> wrote for this client's player.</summary>
+    public ReadOnlyMemory<byte> OwnState { get; init; }
+}
 
 /// <summary>
 /// One player's connection to a <see cref="GameServer"/>. Call <see cref="Poll"/> every frame and
@@ -226,7 +230,10 @@ public sealed class GameClient : IDisposable
             players[i] = new PlayerSnapshot(id, reader.Bytes(reader.Byte()).ToArray());
         }
 
-        return reader.Failed ? null : new ServerSnapshot(tick, lastCommandTick, buffered, players);
+        byte[] own = reader.Bytes(reader.Byte()).ToArray();
+        return reader.Failed
+            ? null
+            : new ServerSnapshot(tick, lastCommandTick, buffered, players) { OwnState = own };
     }
 
     private void End(DisconnectReason reason)

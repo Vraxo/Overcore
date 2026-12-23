@@ -262,6 +262,9 @@ public sealed class GameServer : IDisposable
             writer.Byte((byte)Math.Min(_simulation.BufferedCommands(connection.PlayerId), byte.MaxValue));
             writer.Byte(count);
             writer.Bytes(_players.AsSpan(0, length));
+            int own = _simulation.GetPawn(connection.PlayerId).WriteOwnerState(state);
+            writer.Byte((byte)own);
+            writer.Bytes(state[..own]);
             _transport.Send(connection.Address, writer.Written);
         }
     }

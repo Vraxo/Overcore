@@ -20,6 +20,9 @@ public sealed class ServerSimulationOptions
 
     /// <summary>Makes the object a joining player steers. It must carry an <see cref="ICommandDriven"/>.</summary>
     public required Func<int, GameObject> CreatePlayer { get; init; }
+
+    /// <summary>What happens between players each tick, if anything.</summary>
+    public IGameRules? Rules { get; init; }
 }
 
 /// <summary>
@@ -151,6 +154,7 @@ public sealed class ServerSimulation : IDisposable
             player.Pawn.Simulate(command, TickInterval);
         }
 
+        _options.Rules?.AfterPlayers(this, Tick + 1);
         _scenes.Update(TickInterval);
 
         // Nothing draws here, so draw requests queued by scripts would otherwise pile up forever.

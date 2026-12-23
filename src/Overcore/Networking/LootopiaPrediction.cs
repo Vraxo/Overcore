@@ -72,5 +72,8 @@ public sealed class LootopiaPrediction
         && MathF.Abs(predicted.VerticalVelocity - server.VerticalVelocity) <= VelocityTolerance
         && MathF.Abs(predicted.SlideTimer - server.SlideTimer) <= 0.02f
         && predicted.Grounded == server.Grounded
-        && predicted.CrouchToggled == server.CrouchToggled;
+        && predicted.CrouchToggled == server.CrouchToggled
+        && predicted.Dead == server.Dead
+        && MathF.Abs(predicted.Arsenal.Cooldown - server.Arsenal.Cooldown) <= 0.02f
+        && predicted.Arsenal with { Cooldown = 0f } == server.Arsenal with { Cooldown = 0f };
 }

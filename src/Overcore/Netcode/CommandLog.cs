@@ -24,7 +24,7 @@ public sealed record TickEnded(uint Tick, ulong Hash) : CommandLogEntry;
 public sealed class CommandLogWriter : IDisposable
 {
     internal const uint Magic = 0x4C43564F; // "OVCL"
-    internal const ushort Version = 1;
+    internal const ushort Version = 2;
 
     private readonly BinaryWriter _writer;
 
@@ -81,7 +81,7 @@ public sealed class CommandLogReader : IDisposable
         _reader = new BinaryReader(stream, System.Text.Encoding.UTF8, leaveOpen);
         if (_reader.ReadUInt32() != CommandLogWriter.Magic || _reader.ReadUInt16() != CommandLogWriter.Version)
         {
-            throw new InvalidDataException("Not a version 1 Overcore command log.");
+            throw new InvalidDataException("Not a version 2 Overcore command log.");
         }
 
         TickRate = _reader.ReadInt32();

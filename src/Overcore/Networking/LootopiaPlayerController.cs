@@ -35,11 +35,11 @@ public class LootopiaPlayerController : Script, IClientOnly
     [Range(0.0005f, 0.02f, 0.0001f)]
     public float MouseSensitivity { get; set; } = 0.0022f;
 
-    public float HipCameraDistance { get; set; } = 4.4f;
+    public float HipCameraDistance { get; set; } = LootopiaWeapons.HipCameraDistance;
 
-    public float AimCameraDistance { get; set; } = 2.0f;
+    public float AimCameraDistance { get; set; } = LootopiaWeapons.AimCameraDistance;
 
-    public float CameraHeight { get; set; } = 1.7f;
+    public float CameraHeight { get; set; } = LootopiaWeapons.CameraHeight;
 
     /// <summary>World velocity after the last <see cref="Update"/> (movement tiers + jump arc). Read by rigs/avatars posing the body.</summary>
     public Vector3 CurrentVelocity { get; private set; }
@@ -58,6 +58,14 @@ public class LootopiaPlayerController : Script, IClientOnly
 
     /// <summary>True after the last <see cref="Update"/> while off the ground (jumping/falling).</summary>
     public bool IsAirborneNow { get; private set; }
+
+    /// <summary>
+    /// Set while playing on a server: weapons follow the prediction and combat is the server's to judge.
+    /// </summary>
+    public bool ServerOwned { get; set; }
+
+    /// <summary>The server tick other players are being drawn at, sent with each command for lag compensation.</summary>
+    public double ViewTick { get; set; }
 
     /// <summary>Raised with each command after it has been simulated here, one per movement tick.</summary>
     public event Action<PlayerCommand>? CommandSimulated;
@@ -91,7 +99,7 @@ public class LootopiaPlayerController : Script, IClientOnly
         Vector3 drawn = Transform.WorldPosition;
         Vector3 before = _state.Position;
         if (_prediction.Reconcile(
-            acknowledged, server, ref _state, (state, command) => LootopiaMovement.Step(state, command, interval, body)))
+            acknowledged, server, ref _state, (state, command) => LootopiaSimulation.Step(state, command, interval, body, out _)))
         {
             Vector3 moved = _state.Position - before;
             _previousPosition += moved;
@@ -99,6 +107,14 @@ public class LootopiaPlayerController : Script, IClientOnly
         }
 
         Transform.WorldPosition = drawn;
+    }
+
+    // The tracer of a predicted shot, drawn at once. Whether it hit is for the server to say.
+    private void ShowShot(in PlayerCommand command)
+    {
+        (_, Vector3 direction) = LootopiaWeapons.Ray(_state.Position, command.Yaw, command.Pitch, _state.Aiming);
+        Vector3 muzzle = _state.Position + new Vector3(0f, 1.35f, 0f) + (direction * 0.9f);
+        _match!.ShowShot(new LootopiaShotInfo(_state.Arsenal.Weapon, muzzle, direction, 12f, false, null));
     }
 
     // Beyond this a correction is a teleport, not something to glide through.
@@ -172,7 +188,11 @@ public class LootopiaPlayerController : Script, IClientOnly
         }
 
         // --- actions + session feed ---
-        if (_match.Active)
+        if (ServerOwned)
+        {
+            _match.ShowArsenal(_state.Arsenal);
+        }
+        else if (_match.Active)
         {
             if (Input.WasKeyPressed(Key.Number1)) _match.SelectWeapon(0);
             if (Input.WasKeyPressed(Key.Number2)) _match.SelectWeapon(1);
@@ -247,6 +267,11 @@ public class LootopiaPlayerController : Script, IClientOnly
         {
             if (Input.WasKeyPressed(Key.Space)) _presses |= PlayerButtons.Jump;
             if (Input.WasKeyPressed(Key.ControlLeft) || Input.WasKeyPressed(Key.ControlRight)) _presses |= PlayerButtons.Crouch;
+            if (Input.WasKeyPressed(Key.R)) _presses |= PlayerButtons.Reload;
+            if (Input.WasKeyPressed(Key.E)) _presses |= PlayerButtons.Use;
+            if (Input.WasKeyPressed(Key.Number1)) _presses |= PlayerButtons.Weapon1;
+            if (Input.WasKeyPressed(Key.Number2)) _presses |= PlayerButtons.Weapon2;
+            if (Input.WasKeyPressed(Key.Number3)) _presses |= PlayerButtons.Weapon3;
         }
 
         PlayerButtons held = PlayerButtons.None;
@@ -260,10 +285,14 @@ public class LootopiaPlayerController : Script, IClientOnly
         CharacterController body = LootopiaMovement.Body(GameObject!);
         for (int ticks = _clock.Advance(deltaTime * TickScale); ticks > 0; ticks--)
         {
-            var command = new PlayerCommand(++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses);
+            double view = Math.Max(0.0, ViewTick);
+            var command = new PlayerCommand(
+                ++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses,
+                (uint)view, (byte)((view - Math.Floor(view)) * 256.0));
             _presses = PlayerButtons.None;
             _previousPosition = _state.Position;
-            _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval, body);
+            _state = LootopiaSimulation.Step(_state, command, (float)_clock.Interval, body, out bool fired);
+            if (fired && ServerOwned) ShowShot(command);
             _prediction.Record(command, _state);
             CommandSimulated?.Invoke(command);
         }

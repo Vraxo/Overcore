@@ -33,8 +33,8 @@ internal enum MessageType : byte
 /// </summary>
 internal static class NetProtocol
 {
-    /// <summary>"OVC2". Changes whenever the format does, so mismatched builds ignore each other.</summary>
-    public const uint Id = 0x3243564F;
+    /// <summary>"OVC3". Changes whenever the format does, so mismatched builds ignore each other.</summary>
+    public const uint Id = 0x3343564F;
 
     /// <summary>The largest datagram sent, below common path MTUs so it is not fragmented.</summary>
     public const int MaxDatagram = 1200;

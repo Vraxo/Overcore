@@ -16,7 +16,10 @@ public class LootopiaOnline : Script, IClientOnly
 {
     private readonly record struct Pose(Vector3 Position, float Yaw);
 
-    private sealed record Remote(GameObject Avatar, InterpolationBuffer<Pose> Poses);
+    private sealed record Remote(GameObject Avatar, InterpolationBuffer<Pose> Poses)
+    {
+        public byte? Shots { get; set; }
+    }
 
     private readonly Dictionary<int, Remote> _others = [];
     private readonly CommandClockSync _sync = new();
@@ -65,6 +68,8 @@ public class LootopiaOnline : Script, IClientOnly
     {
         _client?.Poll(_clock.Elapsed.TotalSeconds);
         Interpolate(deltaTime);
+        // What is on screen now is what the player will aim at when the next command is made.
+        if (_controller is { ServerOwned: true }) _controller.ViewTick = _interpolation.Tick;
     }
 
     public override void OnDestroy()
@@ -90,14 +95,15 @@ public class LootopiaOnline : Script, IClientOnly
         HashSet<int> present = [];
         foreach (PlayerSnapshot player in snapshot.Players)
         {
-            if (!LootopiaStateCodec.TryRead(player.State.Span, out LootopiaMovementState state, out float yaw))
+            if (!LootopiaStateCodec.TryRead(
+                player.State.Span, out LootopiaMovementState state, out float yaw, out float pitch, out byte shots))
             {
                 continue;
             }
 
             if (player.Id == ownId)
             {
-                _controller?.Reconcile(snapshot.LastCommandTick, state);
+                ApplyOwn(snapshot, state);
                 continue;
             }
 
@@ -109,6 +115,15 @@ public class LootopiaOnline : Script, IClientOnly
             }
 
             other.Poses.Add(snapshot.Tick, new Pose(state.Position, yaw));
+            other.Avatar.SetActive(!state.Dead);
+            if (other.Shots is { } before && before != shots)
+            {
+                Vector3 direction = LootopiaWeapons.Ray(state.Position, yaw, pitch, state.Aiming).Direction;
+                GameObject!.GetComponent<LootopiaEffects>()?.ShowRemoteShot(
+                    state.Position + new Vector3(0f, 1.35f, 0f) + (direction * 0.9f), direction, state.Arsenal.Weapon);
+            }
+
+            other.Shots = shots;
         }
 
         foreach (int gone in _others.Keys.Where(id => !present.Contains(id)).ToList())
@@ -128,8 +143,22 @@ public class LootopiaOnline : Script, IClientOnly
         }
     }
 
+    private void ApplyOwn(ServerSnapshot snapshot, LootopiaMovementState state)
+    {
+        if (!LootopiaStateCodec.TryReadOwner(snapshot.OwnState.Span, ref state.Arsenal, out LootopiaVitals vitals))
+        {
+            return;
+        }
+
+        _controller?.Reconcile(snapshot.LastCommandTick, state);
+        GameObject!.GetComponent<LootopiaMatch>()?.ShowVitals(vitals, state.Dead);
+    }
+
     private static Pose Lerp(Pose from, Pose to, float amount) => new(
-        Vector3.Lerp(from.Position, to.Position, amount),
+        // A respawn is a jump, not a very fast walk.
+        Vector3.Distance(from.Position, to.Position) > 3f
+            ? (amount < 1f ? from.Position : to.Position)
+            : Vector3.Lerp(from.Position, to.Position, amount),
         // The short way round.
         from.Yaw + (MathF.IEEERemainder(to.Yaw - from.Yaw, MathF.Tau) * amount));
 
@@ -137,6 +166,13 @@ public class LootopiaOnline : Script, IClientOnly
     {
         avatar.Transform.WorldPosition = pose.Position;
         avatar.Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, pose.Yaw + MathF.PI);
+    }
+
+    private void SetServerOwned(bool owned)
+    {
+        _controller!.ServerOwned = owned;
+        _controller.ViewTick = 0;
+        if (GameObject!.GetComponent<LootopiaMatch>() is { } match) match.ServerOwned = owned;
     }
 
     private GameObject CreateAvatar(int playerId)
@@ -181,12 +217,14 @@ public class LootopiaOnline : Script, IClientOnly
         _sync.Reset();
         _interpolation = new InterpolationClock(_client.TickRate);
         _controller!.Respawn(_client.Spawn);
+        SetServerOwned(true);
     }
 
     private void OnDisconnected(DisconnectReason reason)
     {
         Logger.Warning($"[Online] Disconnected from {Address}: {reason}.");
         _controller!.TickScale = 1f;
+        SetServerOwned(false);
         Apply(new ServerSnapshot(0, 0, 0, []), 0);
     }
 }

@@ -124,6 +124,10 @@ public class LootopiaEffects : Script
     public static Vector3 RemoteMuzzleOrigin(LootopiaPlayerShot shot, Vector3 direction) =>
         new Vector3(shot.X, 1.3f, shot.Z) + (direction * 0.7f);
 
+    /// <summary>Draws another player's shot.</summary>
+    public void ShowRemoteShot(Vector3 origin, Vector3 direction, int weapon) =>
+        Spawn(origin, direction, 12f, weapon);
+
     private void OnRemoteShot(LootopiaPlayerShot shot)
     {
         Vector3 direction = ShotDirection(shot.Yaw, shot.Pitch);

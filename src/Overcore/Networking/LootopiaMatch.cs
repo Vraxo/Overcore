@@ -192,10 +192,66 @@ public class LootopiaMatch : Script
         _subscribed = null;
     }
 
+    /// <summary>
+    /// Set while a game server decides the match: weapons and vitals are shown as told, and nothing here hurts
+    /// the player or runs a storm.
+    /// </summary>
+    public bool ServerOwned { get; set; }
+
+    /// <summary>Shows the weapons as the predicted player holds them.</summary>
+    public void ShowArsenal(in LootopiaArsenal arsenal)
+    {
+        Weapon = arsenal.Weapon;
+        Ammo = arsenal.Ammo;
+        Reserve = arsenal.Reserve;
+        ShotgunAmmo = arsenal.ShotgunAmmo;
+        ShotgunReserve = arsenal.ShotgunReserve;
+    }
+
+    /// <summary>Draws a shot the player has just fired.</summary>
+    public void ShowShot(in LootopiaShotInfo shot) => Fired?.Invoke(shot);
+
+    /// <summary>Takes the server's word on the player's condition and reports what changed.</summary>
+    public void ShowVitals(in LootopiaVitals vitals, bool dead)
+    {
+        float hurt = (Health + Shield) - (vitals.Health + vitals.Shield);
+        bool hit = vitals.Hits != _hits;
+        bool eliminated = vitals.Elims > Elims;
+        bool died = dead && Alive;
+        bool respawned = !dead && !Alive;
+
+        _hits = vitals.Hits;
+        Health = vitals.Health;
+        Shield = vitals.Shield;
+        Potions = vitals.Potions;
+        Elims = vitals.Elims;
+        Alive = !dead;
+        for (int i = 0; i < Pickups.Count; i++)
+        {
+            Pickups[i].SetAvailable((vitals.Pickups & (1 << i)) != 0);
+        }
+
+        if (hurt > 0f && !respawned)
+        {
+            Damaged?.Invoke(new LootopiaDamage(SelfId, SelfId, hurt, Health, Shield, dead, "player"));
+            Messaged?.Invoke(LootopiaEventKind.Damage, $"HIT BY A PLAYER · {FormatAmount(hurt)}");
+        }
+
+        if (hit)
+        {
+            HitConfirmed?.Invoke(new LootopiaTarget { Id = string.Empty, Name = string.Empty });
+        }
+
+        if (eliminated) Messaged?.Invoke(LootopiaEventKind.Elim, "PLAYER ELIMINATED");
+        if (died) Messaged?.Invoke(LootopiaEventKind.Damage, "ELIMINATED · BACK IN 3 SECONDS");
+    }
+
+    private byte _hits;
+
     public override void Update(float deltaTime)
     {
         _now += deltaTime;
-        if (!Active || Finished)
+        if (!Active || Finished || ServerOwned)
         {
             return;
         }
