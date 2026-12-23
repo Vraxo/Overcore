@@ -89,7 +89,7 @@ internal sealed class OpenGLTiledLightTexture : IDisposable
     /// their <c>uTiledLights</c> uniform: tile columns, tile rows, the table's texel count (the tile table starts
     /// there, the lists right after the tile table), and a spare lane. A zero header disables the shader loops.
     /// </summary>
-    public Vector4 Upload(Vector4[] packedRows, TileAssignment assignment)
+    public Vector4 Upload(Vector4[] packedRows, ForwardPlus.TileAssignment assignment)
     {
         ArgumentNullException.ThrowIfNull(packedRows);
         ArgumentNullException.ThrowIfNull(assignment);

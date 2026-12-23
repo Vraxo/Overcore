@@ -364,6 +364,6 @@ public sealed class RenderGraphTests
         // The atlas is one layer at the constant side: faces are tiles now, so there is no layer count
         // (or resolution option) left for the frame to spell.
         compiled.Targets.Single(t => t.Name == "LocalShadowDepth").Descriptor
-            .Should().Be(RenderTargetDescriptor.Depth(LocalShadowAtlas.Side));
+            .Should().Be(RenderTargetDescriptor.DepthOnly(LocalShadowAtlas.Side));
     }
 }

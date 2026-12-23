@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.Core;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 
@@ -33,7 +34,7 @@ public readonly record struct RenderTargetDescriptor(
         => new(size, size, layers, TargetColorFormat.None, TargetDepthFormat.Depth32Float, 1);
 
     /// <summary>A single-layer depth-only target — the local shadow atlas shape (faces are tiles, not layers).</summary>
-    public static RenderTargetDescriptor Depth(int size)
+    public static RenderTargetDescriptor DepthOnly(int size)
         => new(size, size, 1, TargetColorFormat.None, TargetDepthFormat.Depth32Float, 1);
 }
 
@@ -608,7 +609,7 @@ public static class FrameGraph
         // there is no per-frame choice left to spell.
         RenderTargetHandle localShadowDepth = graph.CreateTransient(
             "LocalShadowDepth",
-            RenderTargetDescriptor.Depth(LocalShadowAtlas.Side));
+            RenderTargetDescriptor.DepthOnly(LocalShadowAtlas.Side));
         RenderTargetHandle sceneHdrMsaa = graph.CreateTransient(
             "SceneHdrMsaa",
             new RenderTargetDescriptor(options.Width, options.Height, 1,
