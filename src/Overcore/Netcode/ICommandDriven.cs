@@ -4,7 +4,7 @@ namespace Overcore.Netcode;
 public interface ICommandDriven
 {
     /// <summary>The most bytes <see cref="WriteState"/> may write.</summary>
-    const int MaxStateSize = 64;
+    const int MaxStateSize = 96;
 
     /// <summary>Writes what a client needs to know of this player and returns the number of bytes.</summary>
     int WriteState(Span<byte> destination);

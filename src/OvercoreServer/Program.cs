@@ -30,7 +30,7 @@ static int Run(ServerArguments options)
         ProjectDirectory = options.Project,
         ScenePath = options.Scene,
         TickRate = options.TickRate,
-        Rules = new LootopiaCombat(),
+        Rules = new LootopiaCombat { Rounds = !options.Deathmatch },
         CreatePlayer = id =>
         {
             GameObject player = new($"Player {id}");
@@ -57,15 +57,14 @@ static int Run(ServerArguments options)
     List<(int Id, ScriptedBot Bot)> bots = [];
     for (int id = 1; id <= options.Bots; id++)
     {
-        float angle = id * MathF.Tau / options.Bots;
-        simulation.AddPlayer(id, new Vector3(MathF.Sin(angle) * 5f, 0f, MathF.Cos(angle) * 5f));
+        simulation.AddPlayer(id, LootopiaSpawns.At(id - 1));
         bots.Add((id, new ScriptedBot(id)));
     }
 
     using GameServer? server = options.Port == 0
         ? null
         : new GameServer(simulation, Transport(options),
-            new GameServerOptions { MaxPlayers = options.MaxPlayers });
+            new GameServerOptions { MaxPlayers = options.MaxPlayers, Spawn = id => LootopiaSpawns.At(id - 1) });
     if (server is not null && options.Uncapped)
     {
         throw new ArgumentException("--uncapped cannot serve clients, who run in real time.");

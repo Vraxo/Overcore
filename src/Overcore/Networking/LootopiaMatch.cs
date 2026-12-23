@@ -123,7 +123,76 @@ public class LootopiaMatch : Script
     /// Set while a game server decides the match: weapons and vitals are shown as told, and nothing here hurts
     /// the player or runs a storm.
     /// </summary>
-    public bool ServerOwned { get; set; }
+    public bool ServerOwned
+    {
+        get => _serverOwned;
+        set
+        {
+            _serverOwned = value;
+            Round = default;
+            _heardRound = false;
+        }
+    }
+
+    private bool _serverOwned;
+    private bool _heardRound;
+
+    /// <summary>The server's match, while <see cref="ServerOwned"/>.</summary>
+    public LootopiaRound Round { get; private set; }
+
+    /// <summary>Takes the server's word on the match and announces what changed.</summary>
+    /// <param name="selfId">The id the server knows this player by.</param>
+    public void ShowRound(in LootopiaRound round, int selfId)
+    {
+        LootopiaRound before = Round;
+        bool first = !_heardRound;
+        Round = round;
+        _heardRound = true;
+        StormRadius = round.Phase == LootopiaPhase.Running ? StormRadiusAt(round.Seconds) : StormRadiusStart;
+
+        if (first)
+        {
+            if (round.Phase == LootopiaPhase.Running && !Alive)
+            {
+                Messaged?.Invoke(LootopiaEventKind.Storm, "MATCH UNDER WAY · YOU PLAY THE NEXT ONE");
+            }
+
+            return;
+        }
+
+        if (round.Eliminations != before.Eliminations) AnnounceElimination(round, selfId);
+
+        if (round.Phase == LootopiaPhase.Running && before.Phase == LootopiaPhase.Running
+            && before.Seconds <= StormShrinkDelay && round.Seconds > StormShrinkDelay)
+        {
+            Messaged?.Invoke(LootopiaEventKind.Storm, "STORM EYE SHRINKING");
+        }
+
+        if (round.Phase == before.Phase) return;
+
+        string news = round.Phase switch
+        {
+            LootopiaPhase.Countdown => $"MATCH STARTS IN {MathF.Ceiling(round.Seconds)}",
+            LootopiaPhase.Running => $"MATCH STARTED · {round.Alive} ALIVE",
+            LootopiaPhase.Over => round.Winner == selfId ? "VICTORY ROYALE"
+                : round.Winner == 0 ? "NOBODY SURVIVED"
+                : $"PLAYER {round.Winner} WINS",
+            _ => "WAITING FOR ANOTHER PLAYER",
+        };
+        Messaged?.Invoke(LootopiaEventKind.Storm, news);
+    }
+
+    private void AnnounceElimination(in LootopiaRound round, int selfId)
+    {
+        string killer = round.Killer == 0 ? "THE STORM" : $"PLAYER {round.Killer}";
+        bool running = round.Phase is LootopiaPhase.Running or LootopiaPhase.Over;
+        string news = round.Victim == selfId
+            ? $"ELIMINATED BY {killer} · {(running ? "WAIT FOR THE NEXT MATCH" : "BACK IN 3 SECONDS")}"
+            : round.Killer == selfId ? $"YOU ELIMINATED PLAYER {round.Victim}"
+            : $"{killer} ELIMINATED PLAYER {round.Victim}";
+        if (running) news += $" · {round.Alive} LEFT";
+        Messaged?.Invoke(LootopiaEventKind.Elim, news);
+    }
 
     /// <summary>Shows the weapons as the predicted player holds them.</summary>
     public void ShowArsenal(in LootopiaArsenal arsenal)
@@ -143,8 +212,6 @@ public class LootopiaMatch : Script
     {
         float hurt = (Health + Shield) - (vitals.Health + vitals.Shield);
         bool hit = vitals.Hits != _hits;
-        bool eliminated = vitals.Elims > Elims;
-        bool died = dead && Alive;
         bool respawned = !dead && !Alive;
 
         _hits = vitals.Hits;
@@ -161,16 +228,17 @@ public class LootopiaMatch : Script
         if (hurt > 0f && !respawned)
         {
             Damaged?.Invoke(hurt);
-            Messaged?.Invoke(LootopiaEventKind.Damage, $"HIT BY A PLAYER · {FormatAmount(hurt)}");
+            // The storm's bite is small and only outside it; anything else is somebody's shot.
+            string cause = hurt <= StormDamagePerSecond && OutsideStorm(WorldPositionOf(GameObject))
+                ? "STORM DAMAGE"
+                : "HIT BY A PLAYER";
+            Messaged?.Invoke(LootopiaEventKind.Damage, $"{cause} · {FormatAmount(hurt)}");
         }
 
         if (hit)
         {
             HitConfirmed?.Invoke(new LootopiaTarget { Id = string.Empty, Name = string.Empty });
         }
-
-        if (eliminated) Messaged?.Invoke(LootopiaEventKind.Elim, "PLAYER ELIMINATED");
-        if (died) Messaged?.Invoke(LootopiaEventKind.Damage, "ELIMINATED · BACK IN 3 SECONDS");
     }
 
     private byte _hits;
@@ -448,8 +516,8 @@ public class LootopiaMatch : Script
     /// <summary>True when a world position is outside the current storm eye (horizontally).</summary>
     public bool OutsideStorm(Vector3 worldPosition)
     {
-        // The server does not run a storm, so nowhere is outside one.
-        if (ServerOwned) return false;
+        // A server only runs its storm during a match.
+        if (ServerOwned && Round.Phase != LootopiaPhase.Running) return false;
 
         float dx = worldPosition.X - StormCenter.X;
         float dz = worldPosition.Z - StormCenter.Z;

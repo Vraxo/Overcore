@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Core.Logging;
 using Overcore.Core.Physics;
 using Overcore.Netcode;
 using System.Numerics;
@@ -9,7 +10,7 @@ namespace Overcore.Networking;
 /// <summary>
 /// The server's side of Lootopia combat: hits, damage, elimination, respawning and pickups. A shot is judged
 /// against where the others were on the shooter's screen when it was fired (lag compensation), by rewinding
-/// them along a short history, up to half a second.
+/// them along a short history, up to half a second. With <see cref="Rounds"/> it also runs matches.
 /// </summary>
 public sealed class LootopiaCombat : IGameRules
 {
@@ -37,28 +38,63 @@ public sealed class LootopiaCombat : IGameRules
     private readonly Dictionary<int, Sample[]> _history = [];
     private readonly uint[] _pickupReturns = new uint[3];
 
+    private readonly HashSet<int> _known = [];
+    private LootopiaPhase _phase;
+    // The tick the current phase began on.
+    private uint _since;
+    private int _matches;
+    private int _winner;
+    private byte _eliminations;
+    private (int Killer, int Victim) _latest;
+
+    /// <summary>
+    /// Play matches: a countdown once two have joined, then a shrinking storm with no coming back until one is
+    /// left. Without it, play is an endless deathmatch.
+    /// </summary>
+    public bool Rounds { get; init; }
+
+    public int CountdownTicks { get; init; } = 600;
+
+    public int ResultTicks { get; init; } = 480;
+
+    /// <summary>Where the player at an index stands when a match starts.</summary>
+    public Func<int, Vector3> Spawns { get; init; } = LootopiaSpawns.At;
+
+    public LootopiaPhase Phase => _phase;
+
     public void AfterPlayers(ServerSimulation simulation, uint tick)
     {
         ArgumentNullException.ThrowIfNull(simulation);
         List<(int Id, LootopiaPawn Pawn)> players =
             [.. simulation.PlayerIds.Select(id => (id, Pawn: (LootopiaPawn)simulation.GetPawn(id)))];
+        Admit(players);
         Record(players, tick);
 
         foreach ((int id, LootopiaPawn shooter) in players)
         {
-            if (shooter.FiredThisTick) Resolve(id, shooter, players, tick);
+            // Once there is a winner, nothing more can happen to anybody.
+            if (shooter.FiredThisTick && _phase != LootopiaPhase.Over) Resolve(id, shooter, players, tick);
         }
+
+        if (_phase == LootopiaPhase.Running) Storm(simulation, players, tick);
 
         foreach ((_, LootopiaPawn pawn) in players)
         {
             if (pawn.State.Dead)
             {
-                if (tick >= pawn.RespawnAt) pawn.Respawn();
+                if (_phase is LootopiaPhase.Waiting or LootopiaPhase.Countdown && tick >= pawn.RespawnAt)
+                {
+                    pawn.Respawn();
+                }
+
                 continue;
             }
 
             UseItems(pawn, tick);
         }
+
+        if (Rounds) Advance(simulation, players, tick);
+        if (_phase == LootopiaPhase.Running && tick == _since) Record(players, tick);
 
         byte lying = 0;
         for (int i = 0; i < Pickups.Length; i++)
@@ -66,10 +102,115 @@ public sealed class LootopiaCombat : IGameRules
             if (tick >= _pickupReturns[i]) lying |= (byte)(1 << i);
         }
 
+        LootopiaRound round = new(
+            _phase, Seconds(simulation, tick), players.Count(p => !p.Pawn.State.Dead), _winner, _eliminations,
+            _latest.Killer, _latest.Victim);
         foreach ((_, LootopiaPawn pawn) in players)
         {
             pawn.Vitals.Pickups = lying;
+            pawn.Round = round;
         }
+    }
+
+    // Whoever arrives in the middle of a match waits for the next one.
+    private void Admit(List<(int Id, LootopiaPawn Pawn)> players)
+    {
+        _known.IntersectWith(players.Select(p => p.Id));
+        foreach ((int id, LootopiaPawn pawn) in players)
+        {
+            if (_known.Add(id) && _phase is LootopiaPhase.Running or LootopiaPhase.Over) pawn.Eliminate();
+        }
+    }
+
+    private void Storm(ServerSimulation simulation, List<(int Id, LootopiaPawn Pawn)> players, uint tick)
+    {
+        if ((tick - _since) % (uint)simulation.TickRate != 0) return;
+
+        float radius = LootopiaMatch.StormRadiusAt(Seconds(simulation, tick));
+        foreach ((int id, LootopiaPawn pawn) in players)
+        {
+            Vector3 position = pawn.State.Position;
+            if (new Vector2(position.X, position.Z).Length() > radius
+                && pawn.Damage((int)LootopiaMatch.StormDamagePerSecond, tick + RespawnTicks))
+            {
+                Announce(0, id);
+            }
+        }
+    }
+
+    private void Advance(ServerSimulation simulation, List<(int Id, LootopiaPawn Pawn)> players, uint tick)
+    {
+        uint elapsed = tick - _since;
+        switch (_phase)
+        {
+            case LootopiaPhase.Waiting when players.Count >= 2:
+                Enter(LootopiaPhase.Countdown, tick);
+                break;
+
+            case LootopiaPhase.Countdown when players.Count < 2:
+                Enter(LootopiaPhase.Waiting, tick);
+                break;
+
+            case LootopiaPhase.Countdown when elapsed >= CountdownTicks:
+                Start(players, tick);
+                break;
+
+            case LootopiaPhase.Running:
+                List<int> standing = [.. players.Where(p => !p.Pawn.State.Dead).Select(p => p.Id)];
+                if (standing.Count > 1) break;
+
+                _winner = standing.Count == 1 ? standing[0] : 0;
+                Enter(LootopiaPhase.Over, tick);
+                Logger.Info($"[Match] Over after {elapsed / (uint)simulation.TickRate} s. Winner: {_winner}.");
+                break;
+
+            case LootopiaPhase.Over when elapsed >= ResultTicks:
+                // Everybody gets up for the warm-up.
+                foreach ((_, LootopiaPawn pawn) in players) pawn.Respawn();
+                _winner = 0;
+                Enter(players.Count >= 2 ? LootopiaPhase.Countdown : LootopiaPhase.Waiting, tick);
+                break;
+        }
+    }
+
+    private void Start(List<(int Id, LootopiaPawn Pawn)> players, uint tick)
+    {
+        for (int i = 0; i < players.Count; i++)
+        {
+            // Not the same corner every time.
+            players[i].Pawn.Restart(Spawns(i + (_matches * 7)));
+        }
+
+        _matches++;
+        Array.Clear(_pickupReturns);
+        // Where everyone was before must not be shot at.
+        _history.Clear();
+        Enter(LootopiaPhase.Running, tick);
+        Logger.Info($"[Match] Started with {players.Count} players.");
+    }
+
+    private void Enter(LootopiaPhase phase, uint tick)
+    {
+        _phase = phase;
+        _since = tick;
+    }
+
+    private void Announce(int killer, int victim)
+    {
+        _eliminations++;
+        _latest = (killer, victim);
+    }
+
+    private float Seconds(ServerSimulation simulation, uint tick)
+    {
+        float elapsed = (tick - _since) / (float)simulation.TickRate;
+        return _phase switch
+        {
+            LootopiaPhase.Countdown => (CountdownTicks / (float)simulation.TickRate) - elapsed,
+            LootopiaPhase.Over => (ResultTicks / (float)simulation.TickRate) - elapsed,
+            LootopiaPhase.Running => elapsed,
+            _ => 0f,
+        };
     }
 
     private void Record(List<(int Id, LootopiaPawn Pawn)> players, uint tick)
@@ -94,7 +235,9 @@ public sealed class LootopiaCombat : IGameRules
     // Where a player was at a moment between ticks, as a client drawing that moment would have shown them.
     private bool TryRewind(int playerId, double time, out Sample sample)
     {
-        Sample[] samples = _history[playerId];
+        sample = default;
+        if (!_history.TryGetValue(playerId, out Sample[]? samples)) return false;
+
         uint from = (uint)time;
         sample = samples[from % HistoryLength];
         if (sample.Tick != from) return false;
@@ -154,7 +297,10 @@ public sealed class LootopiaCombat : IGameRules
 
         shooter.Vitals.Hits++;
         float damage = shotgun ? LootopiaMatch.ShotgunDamage : LootopiaMatch.RifleDamage;
-        if (victim.Damage((int)damage, tick + RespawnTicks)) shooter.Vitals.Elims++;
+        if (!victim.Damage((int)damage, tick + RespawnTicks)) return;
+
+        shooter.Vitals.Elims++;
+        Announce(shooterId, players.First(p => p.Pawn == victim).Id);
     }
 
     private static bool Blocked(Vector3 from, Vector3 to)

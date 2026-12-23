@@ -47,7 +47,7 @@ jobs:
       - name: Dedicated server with 100 players
         run: |
           set -o pipefail
-          dotnet run --no-build --project src/OvercoreServer -- --bots 100 --ticks 1800 --uncapped | tee load.log
+          dotnet run --no-build --project src/OvercoreServer -- --bots 100 --ticks 1800 --uncapped --deathmatch | tee load.log
           grep -E '^tick 1800' load.log | sed 's/^/::notice title=100 players::/'
 
       - name: Dedicated server with network clients
@@ -59,6 +59,7 @@ jobs:
           dotnet run --no-build --project src/OvercoreServer -- --connect 127.0.0.1:27015 --bots 100 --ticks 900 | tee clients.log
           wait "$server"
           cat serve.log
+          grep -h 'Match\]' serve.log | sed 's/^/::notice title=Match::/'
           grep -h '^clients' clients.log | sed 's/^/::notice title=Network::/'
           grep -E '^tick 1500' serve.log | sed 's/^/::notice title=Network server::/'
 

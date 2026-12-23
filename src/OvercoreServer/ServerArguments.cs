@@ -12,6 +12,7 @@ internal sealed class ServerArguments
           --scene <path>     Scene inside the project (default: Scenes/Main.yaml)
           --tick-rate <hz>   Simulation rate (default: 60)
           --bots <n>         Players driven by scripted commands, to load the server (default: 0)
+          --deathmatch       Endless play with respawning, instead of matches with a winner
           --port <n>         Listen for clients on this UDP port
           --max-players <n>  Players the world holds, bots included (default: 16, at most 100)
           --lag <ms>         Add this round trip to every client's connection, for testing
@@ -46,6 +47,8 @@ internal sealed class ServerArguments
 
     public bool Uncapped { get; private set; }
 
+    public bool Deathmatch { get; private set; }
+
     public string? Record { get; private set; }
 
     public string? Replay { get; private set; }
@@ -59,6 +62,12 @@ internal sealed class ServerArguments
             if (name == "--uncapped")
             {
                 parsed.Uncapped = true;
+                continue;
+            }
+
+            if (name == "--deathmatch")
+            {
+                parsed.Deathmatch = true;
                 continue;
             }
 

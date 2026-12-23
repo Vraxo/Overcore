@@ -17,6 +17,9 @@ public class LootopiaPawn : Script, ICommandDriven
 
     public ref LootopiaVitals Vitals => ref _vitals;
 
+    /// <summary>The match as this player is told of it.</summary>
+    public LootopiaRound Round { get; set; }
+
     public PlayerCommand LastCommand { get; private set; }
 
     public bool FiredThisTick { get; private set; }
@@ -65,6 +68,23 @@ public class LootopiaPawn : Script, ICommandDriven
         Transform.WorldPosition = _spawn;
     }
 
+    /// <summary>Puts the player out without a fight, as for one who arrives late.</summary>
+    public void Eliminate()
+    {
+        _state.Dead = true;
+        _vitals.Health = 0;
+        _vitals.Shield = 0;
+        RespawnAt = 0;
+    }
+
+    /// <summary>Starts a new match from a place: whole, re-equipped and with no score.</summary>
+    public void Restart(Vector3 spawn)
+    {
+        _spawn = spawn;
+        Respawn();
+        _vitals.Elims = 0;
+    }
+
     /// <summary>+50 shield from a potion, when there is one and it would help.</summary>
     public void DrinkPotion()
     {
@@ -100,7 +120,7 @@ public class LootopiaPawn : Script, ICommandDriven
             LastCommand.Pitch, _shots);
 
     public int WriteOwnerState(Span<byte> destination) => LootopiaStateCodec.WriteOwner(
-        _placed ? _state : LootopiaMovementState.At(Transform.WorldPosition), _vitals, destination);
+        _placed ? _state : LootopiaMovementState.At(Transform.WorldPosition), _vitals, destination, Round);
 
     public void HashState(ref StateHash hash)
     {

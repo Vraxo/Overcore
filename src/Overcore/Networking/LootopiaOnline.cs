@@ -98,7 +98,7 @@ public class LootopiaOnline : Script, IClientOnly
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         _interpolation.Observe(snapshot.Tick);
-        ApplyOwn(snapshot);
+        ApplyOwn(snapshot, ownId);
         foreach (PlayerSnapshot player in snapshot.Players)
         {
             if (!LootopiaStateCodec.TryRead(
@@ -150,7 +150,7 @@ public class LootopiaOnline : Script, IClientOnly
         }
     }
 
-    private void ApplyOwn(ServerSnapshot snapshot)
+    private void ApplyOwn(ServerSnapshot snapshot, int ownId)
     {
         if (!LootopiaStateCodec.TryReadOwner(
             snapshot.OwnState.Span, out LootopiaMovementState state, out LootopiaVitals vitals))
@@ -159,7 +159,13 @@ public class LootopiaOnline : Script, IClientOnly
         }
 
         _controller?.Reconcile(snapshot.LastCommandTick, state);
-        GameObject!.GetComponent<LootopiaMatch>()?.ShowVitals(vitals, state.Dead);
+        if (GameObject!.GetComponent<LootopiaMatch>() is not { } match) return;
+
+        match.ShowVitals(vitals, state.Dead);
+        if (LootopiaStateCodec.TryReadRound(snapshot.OwnState.Span, out LootopiaRound round))
+        {
+            match.ShowRound(round, ownId);
+        }
     }
 
     private static Pose Lerp(Pose from, Pose to, float amount) => new(
