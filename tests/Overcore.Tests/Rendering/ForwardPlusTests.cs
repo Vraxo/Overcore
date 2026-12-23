@@ -1,6 +1,7 @@
 using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Culling;
 using Overcore.Rendering.Pipeline;
 using System.Numerics;
 using Xunit;
@@ -209,7 +210,7 @@ public class ForwardPlusTests
             .Should().Equal(1, 2, 3);
 
         ForwardPlus.SelectWithinBudget(BudgetLights(), camera, 5)
-            .Should().Equal(0, 1, 2, 3, 4, "at or above the candidate count everything survives");
+            .Should().Equal(0, 1, 2, 3, 4); // at or above the candidate count everything survives
     }
 
     [Fact]
@@ -297,9 +298,7 @@ public class ForwardPlusTests
         ForwardPlus.CameraBasis basis = ForwardPlus.FromViewProjection(
             camera.GetViewMatrix(), camera.GetProjectionMatrix(16f / 9f), camera.NearClipPlane, camera.FarClipPlane);
 
-        basis.Eye.X.Should().BeApproximately(1f, 1e-4f);
-        basis.Eye.Y.Should().BeApproximately(2f, 1e-4f);
-        basis.Eye.Z.Should().BeApproximately(3f, 1e-4f);
+        basis.Eye.Should().BeApproximately(new Vector3(1f, 2f, 3f), 1e-4f);
         basis.Forward.Should().BeApproximately(new Vector3(0f, 0f, -1f), 1e-4f);
         basis.Right.Should().BeApproximately(Vector3.UnitX, 1e-4f);
         basis.Up.Should().BeApproximately(Vector3.UnitY, 1e-4f);
@@ -350,18 +349,18 @@ public class ForwardPlusTests
     {
         var gameObject = new GameObject("Box");
         gameObject.Transform.Position = new Vector3(2f, 0f, 0f);
-        MeshRenderer renderer = gameObject.AddComponent(new MeshRenderer
+        gameObject.AddComponent(new MeshRenderer
         {
             Mesh = Mesh.CreateCube(),
+            MeshName = string.Empty,
             Materials = [new Material(null, "White")],
         });
-        var list = new RenderList();
-        list.SubmitObject(gameObject, renderer);
+        RenderList list = RenderList.BuildOpaqueStatic([gameObject], ViewCuller.Everything);
 
         List<ForwardPlus.TileGeometrySphere> spheres = ForwardPlus.GeometrySpheres(list);
 
         spheres.Should().HaveCount(1);
-        spheres[0].Centre.Should().BeApproximately(new Vector3(2f, 0f, 0f), 1e-4f);
+        spheres[0].Center.Should().BeApproximately(new Vector3(2f, 0f, 0f), 1e-4f);
         spheres[0].Radius.Should().BeApproximately(MathF.Sqrt(3f) * 0.5f, 1e-4f);
     }
 

@@ -80,7 +80,7 @@ public class LocalShadowMatrixDataTests
 
         // Unused rects are zero: a degenerate tile at the atlas corner, unreachable because the receiver
         // loop only walks admitted lights.
-        data.AsSpan(LocalShadowMatrixData.RectTexelOffset * 4).Should().OnlyContain(value => value == 0f);
+        data.AsSpan(LocalShadowMatrixData.RectTexelOffset * 4).ToArray().Should().OnlyContain(value => value == 0f);
     }
 
     [Fact]
