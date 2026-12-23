@@ -7,9 +7,7 @@ namespace Overcore.Rendering.OpenTK;
 
 internal sealed class OpenGLPostProcessor : IDisposable
 {
-    private Framebuffer? _msaaFbo;
-    private Framebuffer? _resolvedFbo;
-    private readonly Framebuffer?[] _bloomFbos = new Framebuffer[2];
+    private Framebuffer? _bloomTempFbo;
     private Framebuffer? _compositeFbo;
 
     private readonly ShaderProgram _brightPassShader;
@@ -35,14 +33,6 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
     public int CompositeFramebuffer => _compositeFbo?.Handle ?? 0;
 
-    /// <summary>The MSAA scene framebuffer, imported by the driver as the graph's SceneHdrMsaa target
-    /// (increment 4 adoption: effect targets are the executor pool's; the scene pair stays owned here
-    /// until the scene pass itself adopts).</summary>
-    public int MsaaFramebufferHandle => _msaaFbo?.Handle ?? 0;
-
-    /// <summary>The framebuffer/texture imported as the graph's (resolved) SceneHdr target.</summary>
-    public int ResolvedFramebufferHandle => _resolvedFbo?.Handle ?? 0;
-    public int ResolvedColorTexture => _resolvedFbo?.ColorTexture ?? 0;
 
     public OpenGLPostProcessor()
     {
@@ -80,7 +70,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         int newW = Math.Max(1, width);
         int newH = Math.Max(1, height);
 
-        if (newW == _width && newH == _height && _msaaFbo != null)
+        if (newW == _width && newH == _height && _compositeFbo != null)
         {
             return;
         }
@@ -91,31 +81,6 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
         DisposeFramebuffers();
         CreateFramebuffers();
-    }
-
-    public void BeginFrame()
-    {
-        if (_msaaFbo == null)
-        {
-            return;
-        }
-
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _msaaFbo.Handle);
-        GL.Viewport(0, 0, _width, _height);
-        GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-        GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
-    }
-
-    public void ResolveMsaa()
-    {
-        if (_msaaFbo == null || _resolvedFbo == null)
-        {
-            return;
-        }
-
-        GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _msaaFbo.Handle);
-        GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, _resolvedFbo.Handle);
-        GL.BlitFramebuffer(0, 0, _width, _height, 0, 0, _width, _height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
     }
 
     /// <summary>
@@ -204,9 +169,12 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
     }
 
-    public void RenderBloom(int sourceTexture)
+    /// <summary>Brightpass + blur from <paramref name="sourceTexture"/> into the pooled bloom target
+    /// (increment 4 adoption); the blur ping-pongs against the internal temp between iterations and
+    /// always lands back in the target.</summary>
+    public void RenderBloom(int targetFramebuffer, int targetColorTexture, int sourceTexture)
     {
-        if (_bloomFbos[0] == null)
+        if (targetFramebuffer == 0 || _bloomTempFbo == null)
         {
             return;
         }
@@ -214,8 +182,8 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.Disable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
 
-        PerformBrightPass(sourceTexture);
-        PerformBlurPass();
+        PerformBrightPass(targetFramebuffer, sourceTexture);
+        PerformBlurPass(targetFramebuffer, targetColorTexture);
 
         GL.Enable(EnableCap.DepthTest);
         GL.Enable(EnableCap.CullFace);
@@ -232,7 +200,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _lutTexture = lutTexture;
     }
 
-    public void Composite(UberSettings settings, int sourceTexture)
+    public void Composite(UberSettings settings, int sourceTexture, int bloomTexture)
     {
         if (_compositeFbo == null)
         {
@@ -279,7 +247,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.BlendFunc(BlendingFactor.One, BlendingFactor.One);
 
         GL.ActiveTexture(TextureUnit.Texture0);
-        GL.BindTexture(TextureTarget.Texture2D, _bloomFbos[0]!.ColorTexture);
+        GL.BindTexture(TextureTarget.Texture2D, bloomTexture != 0 ? bloomTexture : _whiteTexture);
         GL.Uniform1(_compositeShader.GetUniformLocation("isBloomPass"), 1);
         DrawQuad();
 
@@ -302,9 +270,9 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.BlitFramebuffer(0, 0, _width, _height, 0, 0, _width, _height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
     }
 
-    private void PerformBrightPass(int sourceTexture)
+    private void PerformBrightPass(int targetFramebuffer, int sourceTexture)
     {
-        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _bloomFbos[0]!.Handle);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, targetFramebuffer);
         GL.Viewport(0, 0, Math.Max(1, _width / 2), Math.Max(1, _height / 2));
         GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         GL.Clear(ClearBufferMask.ColorBufferBit);
@@ -316,7 +284,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         DrawQuad();
     }
 
-    private void PerformBlurPass()
+    private void PerformBlurPass(int targetFramebuffer, int targetColorTexture)
     {
         bool horizontal = true;
         const int blurIterations = 10;
@@ -324,6 +292,11 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
         _blurShader.Use();
         GL.Uniform1(_blurShader.GetUniformLocation("image"), 0);
+
+        // Ping-pong slots: 0 is the pooled bloom target, 1 the internal temp. Ten iterations (even)
+        // always land the result back in the target.
+        int[] framebuffers = [targetFramebuffer, _bloomTempFbo!.Handle];
+        int[] textures = [targetColorTexture, _bloomTempFbo.ColorTexture];
 
         for (int i = 0; i < blurIterations; i++)
         {
@@ -335,13 +308,13 @@ internal sealed class OpenGLPostProcessor : IDisposable
                 sourceIdx = 0;
             }
 
-            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _bloomFbos[targetIdx]!.Handle);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, framebuffers[targetIdx]);
             GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
             GL.Clear(ClearBufferMask.ColorBufferBit);
             GL.Uniform1(horizontalLoc, horizontal ? 1 : 0);
 
             GL.ActiveTexture(TextureUnit.Texture0);
-            GL.BindTexture(TextureTarget.Texture2D, _bloomFbos[sourceIdx]!.ColorTexture);
+            GL.BindTexture(TextureTarget.Texture2D, textures[sourceIdx]);
 
             DrawQuad();
             horizontal = !horizontal;
@@ -357,24 +330,15 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
     private void CreateFramebuffers()
     {
-        _msaaFbo = new FramebufferBuilder(_width, _height)
-            .WithMultisampling(4)
+        // The scene HDR pair and the bloom output are the executor pool's since increment 4's
+        // adoption (the driver binds SceneHdrMsaa for the scene pass, the generic resolve blits
+        // into SceneHdr, bloom writes its pooled target). Only the bloom blur's temp half-target
+        // and the composite remain owned here.
+        _bloomTempFbo = new FramebufferBuilder(_width, _height)
+            .WithHalfSize()
             .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
-            .WithDepthStencil()
-            .Build("MSAA");
-
-        _resolvedFbo = new FramebufferBuilder(_width, _height)
-            .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
-            .Build("Resolved");
-
-        for (int i = 0; i < 2; i++)
-        {
-            _bloomFbos[i] = new FramebufferBuilder(_width, _height)
-                .WithHalfSize()
-                .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
-                .WithWrapMode(TextureWrapMode.ClampToEdge)
-                .Build($"Bloom{i}");
-        }
+            .WithWrapMode(TextureWrapMode.ClampToEdge)
+            .Build("BloomTemp");
 
         _compositeFbo = new FramebufferBuilder(_width, _height)
             .WithColorFormat(PixelInternalFormat.Rgba8, PixelType.UnsignedByte)
@@ -387,16 +351,10 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
     private void DisposeFramebuffers()
     {
-        _msaaFbo?.Dispose();
-        _resolvedFbo?.Dispose();
-        _bloomFbos[0]?.Dispose();
-        _bloomFbos[1]?.Dispose();
+        _bloomTempFbo?.Dispose();
         _compositeFbo?.Dispose();
 
-        _msaaFbo = null;
-        _resolvedFbo = null;
-        _bloomFbos[0] = null;
-        _bloomFbos[1] = null;
+        _bloomTempFbo = null;
         _compositeFbo = null;
     }
 

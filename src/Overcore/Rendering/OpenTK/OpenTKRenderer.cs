@@ -203,6 +203,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         int prepassDepthTexture = 0;
         int sceneSourceTexture = 0;
         int compositeSourceTexture = 0;
+        int bloomTexture = 0;
         _graphExecutor.Register<PrepassPassData>((pass, frame) =>
         {
             // Adopted (increment 4): the prepass target is the executor pool's. Same clear the
@@ -221,8 +222,13 @@ public class OpenTKRenderer : IRenderer, IDisposable
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
         {
+            // Adopted (increment 4): the scene pass draws into the pooled MSAA target; the clear is
+            // the one the post-processor's BeginFrame did, bound here.
             GL.Enable(EnableCap.FramebufferSrgb);
-            _postProcessor.BeginFrame();
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, _graphExecutor.GetFramebuffer(frameGraph!.SceneHdrMsaa));
+            GL.Viewport(0, 0, _viewportSize.X, _viewportSize.Y);
+            GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+            GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Enable(EnableCap.DepthTest);
             GL.Enable(EnableCap.CullFace);
             GL.CullFace(CullFaceMode.Back);
@@ -245,7 +251,8 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 _debugRenderer.Render(view, projection);
             }
         });
-        _graphExecutor.Register<ResolvePassData>((pass, frame) => _postProcessor.ResolveMsaa());
+        // No Resolve handler (increment 4 adoption): the executor's generic pass blits the pooled
+        // SceneHdrMsaa into SceneHdr — that blit is all the post-processor's ResolveMsaa did.
         _graphExecutor.Register<GtaoPassData>((pass, frame) =>
         {
             if (prepassDrawn)
@@ -268,7 +275,12 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 sceneSourceTexture = _graphExecutor.GetColorTexture(frameGraph!.SceneHdr);
             }
 
-            _postProcessor.RenderBloom(sceneSourceTexture);
+            // Adopted (increment 4): brightpass+blur write the pooled bloom target; the blur's temp
+            // half-target stays the post-processor's scratch.
+            RenderTargetHandle bloom = frameGraph!.Bloom;
+            _postProcessor.RenderBloom(
+                _graphExecutor.GetFramebuffer(bloom), _graphExecutor.GetColorTexture(bloom), sceneSourceTexture);
+            bloomTexture = _graphExecutor.GetColorTexture(bloom);
         });
         _graphExecutor.Register<DofPassData>((pass, frame) =>
         {
@@ -290,7 +302,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             int compositeSource = compositeSourceTexture != 0 ? compositeSourceTexture
                 : sceneSourceTexture != 0 ? sceneSourceTexture
                 : _graphExecutor.GetColorTexture(frameGraph!.SceneHdr);
-            _postProcessor.Composite(frame.Uber, compositeSource);
+            _postProcessor.Composite(frame.Uber, compositeSource, bloomTexture);
             GL.Disable(EnableCap.FramebufferSrgb);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
@@ -315,11 +327,9 @@ public class OpenTKRenderer : IRenderer, IDisposable
             EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _postProcessor.CompositeFramebuffer);
-        // Increment 4 adoption (first pass family): the scene HDR pair stays post-processor-owned and
-        // is imported, so handlers resolve one texture identity for SceneHdr; the prepass/GTAO/DOF
-        // targets are the executor pool's from here on. The pair itself adopts when the scene pass does.
-        _graphExecutor.SetImportedTarget(frameGraph.SceneHdrMsaa, _postProcessor.MsaaFramebufferHandle);
-        _graphExecutor.SetImportedTarget(frameGraph.SceneHdr, _postProcessor.ResolvedFramebufferHandle, _postProcessor.ResolvedColorTexture);
+        // Increment 4 adoption complete on this backend except the composite (imported above — the
+        // editor samples it): scene, resolve, prepass, GTAO, bloom and DOF all draw into pooled
+        // targets now; only the bloom blur's temp half-target remains backend-internal scratch.
         var context = new FrameContext
         {
             Width = _viewportSize.X,

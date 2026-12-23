@@ -173,6 +173,7 @@ public partial class VeldridRenderer : IRenderer
         // imported resolved HDR (increment 4 adoption resolves these from graph handles).
         TextureView? bloomSourceView = null;
         TextureView? compositeSourceView = null;
+        TextureView? bloomView = null;
         bool prepassDrawn = false;
         // Increment 4 adoption (prepass/GTAO/DOF): frameGraph is assigned after registration below
         // and read only during Execute, when handlers resolve pooled handles from it.
@@ -200,7 +201,9 @@ public partial class VeldridRenderer : IRenderer
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
         {
-            cl.SetFramebuffer(_graphicsManager.MsaaFramebuffer);
+            // Adopted (increment 4): the pooled MSAA target — identical signature to the manager's,
+            // so the scene/skybox pipelines built for it bind unchanged.
+            cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.SceneHdrMsaa));
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
             cl.ClearColorTarget(0, RgbaFloat.Black);
             cl.ClearDepthStencil(1f, 0);
@@ -219,9 +222,11 @@ public partial class VeldridRenderer : IRenderer
         });
         _graphExecutor.Register<ResolvePassData>((pass, frame) =>
         {
-            cl.SetFramebuffer(_graphicsManager.FinalFramebuffer);
+            // Adopted (increment 4): pooled resolve (signature-identical to the manager's Final
+            // target, so the resolve pipeline binds unchanged).
+            cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.SceneHdr));
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-            _resolveRenderer.Render(cl, _graphicsManager.MsaaColorView);
+            _resolveRenderer.Render(cl, _graphExecutor.GetColorView(frameGraph.SceneHdrMsaa)!);
         });
         _graphExecutor.Register<GtaoPassData>((pass, frame) =>
         {
@@ -246,9 +251,14 @@ public partial class VeldridRenderer : IRenderer
             bloomSourceView ??= _graphExecutor.GetColorView(frameGraph!.SceneHdr);
             var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
             cl.SetViewport(0, bloomViewport);
-            cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
+            // Adopted (increment 4): brightpass+blur write the pooled bloom target (signature-
+            // identical to the manager's Bloom target); the blur's temp stays manager-owned scratch.
+            RenderTargetHandle bloom = frameGraph!.Bloom;
+            Framebuffer bloomFramebuffer = _graphExecutor.GetFramebuffer(bloom);
+            cl.SetFramebuffer(bloomFramebuffer);
             _bloomRenderer.RenderBrightPass(cl, bloomSourceView!, frame.Uber.BloomThreshold);
-            _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
+            bloomView = _graphExecutor.GetColorView(bloom);
+            _bloomRenderer.RenderBlur(cl, bloomView!, bloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
         });
         _graphExecutor.Register<DofPassData>((pass, frame) =>
         {
@@ -277,7 +287,7 @@ public partial class VeldridRenderer : IRenderer
             _finalPassRenderer.Render(cl,
                 (compositeSourceView ?? bloomSourceView ?? _graphExecutor.GetColorView(frameGraph!.SceneHdr))!,
                 frame.Uber, lutView);
-            _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView, lutView);
+            _finalPassRenderer.RenderBloom(cl, bloomView!, lutView);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
         {
@@ -298,11 +308,10 @@ public partial class VeldridRenderer : IRenderer
             EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _graphicsManager.SwapchainFramebuffer);
-        // Increment 4 adoption (first pass family): the MSAA/resolved pair stays manager-owned and
-        // is imported, so handlers resolve one view identity for SceneHdr; the prepass/GTAO/DOF
-        // targets are the executor pool's from here on. The pair itself adopts with the scene pass.
-        _graphExecutor.SetImportedTarget(frameGraph.SceneHdrMsaa, _graphicsManager.MsaaFramebuffer);
-        _graphExecutor.SetImportedTarget(frameGraph.SceneHdr, _graphicsManager.FinalFramebuffer, _graphicsManager.FinalColorView);
+        // Increment 4 adoption complete here except the composite (imported above — it presents to
+        // the swapchain): scene, resolve, prepass, GTAO, bloom and DOF draw into pooled targets;
+        // only the bloom blur's temp stays manager-owned scratch. (The manager's MSAA/Final/Bloom
+        // targets remain as the pipelines' signature donors from resize-time builds.)
         var context = new FrameContext
         {
             Width = (int)windowWidth,
