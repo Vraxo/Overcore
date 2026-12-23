@@ -298,10 +298,20 @@ public class ForwardPlusTests
         ForwardPlus.CameraBasis basis = ForwardPlus.FromViewProjection(
             camera.GetViewMatrix(), camera.GetProjectionMatrix(16f / 9f), camera.NearClipPlane, camera.FarClipPlane);
 
-        basis.Eye.Should().BeApproximately(new Vector3(1f, 2f, 3f), 1e-4f);
-        basis.Forward.Should().BeApproximately(new Vector3(0f, 0f, -1f), 1e-4f);
-        basis.Right.Should().BeApproximately(Vector3.UnitX, 1e-4f);
-        basis.Up.Should().BeApproximately(Vector3.UnitY, 1e-4f);
+        // Component-wise: AwesomeAssertions has no Vector3 assertions, so a whole-vector Should()
+        // binds to the object overload and BeApproximately does not exist there.
+        basis.Eye.X.Should().BeApproximately(1f, 1e-4f);
+        basis.Eye.Y.Should().BeApproximately(2f, 1e-4f);
+        basis.Eye.Z.Should().BeApproximately(3f, 1e-4f);
+        basis.Forward.X.Should().BeApproximately(0f, 1e-4f);
+        basis.Forward.Y.Should().BeApproximately(0f, 1e-4f);
+        basis.Forward.Z.Should().BeApproximately(-1f, 1e-4f);
+        basis.Right.X.Should().BeApproximately(1f, 1e-4f);
+        basis.Right.Y.Should().BeApproximately(0f, 1e-4f);
+        basis.Right.Z.Should().BeApproximately(0f, 1e-4f);
+        basis.Up.X.Should().BeApproximately(0f, 1e-4f);
+        basis.Up.Y.Should().BeApproximately(1f, 1e-4f);
+        basis.Up.Z.Should().BeApproximately(0f, 1e-4f);
         basis.TanHalfVerticalFov.Should().BeApproximately(MathF.Tan(MathF.PI / 6f), 1e-5f);
         basis.Aspect.Should().BeApproximately(16f / 9f, 1e-5f);
     }
@@ -360,7 +370,9 @@ public class ForwardPlusTests
         List<ForwardPlus.TileGeometrySphere> spheres = ForwardPlus.GeometrySpheres(list);
 
         spheres.Should().HaveCount(1);
-        spheres[0].Center.Should().BeApproximately(new Vector3(2f, 0f, 0f), 1e-4f);
+        spheres[0].Center.X.Should().BeApproximately(2f, 1e-4f);
+        spheres[0].Center.Y.Should().BeApproximately(0f, 1e-4f);
+        spheres[0].Center.Z.Should().BeApproximately(0f, 1e-4f);
         spheres[0].Radius.Should().BeApproximately(MathF.Sqrt(3f) * 0.5f, 1e-4f);
     }
 
