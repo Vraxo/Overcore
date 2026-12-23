@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering;
 using Overcore.Rendering.Culling;
 using Overcore.Rendering.Pipeline;
 using System.Numerics;
@@ -24,12 +25,11 @@ public class ShadowCasterListTests
         string name,
         Vector3 position,
         Material material,
-        ShadowCastingMode mode = ShadowCastingMode.On,
-        out MeshRenderer renderer)
+        ShadowCastingMode mode = ShadowCastingMode.On)
     {
         var gameObject = new GameObject(name);
         gameObject.Transform.Position = position;
-        renderer = new MeshRenderer
+        MeshRenderer renderer = new MeshRenderer
         {
             Mesh = Mesh.CreateCube(),
             MeshName = string.Empty,
@@ -110,8 +110,8 @@ public class ShadowCasterListTests
         GameObject on = CasterAt("On", Vector3.Zero, white);
         GameObject shadowsOnly = CasterAt("ShadowsOnly", Vector3.Zero, white, ShadowCastingMode.ShadowsOnly);
         GameObject off = CasterAt("Off", Vector3.Zero, white, ShadowCastingMode.Off);
-        GameObject disabled = CasterAt("Disabled", Vector3.Zero, white, out MeshRenderer disabledRenderer);
-        disabledRenderer.Enabled = false;
+        GameObject disabled = CasterAt("Disabled", Vector3.Zero, white);
+        disabled.GetComponent<MeshRenderer>().Enabled = false;
         GameObject blended = CasterAt("Blended", Vector3.Zero,
             new Material(null, "White") { AlphaMode = MaterialAlphaMode.Blend });
         GameObject sky = CasterAt("Sky", Vector3.Zero, white);
