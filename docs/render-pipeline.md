@@ -37,9 +37,10 @@
 > implementation note. Increment 7 is in (see §4.7's implementation note — the CPU occlusion core plus streaming cells with the HLOD
 > impostor swap), and increment 4's pooled-target adoption is complete (scene, resolve, prepass, GTAO, bloom and DOF
 > draw into the executors' pooled targets on both backends; only the composite import and the bloom
-> blur's backend-internal temp remain). This code was written without a compiler
+> blur's backend-internal temp remain); §4.8 has since landed (both depth passes draw the caster subset
+> `RenderList.BuildShadowCasters` decides). This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
-> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests`, `OcclusionGridTests` and `StreamingCellTests`; the GPU draws — including the gated twelve-lamp test in
+> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests`, `OcclusionGridTests`, `StreamingCellTests` and `ShadowCasterListTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
 > [Culling](culling.md), [Shadows](shadows.md) and [Materials & PBR](materials.md): the structure that decides
 > *in what order, with what state, and to which targets* a frame is drawn. Today that structure is two hand-written
@@ -388,6 +389,15 @@ cannot disagree about what exists — culling.md §5's "one policy" extended fro
 Two budgets stay separate and stated: the 4-casting-local-light cap (a shadow-map memory budget, unaffected by
 Forward+ lighting) rises only with a shadow-atlas increment, which is listed in §8 after the graph exists to
 host it.
+
+> **§4.8 is in** (both backends): `RenderList.BuildShadowCasters(objects, culler)` decides the subset once —
+> caster role (including `ShadowsOnly` and skinned meshes, which the colour list excludes), the camera's layer
+> policy, and exactly one LOD level per group picked by the same screen-height test over the caster-valid
+> levels. The frustum deliberately does not apply: an off-screen caster still shadows into the slice, and the
+> per-light mask + per-cascade/local fit the depth passes already applied remain their local tests on top of
+> the subset (`ShadowCasterListTests` pins the subset on both counts). Both shadow renderers now iterate
+> `ShadowCasterInstance`s instead of walking the scene with `ShadowCasters.Collect`; the 4-casting-local cap
+> is unchanged, as stated above.
 
 ## 5. Where the knobs live
 

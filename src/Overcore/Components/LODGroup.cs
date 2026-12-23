@@ -26,9 +26,10 @@ public readonly record struct LODLevel(float ScreenHeight, MeshRenderer Renderer
 /// selection; if no level is valid the group submits nothing that frame.
 /// </para>
 /// <para>
-/// Only the colour list honours the group in this increment. Skinned and transparent draws ignore it — they keep
-/// their passes, level and all — and the shadow passes still cast every level's mesh; giving shadows their own
-/// level pick is the §4.8 increment, listed with the render graph. Hybrids "too small to matter" collapse to the
+/// The colour list and the shadow caster subset (§4.8) both honour the group: each submits exactly one level,
+/// picked by the same screen-height test over its own valid levels, so colour and depth cannot disagree about
+/// which mesh exists. Skinned and transparent draws ignore it — they keep their passes, level and all. Hybrids
+/// "too small to matter" collapse to the
 /// coarsest level here; an impostor-billboard final level is authored as an ordinary level whose renderer draws
 /// one (the billboard behaviour lives in that renderer, not in this group).
 /// </para>

@@ -78,6 +78,26 @@ public readonly record struct RenderInstance(
 }
 
 /// <summary>
+/// One shadow-depth submission (§4.8): an object, its caster renderer, and the model matrix read once by the
+/// builder — the same triple a colour <see cref="RenderInstance"/> carries, minus the submesh (the depth pass
+/// walks the renderer's own submeshes, skipping blended slots as it always has).
+/// </summary>
+/// <param name="GameObject">The object casting.</param>
+/// <param name="Renderer">Its mesh renderer.</param>
+/// <param name="Model">The object's model matrix.</param>
+/// <param name="LodLevel">The authored LOD level index when a <see cref="LODGroup"/> selected this caster
+/// (docs/render-pipeline.md §4.7); -1 for an ordinary renderer. Named for the same reason the colour list's is:
+/// a profiler can say why the shadow is the coarse mesh without re-deriving screen heights.</param>
+/// <param name="ScreenHeight">The relative screen height the caster selection read; +∞ when the culler has no
+/// camera and level 0 was chosen by default. 0 for non-LOD casters.</param>
+public readonly record struct ShadowCasterInstance(
+    GameObject GameObject,
+    MeshRenderer Renderer,
+    Matrix4x4 Model,
+    int LodLevel = -1,
+    float ScreenHeight = 0f);
+
+/// <summary>
 /// A group of instances one backend draw can submit: the same mesh submesh under the same material and shading
 /// flags. A run of one draws exactly as it did before the render list existed; a run of more than one is drawn
 /// with a single instanced call, so the run count is the draw-call count for the opaque static pass.
@@ -170,9 +190,10 @@ public sealed class ScriptRun
 /// <para>
 /// This is increment 1 of <c>docs/render-pipeline.md</c>. It covers the pass both backends used to walk on their
 /// own — opaque (and cutout) *static* geometry, meaning a <see cref="MeshRenderer"/> on an object with no
-/// skeleton. Skinned, morph-only-with-a-skeleton, transparent and shadow passes keep their existing walks; the
-/// builder's exclusions below are exactly the filters those walks applied, collected in one place so the two
-/// backends cannot drift apart on what the opaque static pass contains.
+/// skeleton. Skinned and transparent passes keep their existing walks; shadow passes consume
+/// <see cref="BuildShadowCasters"/> (§4.8), the same builder's caster subset. The builder's exclusions below
+/// are exactly the filters those walks applied, collected in one place so the two backends cannot drift apart
+/// on what the opaque static pass contains.
 /// </para>
 /// <para>
 /// Building the list is pure arithmetic over transforms, bounds and material identity — no GPU, no resources — so
@@ -500,6 +521,136 @@ public sealed class RenderList
             - list._scriptRuns.Sum(static run => run.Instances.Count);
 
         return list;
+    }
+
+    /// <summary>
+    /// Builds the shadow passes' caster subset for one frame (§4.8): the objects the depth passes draw, decided
+    /// once for both backends with the colour list's claim and filter policy. An object casts when
+    /// <see cref="ShadowCasters.IsCaster"/> says so — mesh present, renderer enabled, active in hierarchy, not
+    /// the sky, not blended-only, and <c>CastShadows</c> not <see cref="ShadowCastingMode.Off"/> — which unlike
+    /// the colour list includes <see cref="ShadowCastingMode.ShadowsOnly"/> casters and skinned meshes (their
+    /// depth passes handle both, as they always have). An enabled <see cref="LODGroup"/> claims its levels
+    /// exactly as the colour list does and exactly one level casts, picked by the same screen-height test
+    /// against <paramref name="culler"/> over the caster-valid levels; a disabled group claims nothing.
+    /// </summary>
+    /// <remarks>
+    /// The culler's <em>layer</em> policy applies (a caster on a layer the camera does not draw casts no shadow —
+    /// the rule <c>ShadowFrame.Culler</c> already enforced in the draw loop), but its frustum deliberately does
+    /// not: a caster just outside the frustum still shadows into the slice, and the per-cascade/light fit tests
+    /// the depth passes apply afterwards are what bound it. Per-light filtering is likewise left to the passes:
+    /// this subset is what exists; <c>IsVisibleToLight</c>/<c>IsVisibleToCascade</c> still decide what each map draws.
+    /// </remarks>
+    /// <param name="objects">The frame's objects, in scene order.</param>
+    /// <param name="culler">The frame camera's culling policy: layer mask, plus the eye/forward/FOV the LOD
+    /// screen-height test reads. <see cref="ViewCuller.Everything"/> keeps every layer and picks level 0.</param>
+    public static IReadOnlyList<ShadowCasterInstance> BuildShadowCasters(
+        IReadOnlyList<GameObject> objects,
+        ViewCuller culler)
+    {
+        ArgumentNullException.ThrowIfNull(objects);
+        ArgumentNullException.ThrowIfNull(culler);
+
+        var casters = new List<ShadowCasterInstance>();
+
+        // The same LOD claim as the colour list (§4.7): enabled groups claim their level renderers so no level
+        // submits on its own; a disabled group releases them to the ordinary path below.
+        var lodGroups = new Dictionary<GameObject, LODGroup>(ReferenceEqualityComparer.Instance);
+        var claimedByLod = new HashSet<MeshRenderer>(ReferenceEqualityComparer.Instance);
+        foreach (GameObject candidate in objects)
+        {
+            if (candidate.GetComponent<LODGroup>() is { Enabled: true } lodGroup && candidate.ActiveInHierarchy)
+            {
+                lodGroups.Add(candidate, lodGroup);
+                foreach (LODLevel level in lodGroup.Levels)
+                {
+                    claimedByLod.Add(level.Renderer);
+                }
+            }
+        }
+
+        foreach (GameObject gameObject in objects)
+        {
+            if (lodGroups.TryGetValue(gameObject, out LODGroup? lodGroup))
+            {
+                SubmitCasterLevel(lodGroup);
+            }
+
+            // The group's own renderer casts here too when it is not itself a claimed level, exactly as authored.
+            if (gameObject.GetComponent<MeshRenderer>() is { } renderer
+                && !claimedByLod.Contains(renderer)
+                && IsCaster(renderer, gameObject))
+            {
+                casters.Add(new ShadowCasterInstance(
+                    gameObject, renderer, gameObject.Transform.GetModelMatrix()));
+            }
+        }
+
+        // A level the shadow subset may draw: the renderer's own caster filters, mirrored from the ordinary path
+        // so an invalid level drops out of selection instead of being selected and silently casting nothing.
+        // Unlike the colour list's validity, ShadowsOnly counts (it exists to cast) and a skeleton does not
+        // disqualify (the depth passes draw skinned casters through their own program).
+        bool IsCasterLevel(MeshRenderer renderer) =>
+            renderer.Mesh is not null
+            && renderer.Enabled
+            && ShadowCasters.IsCaster(renderer.GameObject)
+            && culler.IsOnVisibleLayer(renderer.GameObject);
+
+        bool IsCaster(MeshRenderer renderer, GameObject gameObject) =>
+            renderer.Mesh is not null
+            && renderer.Enabled
+            && ShadowCasters.IsCaster(gameObject)
+            && culler.IsOnVisibleLayer(gameObject);
+
+        void SubmitCasterLevel(LODGroup lodGroup)
+        {
+            var valid = new List<LODLevel>();
+            var authoredIndices = new List<int>();
+            IReadOnlyList<LODLevel> levels = lodGroup.Levels;
+            for (int i = 0; i < levels.Count; i++)
+            {
+                if (IsCasterLevel(levels[i].Renderer))
+                {
+                    valid.Add(levels[i]);
+                    authoredIndices.Add(i);
+                }
+            }
+
+            if (valid.Count == 0)
+            {
+                return;
+            }
+
+            // Screen height from the valid levels' combined world bounds — the colour list's formula verbatim,
+            // read against this culler. No camera (TanHalfVerticalFov 0) selects level 0, never the coarsest.
+            Vector3 min = Vector3.PositiveInfinity;
+            Vector3 max = Vector3.NegativeInfinity;
+            foreach (LODLevel level in valid)
+            {
+                MeshRenderer levelRenderer = level.Renderer;
+                (Vector3 levelMin, Vector3 levelMax) = Frustum.WorldBounds(
+                    levelRenderer.Mesh.AABB, levelRenderer.GameObject!.Transform.GetModelMatrix());
+                min = Vector3.Min(min, levelMin);
+                max = Vector3.Max(max, levelMax);
+            }
+
+            Vector3 center = (min + max) * 0.5f;
+            float radius = (max - min).Length() * 0.5f;
+            float viewDepth = Vector3.Dot(center - culler.Eye, culler.Forward);
+            float relativeHeight = culler.TanHalfVerticalFov > 0f
+                ? radius / (Math.Max(viewDepth, 1e-4f) * culler.TanHalfVerticalFov)
+                : float.PositiveInfinity;
+
+            int selected = LODGroup.SelectLevelIndex(relativeHeight, valid);
+            MeshRenderer selectedRenderer = valid[selected].Renderer;
+            casters.Add(new ShadowCasterInstance(
+                selectedRenderer.GameObject,
+                selectedRenderer,
+                selectedRenderer.GameObject.Transform.GetModelMatrix(),
+                authoredIndices[selected],
+                relativeHeight));
+        }
+
+        return casters;
     }
 
     /// <summary>

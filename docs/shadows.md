@@ -373,6 +373,13 @@ Every `GameObject` that is `ActiveInHierarchy`, has a `MeshRenderer` with a non-
 That exclusion is the same one both existing passes already apply, and it is easy to lose in a third pass written by
 copying the first.
 
+**Which list.** Since docs/render-pipeline.md §4.8, that set is built once by
+`RenderList.BuildShadowCasters(objects, culler)` and both depth passes draw from the resulting
+`ShadowCasterInstance`s: the camera culler's layer policy applies at the builder (the frustum does not — an
+off-screen caster still shadows into the slice), and an enabled `LODGroup` claims its levels, so exactly one
+level casts, picked by screen height over the caster-valid levels. The per-light mask and per-cascade slice
+tests below still apply on top of the subset, per map.
+
 **Which light.** Casters are drawn for the one directional light the frame shades from — the first enabled one the
 scene lists, which is exactly the light `Program.UploadLights` picks with
 `lights.FirstOrDefault(l => l.Type == LightType.Directional)`. A scene with two directional lights already shades from

@@ -1,6 +1,8 @@
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Rendering;
+using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using System.Text;
@@ -77,7 +79,10 @@ public sealed class VeldridShadowRenderer : IDisposable
             EnsureLocalTarget(frame.LocalResolution, localLayerCount);
         EnsurePipeline(_layerFramebuffers.FirstOrDefault() ?? _localFramebuffers.First());
 
-        List<GameObject> casters = [.. ShadowCasters.Collect(gameObjects)];
+        // §4.8: the casters are the render list's subset — the same builder the OpenGL depth pass consumes, so
+        // colour and depth cannot disagree about what exists. Per-light mask and per-cascade fit still apply.
+        IReadOnlyList<ShadowCasterInstance> casters =
+            RenderList.BuildShadowCasters(gameObjects.ToList(), frame.Culler ?? ViewCuller.Everything);
         commandList.SetGraphicsResourceSet(0, _mvpSet);
 
         for (int layer = 0; layer < frame.Cascades.Count; layer++)
@@ -104,19 +109,22 @@ public sealed class VeldridShadowRenderer : IDisposable
     }
 
     private void DrawCasters(CommandList commandList, Matrix4x4 lightViewProjection, int? cascade,
-        ShadowFrame frame, Light? light, List<GameObject> casters,
+        ShadowFrame frame, Light? light, IReadOnlyList<ShadowCasterInstance> casters,
         Func<MeshRenderer, VeldridMeshRendererData> rendererData, IResourceManager resources)
     {
-        foreach (GameObject gameObject in casters)
+        foreach (ShadowCasterInstance caster in casters)
         {
-            MeshRenderer? renderer = gameObject.GetComponent<MeshRenderer>();
-            if (renderer?.Mesh is null || !renderer.Enabled || renderer.CastShadows == ShadowCastingMode.Off ||
-                !ShadowCasters.IsVisibleToLight(gameObject, light) ||
+            GameObject gameObject = caster.GameObject;
+            MeshRenderer renderer = caster.Renderer;
+
+            // The subset already guarantees a live caster renderer; what remains per map is this light's mask
+            // and this cascade's slice.
+            if (!ShadowCasters.IsVisibleToLight(gameObject, light) ||
                 !ShadowCasters.IsVisibleToCascade(gameObject, cascade, frame, frame.Culler))
                 continue;
 
             VeldridMeshRendererData data = rendererData(renderer);
-            Matrix4x4 model = gameObject.Transform.GetModelMatrix();
+            Matrix4x4 model = caster.Model;
             SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
             bool skinned = skinnedMesh?.Skeleton is { BoneCount: > 0 };
             data.UpdateBlendShapes(commandList, skinnedMesh);

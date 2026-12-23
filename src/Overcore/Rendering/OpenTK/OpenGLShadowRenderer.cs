@@ -1,6 +1,8 @@
 using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -137,7 +139,8 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     /// pass sets both and a depth pass that restored a remembered viewport would be restoring the editor's.
     /// </summary>
     /// <param name="frame">The fitted cascades and the settings in force.</param>
-    /// <param name="gameObjects">The scene's objects; the caster list is filtered from them.</param>
+    /// <param name="gameObjects">The scene's objects; the caster subset is built from them by the render list
+    /// (§4.8) against the frame culler's layer policy.</param>
     /// <param name="rendererData">A renderer's backend data, created on demand.</param>
     /// <param name="skinnedData">A skinned renderer's backend data, created on demand.</param>
     /// <param name="resources">Resolves the textures a custom <c>vertex()</c> samples.</param>
@@ -171,10 +174,10 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         if (localLayers > 0)
             EnsureLocalTarget(frame.LocalResolution, localLayers);
 
-        List<GameObject> casters = [.. ShadowCasters.Collect(gameObjects)
-            .Where(gameObject => gameObject.GetComponent<MeshRenderer>() is { } renderer
-                && renderer.Mesh.Submeshes.Any(submesh =>
-                    renderer.GetMaterial(submesh.MaterialIndex).AlphaMode != MaterialAlphaMode.Blend))];
+        // §4.8: the casters are the render list's subset — the same builder both backends consume, so colour
+        // and depth cannot disagree about what exists. Per-light mask and per-cascade fit still apply below.
+        IReadOnlyList<ShadowCasterInstance> casters =
+            RenderList.BuildShadowCasters(gameObjects.ToList(), frame.Culler ?? ViewCuller.Everything);
 
         if (casters.Count == 0)
         {
@@ -248,16 +251,18 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     }
 
     private void DrawStatic(
-        List<GameObject> casters,
+        IReadOnlyList<ShadowCasterInstance> casters,
         int? layer,
         ShadowFrame frame,
         Light? light,
         Func<MeshRenderer, OpenGLMeshRendererData> rendererData)
     {
-        foreach (GameObject gameObject in casters)
+        foreach (ShadowCasterInstance caster in casters)
         {
-            // Three reasons a caster is absent from one map: the light's own mask does not reach its layer, the
-            // camera's mask or layer distance drops it (so it casts nothing), or no cascade's slice reaches it.
+            GameObject gameObject = caster.GameObject;
+
+            // Two reasons a caster is absent from one map: the light's own mask does not reach its layer, or no
+            // cascade's slice reaches it. (The camera's layer policy already applied when the subset was built.)
             if (!ShadowCasters.IsVisibleToLight(gameObject, light)
                 || !ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler))
             {
@@ -271,7 +276,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
                 continue;
             }
 
-            MeshRenderer renderer = gameObject.GetComponent<MeshRenderer>()!;
+            MeshRenderer renderer = caster.Renderer;
 
             // Front faces out, so the depth map records the far side of the surface. A two-sided caster has no far
             // side to record, so it draws both.
@@ -286,14 +291,16 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     }
 
     private void DrawSkinned(
-        List<GameObject> casters,
+        IReadOnlyList<ShadowCasterInstance> casters,
         int? layer,
         ShadowFrame frame,
         Light? light,
         Func<MeshRenderer, Skeleton, OpenGLSkinnedMeshData> skinnedData)
     {
-        foreach (GameObject gameObject in casters)
+        foreach (ShadowCasterInstance caster in casters)
         {
+            GameObject gameObject = caster.GameObject;
+
             if (!ShadowCasters.IsVisibleToLight(gameObject, light)
                 || !ShadowCasters.IsVisibleToCascade(gameObject, layer, frame, frame.Culler))
             {
@@ -301,11 +308,12 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             }
 
             if (gameObject.GetComponent<SkinnedMesh>() is not { } skinned
-                || skinned.Skeleton is not { } skeleton
-                || gameObject.GetComponent<MeshRenderer>() is not { } renderer)
+                || skinned.Skeleton is not { } skeleton)
             {
                 continue;
             }
+
+            MeshRenderer renderer = caster.Renderer;
 
             SetShadowFaceCulling(ShadowCasters.CullsFrontFaces(gameObject));
 
