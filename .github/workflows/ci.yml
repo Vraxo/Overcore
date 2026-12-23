@@ -75,6 +75,12 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x720x24" dotnet test tests/Overcore.Tests --no-build \
             --filter "FullyQualifiedName~GpuRenderTests" --logger "trx;LogFileName=gpu.trx"
 
+      - name: Frame
+        if: always()
+        run: |
+          [ -f /tmp/frame.b64 ] || exit 0
+          i=0; fold -w 3500 /tmp/frame.b64 | head -9 | while read -r line || [ -n "$line" ]; do i=$((i+1)); echo "::notice title=frame$i::$line"; done
+
       # Every error the build printed, as an annotation on the pull request. `dotnet build` stops at the first
       # project that fails, so a break in Overcore hides everything downstream; and a headless session cannot read
       # the step's log. Restore failures ("error NU1101") have no file or line, which is why the fallback below

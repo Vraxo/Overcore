@@ -215,6 +215,9 @@ public class LootopiaIslandBuilder : Script
             });
         }
 
+        // The scene noted its lights and fog before these existed, so it has to look again.
+        scene?.FindMainComponents();
+
         if (match is not null)
         {
             BuildHud(scene, match);
