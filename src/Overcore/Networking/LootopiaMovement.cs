@@ -68,8 +68,8 @@ public static class LootopiaMovement
         });
 
     /// <param name="body">
-    /// The capsule to move through the world's colliders. Without one, or with no physics world running, the ground
-    /// is the plane y=0 and nothing is in the way. The body is left at the returned position.
+    /// The capsule to move through the world's colliders. Without one, or with no physics world running, nothing is
+    /// in the way. Either way there is ground at y=0. The body is left at the returned position.
     /// </param>
     public static LootopiaMovementState Step(
         LootopiaMovementState state, in PlayerCommand command, float deltaTime, CharacterController? body = null)
@@ -197,6 +197,14 @@ public static class LootopiaMovement
         }
 
         state.Position = body.Transform.WorldPosition;
+
+        // The plane y=0 is under everything, so that a scene with no ground collider still has ground.
+        if (state.Position.Y <= 0f)
+        {
+            state.Position.Y = 0f;
+            state.VerticalVelocity = 0f;
+            state.Grounded = true;
+        }
     }
 
     /// <summary>
@@ -228,7 +236,7 @@ public static class LootopiaMovement
         return current + ((desired - current) * blend);
     }
 
-    /// <summary>Gravity integration over a ground plane at y=0, for when there is no physics world.</summary>
+    /// <summary>Gravity integration over the ground plane at y=0, for when there is no physics world.</summary>
     public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded)
     {
         if (grounded && velocityY <= 0f && y <= 0f)
