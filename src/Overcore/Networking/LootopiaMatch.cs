@@ -367,7 +367,7 @@ public class LootopiaMatch : Script
         {
             float damage = Weapon == 0 ? RifleDamage : ShotgunDamage;
             // Lootopia's offline shot applies straight to health (no shield absorb);
-            // the server's online adjudication absorbs shield first. Mirrored as-is.
+            // damage from another player on a server takes shield first.
             hit.Health -= damage;
             HitConfirmed?.Invoke(hit);
             Messaged?.Invoke(LootopiaEventKind.Hit, string.Empty);
