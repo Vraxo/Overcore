@@ -146,9 +146,11 @@ public sealed class RoundTests : IDisposable
         Pawn(1).Vitals.Shield.Should().Be(50);
         Pawn(2).Vitals.Shield.Should().BeInRange(0, 5);
 
-        Run(21 * 60);
+        // 150 points of shield and health at 5 a second.
+        for (int i = 0; i < 25 * 60 && _combat.Phase == LootopiaPhase.Running; i++) Step();
 
-        _combat.Phase.Should().NotBe(LootopiaPhase.Running);
+        _combat.Phase.Should().Be(LootopiaPhase.Over);
+        Pawn(1).Round.Winner.Should().Be(1);
         Pawn(1).Round.Victim.Should().Be(2);
         Pawn(1).Round.Killer.Should().Be(0);
     }
