@@ -98,11 +98,10 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 22 players**, all sent to everyone in one datagram. IPv4 only.
-- **Movement cost.** In CI, 16 bots average about 3 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
+- **Movement cost.** In CI, 16 bots average 3 to 4.5 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
   16 players and too slow for 100, which would need a real broadphase for character queries.
 - **The third-person camera does not collide**, so it can clip into mountains and rocks.
-- **Collision is for movement only.** Shots still pass through the world. Tree canopies are not solid, and players
-  walk through each other.
+- **Collision is for movement only.** Shots still pass through the world. Tree canopies are not solid.
 - **No match rules on the server.** Fire, reload, weapon and use buttons are recorded but not acted on: health,
   ammo, pickups and the storm are still the client's (or the Node server's).
 - **Determinism is only claimed for the same build on the same machine.** Prediction will not depend on more than
