@@ -40,7 +40,7 @@
 > blur's backend-internal temp remain); §4.8 has since landed (both depth passes draw the caster subset
 > `RenderList.BuildShadowCasters` decides), and with it increment 6's Lootopia gate: the meadow is one shared
 > tuft mesh submitted as script instances (per-frame placements + tints), a custom `vertex()` reading each
-> tuft's root from the new `v.instanceOrigin`, and the merged-patch path deleted. This code was written without a compiler
+> tuft's root from the new `v.instanceOrigin`, and the merged-patch path deleted; the §8 shadow atlas has since landed too (16 casting locals in one 2048² atlas texture, §4.8's note). This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests`, `RenderTextureTests`, `OcclusionGridTests`, `StreamingCellTests` and `ShadowCasterListTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
@@ -400,9 +400,9 @@ In dependency order, each reusing a precedent already in tree:
 The depth passes stop walking the scene on their own: casters are the render list's caster subset, filtered by
 each light's cascade/local fit exactly as `ShadowFrame` does today (`docs/shadows.md`), so colour and depth
 cannot disagree about what exists — culling.md §5's "one policy" extended from *visibility* to *submission*.
-Two budgets stay separate and stated: the 4-casting-local-light cap (a shadow-map memory budget, unaffected by
-Forward+ lighting) rises only with a shadow-atlas increment, which is listed in §8 after the graph exists to
-host it.
+Two budgets stay separate and stated: the local-light budget is a shadow-map memory budget (unaffected by
+Forward+ lighting), and it is now an atlas rather than a count — §8's follow-on landed once the graph existed
+to host it (the note below).
 
 > **§4.8 is in** (both backends): `RenderList.BuildShadowCasters(objects, culler)` decides the subset once —
 > caster role (including `ShadowsOnly` and skinned meshes, which the colour list excludes), the camera's layer
@@ -410,8 +410,12 @@ host it.
 > levels. The frustum deliberately does not apply: an off-screen caster still shadows into the slice, and the
 > per-light mask + per-cascade/local fit the depth passes already applied remain their local tests on top of
 > the subset (`ShadowCasterListTests` pins the subset on both counts). Both shadow renderers now iterate
-> `ShadowCasterInstance`s instead of walking the scene with `ShadowCasters.Collect`; the 4-casting-local cap
-> is unchanged, as stated above.
+> `ShadowCasterInstance`s instead of walking the scene with `ShadowCasters.Collect`, and local shadows render
+> into tiles of one atlas texture: the 4-casting-local cap — a layer-array budget — is gone, replaced by a
+> texel budget (`LocalShadowAtlas`: admission by count first at 256² tiles, then resolutions grow toward each
+> light's ask in admission order; 16 lights / 64 faces in one 2048² depth texture, receivers mapping through
+> per-face rects packed beside the matrices with PCF taps clamped into the tile). `ShadowFrameTests` pins
+> admission and negotiation, `LocalShadowMatrixDataTests` the packing.
 
 ## 5. Where the knobs live
 
@@ -478,8 +482,9 @@ defaults reproduce today's picture except where the increment's own acceptance s
    impostor swap at distance. *Gate:* the far side of the acceptance POI submits nothing from behind the
    near buildings; walking the island streams cells without a hitch frame over budget in the profiler overlay.
 
-Shadow-atlas (more than 4 casting locals) and GPU-compute light culling are follow-on increments behind the
-§4.3/§4.8 interfaces, gated on a scene that actually wants them.
+Shadow-atlas **landed** (§4.8's note: 16 casting locals / 64 faces in one 2048² atlas, texel-budgeted).
+GPU-compute light culling remains a follow-on behind the §4.3/§4.8 interfaces, gated on a scene that actually
+wants it.
 
 ## 8. The acceptance scene (proposed)
 

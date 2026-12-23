@@ -60,10 +60,10 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.ActiveTexture(OpenGLSceneRenderer.BrdfLutTextureUnit);
         GL.BindTexture(TextureTarget.Texture2D, _renderer._brdfLutHandle);
         GL.ActiveTexture(OpenGLSceneRenderer.LocalShadowTextureUnit);
-        GL.BindTexture(TextureTarget.Texture2DArray, localShadowTexture);
+        GL.BindTexture(TextureTarget.Texture2D, localShadowTexture);
 
         // One data texture for both programs, filled once per frame. Packing is done on the CPU because the receiver
-        // needs all 24 slots every frame, including the identity-filled ones the frame does not use.
+        // needs all 64 slots every frame, including the identity-filled ones the frame does not use.
         LocalShadowMatrixData.Pack(shadows, _renderer._localShadowMatrixData);
         _renderer._localShadowMatrixTexture.Bind();
         _renderer._localShadowMatrixTexture.Upload(_renderer._localShadowMatrixData);

@@ -76,9 +76,10 @@ internal static class SceneRendererShaders
                 };
                 layout(set = 0, binding = 3) uniform LocalShadowProperties
                 {
-                    mat4 LocalShadowMatrices[24];
-                    vec4 LocalShadowInfo[4];
-                    vec4 LocalShadowParameters[4];
+                    mat4 LocalShadowMatrices[64];
+                    vec4 LocalShadowInfo[16];
+                    vec4 LocalShadowParameters[16];
+                    vec4 LocalShadowRects[64];
                     vec4 LocalShadowMeta;
                 };
                 layout(set = 1, binding = 0) uniform texture2D BaseColorTexture;
@@ -109,7 +110,7 @@ internal static class SceneRendererShaders
                 layout(set = 3, binding = 13) uniform sampler GlobalPrefilteredSampler;
                 layout(set = 4, binding = 0) uniform texture2DArray ShadowTexture;
                 layout(set = 4, binding = 1) uniform sampler ShadowSampler;
-                layout(set = 4, binding = 2) uniform texture2DArray LocalShadowTexture;
+                layout(set = 4, binding = 2) uniform texture2D LocalShadowTexture;
                 layout(set = 4, binding = 3) uniform sampler LocalShadowSampler;
                 layout(set = 2, binding = 0) uniform MaterialProperties
                 {
@@ -225,7 +226,7 @@ internal static class SceneRendererShaders
                         vec4 info = LocalShadowInfo[i];
                         if (int(info.x + 0.5) != type || int(info.y + 0.5) != lightIndex) continue;
                         vec4 parameters = LocalShadowParameters[i];
-                        vec3 offsetPosition = worldPosition + normal * parameters.z * lightRange * LocalShadowMeta.y;
+                        vec3 offsetPosition = worldPosition + normal * parameters.z * lightRange * info.w;
                         int face = 0;
                         if (type == 0)
                         {
@@ -235,19 +236,25 @@ internal static class SceneRendererShaders
                             else if (a.y >= a.x && a.y >= a.z) face = d.y >= 0.0 ? 2 : 3;
                             else face = d.z >= 0.0 ? 4 : 5;
                         }
-                        int layer = int(info.z + 0.5) + face;
+                        int slot = int(info.z + 0.5) + face;
                         // The bias is in world units: a point moved towards the light lands on the same texel, nearer.
                         float slope = min(tan(acos(clamp(nDotL, 0.0, 1.0))), 6.0);
                         vec3 toLight = lightPosition - offsetPosition;
                         vec3 biasedPosition = offsetPosition
                             + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
-                        vec4 clip = LocalShadowMatrices[layer] * vec4(biasedPosition, 1.0);
+                        vec4 clip = LocalShadowMatrices[slot] * vec4(biasedPosition, 1.0);
                         if (clip.w <= 0.0) return 1.0;
                         vec3 projected = clip.xyz / clip.w;
                         vec2 uv = projected.xy * 0.5 + 0.5;
                         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 ||
                             projected.z < 0.0 || projected.z > 1.0) return 1.0;
-                        vec3 coord = vec3(uv, float(layer));
+                        // The face was rendered into a tile of the one atlas texture. Rects are packed in
+                        // texture space (v from the top, where Veldrid viewports start); projected v runs the
+                        // other way, hence the flip. PCF taps clamp into the rect, so a tap at the frustum's
+                        // rim repeats the edge texel instead of reading the neighbouring tile.
+                        vec4 rect = LocalShadowRects[slot];
+                        vec2 atlasUv = vec2(rect.x + uv.x * rect.z, rect.y + (1.0 - uv.y) * rect.w);
+                        vec2 halfTexel = vec2(LocalShadowMeta.y) * 0.5;
                         float visibility = 1.0;
                         if (parameters.w > 0.5)
                         {
@@ -257,8 +264,8 @@ internal static class SceneRendererShaders
                                 for (int x = -1; x <= 1; ++x)
                                 {
                                     float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
-                                    float stored = texture(sampler2DArray(LocalShadowTexture, LocalShadowSampler),
-                                        coord + vec3(vec2(x, y) * LocalShadowMeta.y, 0.0)).r;
+                                    float stored = texture(sampler2D(LocalShadowTexture, LocalShadowSampler),
+                                        clamp(atlasUv + vec2(x, y) * LocalShadowMeta.y, rect.xy + halfTexel, rect.xy + rect.zw - halfTexel)).r;
                                     sum += weight * step(projected.z, stored);
                                     total += weight;
                                 }
@@ -266,7 +273,7 @@ internal static class SceneRendererShaders
                         }
                         else
                         {
-                            float stored = texture(sampler2DArray(LocalShadowTexture, LocalShadowSampler), coord).r;
+                            float stored = texture(sampler2D(LocalShadowTexture, LocalShadowSampler), atlasUv).r;
                             visibility = step(projected.z, stored);
                         }
                         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));

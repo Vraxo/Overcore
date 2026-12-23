@@ -145,8 +145,8 @@ internal sealed class OpenGLSceneProgram : IDisposable
     private readonly int _localShadowMap;
     private readonly int _localShadowMatrices;
     private readonly int _localShadowMeta;
-    private readonly int[] _localShadowInfo = new int[4];
-    private readonly int[] _localShadowParameters = new int[4];
+    private readonly int[] _localShadowInfo = new int[LocalShadowAtlas.MaxLights];
+    private readonly int[] _localShadowParameters = new int[LocalShadowAtlas.MaxLights];
 
     /// <summary>One cascade's four matrices, uploaded as one array. Shared, because it is per frame.</summary>
     private readonly float[] _shadowMatrixScratch = new float[OpenGLSceneRenderer.MaxShadowCascades * 16];
@@ -305,7 +305,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
         _localShadowMap = Location("uLocalShadowMap");
         _localShadowMatrices = Location("uLocalShadowMatrices");
         _localShadowMeta = Location("uLocalShadowMeta");
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < LocalShadowAtlas.MaxLights; i++)
         {
             _localShadowInfo[i] = Location($"uLocalShadowInfo[{i}]");
             _localShadowParameters[i] = Location($"uLocalShadowParameters[{i}]");
@@ -495,9 +495,13 @@ internal sealed class OpenGLSceneProgram : IDisposable
         // itself is bound and uploaded once per frame by the renderer; both programs sample the same one.
         GL.Uniform1(_localShadowMatrices, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.LocalShadowMatrixTextureUnit));
 
-        float resolution = Math.Max(1, frame.LocalResolution);
-        GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, 4), 1f / resolution, resolution, 0f);
-        for (int index = 0; index < 4; index++)
+        // Meta: (casting count, one atlas texel in UV — the PCF tap step, rect-texel row start in the data
+        // texture, 0). The per-light texel size the normal offset scales by travels in info.w instead,
+        // because atlas tiles negotiate their own resolutions.
+        float atlasSide = Math.Max(1, frame.LocalAtlasSide);
+        GL.Uniform4(_localShadowMeta, Math.Min(frame.LocalLights.Count, LocalShadowAtlas.MaxLights),
+            1f / atlasSide, LocalShadowMatrixData.RectTexelOffset, 0f);
+        for (int index = 0; index < LocalShadowAtlas.MaxLights; index++)
         {
             Vector4 info = Vector4.Zero;
             Vector4 parameters = Vector4.Zero;
@@ -505,7 +509,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
             {
                 LocalShadowLight light = frame.LocalLights[index];
                 info = new Vector4(light.Type == LightType.Point ? 0f : 1f,
-                    light.LightIndex, light.FirstLayer, light.FaceCount);
+                    light.LightIndex, light.FirstSlot, 1f / Math.Max(1, light.TileTexels));
                 parameters = new Vector4(light.Strength, light.Bias, light.NormalBias,
                     light.ShadowType == ShadowType.Soft ? 1f : 0f);
             }

@@ -3,7 +3,7 @@ using OpenTK.Graphics.OpenGL4;
 namespace Overcore.Rendering.OpenTK;
 
 /// <summary>
-/// The local shadow matrices as one 96×1 RGBA32F texture: four texels per mat4, 24 matrices.
+/// The local shadow data as one RGBA32F row: four texels per mat4 for every atlas slot, then one rect texel per slot.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,7 +23,7 @@ internal sealed class OpenGLLocalShadowMatrixTexture : IDisposable
     /// <summary>Four RGBA texels per matrix.</summary>
     public const int TexelsPerMatrix = Overcore.Rendering.Shadows.LocalShadowMatrixData.TexelsPerMatrix;
 
-    /// <summary>Four point/spot shadow lights, with six cube faces each.</summary>
+    /// <summary>One slot per atlas face.</summary>
     public const int MatrixCount = Overcore.Rendering.Shadows.LocalShadowMatrixData.MatrixCount;
 
     public const int Width = Overcore.Rendering.Shadows.LocalShadowMatrixData.Width;
@@ -50,7 +50,7 @@ internal sealed class OpenGLLocalShadowMatrixTexture : IDisposable
     public int Handle => _handle;
 
     /// <summary>
-    /// Uploads one row of 24 matrices in the same row-major order <c>GL.UniformMatrix4(..., transpose: false)</c>
+    /// Uploads one row of matrices and rects (see <see cref="LocalShadowMatrixData"/>) in the row-major order <c>GL.UniformMatrix4(..., transpose: false)</c>
     /// consumed. Allocation and upload happen together so the texture is never left uninitialized.
     /// </summary>
     public void Upload(float[] matrices)

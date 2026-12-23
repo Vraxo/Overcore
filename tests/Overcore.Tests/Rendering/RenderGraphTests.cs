@@ -1,5 +1,6 @@
 using AwesomeAssertions;
 using Overcore.Rendering.Pipeline;
+using Overcore.Rendering.Shadows;
 using Xunit;
 
 namespace Overcore.Tests.Rendering;
@@ -346,23 +347,23 @@ public sealed class RenderGraphTests
     }
 
     [Fact]
-    public void LocalShadowResolutionSizesOnlyTheLocalTarget()
+    public void LocalShadowTargetIsTheSingleLayerAtlas()
     {
         FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
         {
             Width = 640,
             Height = 360,
             ShadowResolution = 2048,
-            LocalShadowResolution = 512,
             CascadeLayers = 3,
-            LocalShadowLayers = 12,
         });
 
         CompiledGraph compiled = result.Graph.Compile();
 
         compiled.Targets.Single(t => t.Name == "ShadowDepth").Descriptor
             .Should().Be(RenderTargetDescriptor.DepthArray(2048, 3));
+        // The atlas is one layer at the constant side: faces are tiles now, so there is no layer count
+        // (or resolution option) left for the frame to spell.
         compiled.Targets.Single(t => t.Name == "LocalShadowDepth").Descriptor
-            .Should().Be(RenderTargetDescriptor.DepthArray(512, 12));
+            .Should().Be(RenderTargetDescriptor.Depth(LocalShadowAtlas.Side));
     }
 }

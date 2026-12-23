@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.Rendering.Shadows;
 using System.Numerics;
 
 namespace Overcore.Rendering.Pipeline;
@@ -30,6 +31,10 @@ public readonly record struct RenderTargetDescriptor(
     /// <summary>A depth-only array target — the shadow-map shape.</summary>
     public static RenderTargetDescriptor DepthArray(int size, int layers)
         => new(size, size, layers, TargetColorFormat.None, TargetDepthFormat.Depth32Float, 1);
+
+    /// <summary>A single-layer depth-only target — the local shadow atlas shape (faces are tiles, not layers).</summary>
+    public static RenderTargetDescriptor Depth(int size)
+        => new(size, size, 1, TargetColorFormat.None, TargetDepthFormat.Depth32Float, 1);
 }
 
 /// <summary>Colour formats a <see cref="RenderTargetDescriptor"/> can ask an executor for.</summary>
@@ -559,12 +564,6 @@ public sealed record FrameGraphOptions
     /// <summary>Directional cascade array layers.</summary>
     public int CascadeLayers { get; init; } = 4;
 
-    /// <summary>Local shadow array layers (the shadow budget's faces).</summary>
-    public int LocalShadowLayers { get; init; } = 24;
-
-    /// <summary>Local shadow targets' side length (the frame's local resolution; cascades use <see cref="ShadowResolution"/>).</summary>
-    public int LocalShadowResolution { get; init; } = 2048;
-
     /// <summary>Whether screen-space AO runs (§4.5): adds the prepass and GTAO nodes. Drivers set this from the
     /// frame's resolved <see cref="UberSettings.AmbientOcclusion"/>; off keeps today's frame byte-identical.</summary>
     public bool EnableGtao { get; init; }
@@ -604,9 +603,12 @@ public static class FrameGraph
         RenderTargetHandle shadowDepth = graph.CreateTransient(
             "ShadowDepth",
             RenderTargetDescriptor.DepthArray(options.ShadowResolution, options.CascadeLayers));
+        // One layer: the atlas packs every local face as a tile of a single texture, so the texel budget,
+        // not a layer count, is the limit (LocalShadowAtlas). The side is the atlas constant, not an option —
+        // there is no per-frame choice left to spell.
         RenderTargetHandle localShadowDepth = graph.CreateTransient(
             "LocalShadowDepth",
-            RenderTargetDescriptor.DepthArray(options.LocalShadowResolution, options.LocalShadowLayers));
+            RenderTargetDescriptor.Depth(LocalShadowAtlas.Side));
         RenderTargetHandle sceneHdrMsaa = graph.CreateTransient(
             "SceneHdrMsaa",
             new RenderTargetDescriptor(options.Width, options.Height, 1,

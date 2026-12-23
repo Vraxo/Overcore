@@ -70,10 +70,10 @@ uniform float uShadowBlendBand;
 uniform vec4 uShadowTexelSize;
 uniform int uReceiveShadows;
 uniform vec3 uCameraForward;
-uniform sampler2DArray uLocalShadowMap;
+uniform sampler2D uLocalShadowMap;
 uniform sampler2D uLocalShadowMatrices;
-uniform vec4 uLocalShadowInfo[4];
-uniform vec4 uLocalShadowParameters[4];
+uniform vec4 uLocalShadowInfo[16];
+uniform vec4 uLocalShadowParameters[16];
 uniform vec4 uLocalShadowMeta;
 
 
@@ -267,6 +267,12 @@ mat4 LocalShadowMatrix(int index)
         texelFetch(uLocalShadowMatrices, ivec2(texel + 2, 0), 0),
         texelFetch(uLocalShadowMatrices, ivec2(texel + 3, 0), 0));
 }
+vec4 LocalShadowRect(int slot)
+{
+    // The face's atlas tile (minU, minV, sizeU, sizeV), one texel per slot after the matrices in the same data
+    // texture; uLocalShadowMeta.z is where the rect row starts.
+    return texelFetch(uLocalShadowMatrices, ivec2(int(uLocalShadowMeta.z + 0.5) + slot, 0), 0);
+}
 
 float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                         vec3 lightPosition, float lightRange, float ndotl)
@@ -281,7 +287,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             continue;
 
         vec4 parameters = uLocalShadowParameters[i];
-        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * uLocalShadowMeta.y;
+        vec3 offsetPosition = worldPos + normal * parameters.z * lightRange * info.w;
         int face = 0;
         if (type == 0)
         {
@@ -295,7 +301,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
                 face = direction.z >= 0.0 ? 4 : 5;
         }
 
-        int layer = int(info.z + 0.5) + face;
+        int slot = int(info.z + 0.5) + face;
 
         // ShadowBias is a distance in world units, as it is for the sun. The light is the centre of each projection,
         // so a point moved that far towards it lands on the same texel, only nearer.
@@ -303,7 +309,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         vec3 toLight = lightPosition - offsetPosition;
         vec3 biasedPosition = offsetPosition
             + toLight / max(length(toLight), 0.0001) * parameters.y * max(slope, 0.2);
-        vec4 clip = LocalShadowMatrix(layer) * vec4(biasedPosition, 1.0);
+        vec4 clip = LocalShadowMatrix(slot) * vec4(biasedPosition, 1.0);
         if (clip.w <= 0.0)
             return 1.0;
         vec3 projected = clip.xyz / clip.w;
@@ -313,7 +319,12 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             projected.z < 0.0 || projected.z > 1.0 || storedDepth > 1.0)
             return 1.0;
 
-        vec3 coordinate = vec3(uv, float(layer));
+        // The face was rendered into a tile of the one atlas texture; its rect maps this light's 0..1 frustum
+        // coordinates onto the tile. PCF taps clamp into the rect, so a tap at the frustum's rim repeats the edge
+        // texel instead of reading the neighbouring tile.
+        vec4 rect = LocalShadowRect(slot);
+        vec2 atlasUv = rect.xy + uv * rect.zw;
+        vec2 halfTexel = vec2(uLocalShadowMeta.y) * 0.5;
         float visibility = 1.0;
         if (parameters.w > 0.5)
         {
@@ -325,7 +336,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
             {
                 float weight = (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0);
                 float depth = texture(uLocalShadowMap,
-                    coordinate + vec3(vec2(x, y) * texel, 0.0)).r;
+                    clamp(atlasUv + vec2(x, y) * texel, rect.xy + halfTexel, rect.xy + rect.zw - halfTexel)).r;
                 sum += weight * step(storedDepth, depth);
                 total += weight;
             }
@@ -333,7 +344,7 @@ float LocalShadowFactor(int type, int lightIndex, vec3 worldPos, vec3 normal,
         }
         else
         {
-            visibility = step(storedDepth, texture(uLocalShadowMap, coordinate).r);
+            visibility = step(storedDepth, texture(uLocalShadowMap, atlasUv).r);
         }
         return mix(1.0, visibility, clamp(parameters.x, 0.0, 1.0));
     }

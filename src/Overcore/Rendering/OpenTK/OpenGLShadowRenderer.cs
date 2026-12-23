@@ -101,7 +101,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
     private float _time;
 
     private ShadowDepthTarget? _target;
-    private ShadowDepthTarget? _localTarget;
+    private LocalShadowAtlasTarget? _localAtlas;
     private bool _disposed;
 
     public OpenGLShadowRenderer()
@@ -129,7 +129,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
 
     /// <summary>The texture the receiver samples, or zero when nothing has been rendered.</summary>
     public int Texture => _target?.Texture ?? 0;
-    public int LocalTexture => _localTarget?.Texture ?? 0;
+    public int LocalTexture => _localAtlas?.Texture ?? 0;
 
     /// <summary>How many layers of <see cref="Texture"/> are real this frame.</summary>
     public int LayerCount => _target?.Layers ?? 0;
@@ -170,9 +170,8 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             _target?.Dispose();
             _target = null;
         }
-        int localLayers = frame.LocalLights.Sum(light => light.FaceCount);
-        if (localLayers > 0)
-            EnsureLocalTarget(frame.LocalResolution, localLayers);
+        if (frame.LocalLights.Count > 0)
+            EnsureLocalTarget(frame.LocalAtlasSide);
 
         // §4.8: the casters are the render list's subset — the same builder both backends consume, so colour
         // and depth cannot disagree about what exists. Per-light mask and per-cascade fit still apply below.
@@ -190,12 +189,11 @@ internal sealed class OpenGLShadowRenderer : IDisposable
                     _target.BindLayer(layer);
                     _target.Clear();
                 }
-            if (_localTarget is not null)
-                for (int layer = 0; layer < _localTarget.Layers; layer++)
-                {
-                    _localTarget.BindLayer(layer);
-                    _localTarget.Clear();
-                }
+            if (_localAtlas is not null)
+            {
+                _localAtlas.Bind();
+                _localAtlas.Clear();
+            }
 
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
 
@@ -230,17 +228,24 @@ internal sealed class OpenGLShadowRenderer : IDisposable
             DrawSkinned(casters, layer, frame, frame.Light, skinnedData);
         }
 
-        foreach (LocalShadowLight light in frame.LocalLights)
-        for (int face = 0; face < light.FaceCount; face++)
+        if (frame.LocalLights.Count > 0)
         {
-            int layer = light.FirstLayer + face;
-            _localTarget!.BindLayer(layer);
-            _localTarget.Clear();
-            BeginMap(ToOpenTKMatrix(light.ViewProjections[face]));
-            GL.CullFace(CullFaceMode.Front);
-            DrawStatic(casters, null, frame, light.Light, rendererData);
-            SetShadowFaceCulling(true);
-            DrawSkinned(casters, null, frame, light.Light, skinnedData);
+            // One clear for the whole atlas, then every face renders into its tile: viewports confine each
+            // face to its rect, so no per-face clear is needed and no face can depth-test against another's
+            // texels.
+            _localAtlas!.Bind();
+            _localAtlas.Clear();
+
+            foreach (LocalShadowLight light in frame.LocalLights)
+            for (int face = 0; face < light.FaceCount; face++)
+            {
+                _localAtlas.SetTileViewport(light.Tiles[face]);
+                BeginMap(ToOpenTKMatrix(light.ViewProjections[face]));
+                GL.CullFace(CullFaceMode.Front);
+                DrawStatic(casters, null, frame, light.Light, rendererData);
+                SetShadowFaceCulling(true);
+                DrawSkinned(casters, null, frame, light.Light, skinnedData);
+            }
         }
 
         // The colour pass sets its own culling and viewport, so this restores the engine-wide state rather than a
@@ -477,13 +482,13 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         _target = new ShadowDepthTarget(side, layers);
     }
 
-    private void EnsureLocalTarget(int resolution, int layers)
+    private void EnsureLocalTarget(int side)
     {
-        int side = Math.Max(1, resolution);
-        if (_localTarget is not null && _localTarget.Resolution == side && _localTarget.Layers == layers)
+        side = Math.Max(1, side);
+        if (_localAtlas is not null && _localAtlas.Side == side)
             return;
-        _localTarget?.Dispose();
-        _localTarget = new ShadowDepthTarget(side, layers);
+        _localAtlas?.Dispose();
+        _localAtlas = new LocalShadowAtlasTarget(side);
     }
 
     private static Matrix4 ToOpenTKMatrix(System.Numerics.Matrix4x4 m)
@@ -508,7 +513,7 @@ internal sealed class OpenGLShadowRenderer : IDisposable
         _skinnedVariants.Dispose();
         GL.DeleteTexture(_whiteTexture);
         _target?.Dispose();
-        _localTarget?.Dispose();
+        _localAtlas?.Dispose();
         _disposed = true;
     }
 }

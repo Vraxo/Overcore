@@ -55,12 +55,14 @@ public class LocalShadowMatrixDataTests
     ];
 
     [Fact]
-    public void PackingIsOneTextureRowOfNinetySixTexels()
+    public void PackingIsOneTextureRowOfMatricesThenRects()
     {
-        LocalShadowMatrixData.MatrixCount.Should().Be(24);
+        // 64 atlas slots (LocalShadowAtlas.MaxFaces): four texels per matrix, then one rect texel per slot.
+        LocalShadowMatrixData.MatrixCount.Should().Be(64);
         LocalShadowMatrixData.TexelsPerMatrix.Should().Be(4);
-        LocalShadowMatrixData.Width.Should().Be(96);
-        LocalShadowMatrixData.FloatCount.Should().Be(96 * 4);
+        LocalShadowMatrixData.RectTexelOffset.Should().Be(256);
+        LocalShadowMatrixData.Width.Should().Be(320);
+        LocalShadowMatrixData.FloatCount.Should().Be(320 * 4);
     }
 
     [Fact]
@@ -75,6 +77,10 @@ public class LocalShadowMatrixDataTests
         {
             data.AsSpan(slot * 16, 16).ToArray().Should().Equal(RowMajor(Matrix4x4.Identity));
         }
+
+        // Unused rects are zero: a degenerate tile at the atlas corner, unreachable because the receiver
+        // loop only walks admitted lights.
+        data.AsSpan(LocalShadowMatrixData.RectTexelOffset * 4).Should().OnlyContain(value => value == 0f);
     }
 
     [Fact]
@@ -90,7 +96,7 @@ public class LocalShadowMatrixDataTests
         pointObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.Hard, Range = 20f });
         ShadowFrame frame = ShadowFrame.Build([pointObject], Camera(), 1f);
         LocalShadowLight light = frame.LocalLights.Single();
-        int slot = light.FirstLayer;
+        int slot = light.FirstSlot;
         Matrix4x4 packedMatrix = light.ViewProjections[0];
 
         float[] data = new float[LocalShadowMatrixData.FloatCount];
@@ -124,7 +130,7 @@ public class LocalShadowMatrixDataTests
 
         float[] data = new float[LocalShadowMatrixData.FloatCount];
         LocalShadowMatrixData.Pack(frame, data);
-        float[] packed = data.AsSpan(light.FirstLayer * 16, 16).ToArray();
+        float[] packed = data.AsSpan(light.FirstSlot * 16, 16).ToArray();
         Matrix4x4 reconstructed = Reconstruct(packed);
         Vector4 point = new(0.5f, -2f, 3f, 1f);
 
@@ -158,7 +164,7 @@ public class LocalShadowMatrixDataTests
     }
 
     [Fact]
-    public void PointLightFacesOccupyTheirTextureLayersAndUnusedSlotsStayIdentity()
+    public void PointLightFacesOccupyTheirSlotsAndRectsAndUnusedSlotsStayIdentity()
     {
         GameObject pointObject = new("point");
         pointObject.AddComponent(new Light { Type = LightType.Point, Shadows = ShadowType.Hard, Range = 20f });
@@ -168,16 +174,22 @@ public class LocalShadowMatrixDataTests
         LocalShadowMatrixData.Pack(frame, data);
 
         LocalShadowLight light = frame.LocalLights.Single();
-        light.FirstLayer.Should().Be(0);
+        light.FirstSlot.Should().Be(0);
         light.FaceCount.Should().Be(6);
 
         for (int face = 0; face < light.FaceCount; face++)
         {
-            int slot = light.FirstLayer + face;
+            int slot = light.FirstSlot + face;
             data.AsSpan(slot * 16, 16).ToArray().Should().Equal(RowMajor(light.ViewProjections[face]));
+
+            // The rect texel after the matrices carries the face's atlas tile in UV (minU, minV, sizeU, sizeV).
+            Vector4 tile = light.Tiles[face];
+            float inverseSide = 1f / LocalShadowAtlas.Side;
+            data.AsSpan((LocalShadowMatrixData.RectTexelOffset + slot) * 4, 4).ToArray()
+                .Should().Equal(tile.X * inverseSide, tile.Y * inverseSide, tile.Z * inverseSide, tile.W * inverseSide);
         }
 
-        for (int slot = light.FirstLayer + light.FaceCount; slot < LocalShadowMatrixData.MatrixCount; slot++)
+        for (int slot = light.FirstSlot + light.FaceCount; slot < LocalShadowMatrixData.MatrixCount; slot++)
         {
             data.AsSpan(slot * 16, 16).ToArray().Should().Equal(RowMajor(Matrix4x4.Identity));
         }
@@ -196,8 +208,8 @@ public class LocalShadowMatrixDataTests
         LocalShadowMatrixData.Pack(frame, data);
 
         frame.LocalLights.Should().HaveCount(2);
-        frame.LocalLights[0].FirstLayer.Should().Be(0);
-        frame.LocalLights[1].FirstLayer.Should().Be(6);
+        frame.LocalLights[0].FirstSlot.Should().Be(0);
+        frame.LocalLights[1].FirstSlot.Should().Be(6);
         data.Should().OnlyContain(value => float.IsFinite(value));
     }
 
@@ -221,9 +233,13 @@ public class LocalShadowMatrixDataTests
             string code = Code(Path.Combine(directory, shader));
 
             code.Should().Contain("uniform sampler2D uLocalShadowMatrices;");
+            code.Should().Contain("uniform sampler2D uLocalShadowMap;");
             code.Should().Contain("mat4 LocalShadowMatrix(int index)");
+            code.Should().Contain("vec4 LocalShadowRect(int slot)");
             code.Should().Contain("texelFetch(uLocalShadowMatrices, ivec2(texel + 3, 0), 0)");
             code.Should().NotContain("uniform mat4 uLocalShadowMatrices[24]");
+            code.Should().NotContain("uniform sampler2DArray uLocalShadowMap;");
+            code.Should().NotContain("uLocalShadowInfo[4]");
         }
     }
 

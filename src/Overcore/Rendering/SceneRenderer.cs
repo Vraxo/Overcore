@@ -130,7 +130,8 @@ public class SceneRenderer : IDisposable
         _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
             BufferUsage.StructuredBuffer | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription((24 * 4 + 4 + 4 + 1) * 16,
+        _localShadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(
+            ((LocalShadowMatrixData.MatrixCount * 4) + (LocalShadowAtlas.MaxLights * 2) + LocalShadowAtlas.MaxFaces + 1) * 16,
             BufferUsage.UniformBuffer | BufferUsage.Dynamic));
 
         _mvpLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
@@ -167,7 +168,7 @@ public class SceneRenderer : IDisposable
         _fallbackShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 4,
             PixelFormat.D24_UNorm_S8_UInt, TextureUsage.DepthStencil | TextureUsage.Sampled));
         _fallbackShadowView = factory.CreateTextureView(_fallbackShadowTexture);
-        _fallbackLocalShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 24,
+        _fallbackLocalShadowTexture = factory.CreateTexture(TextureDescription.Texture2D(1, 1, 1, 1,
             PixelFormat.D24_UNorm_S8_UInt, TextureUsage.DepthStencil | TextureUsage.Sampled));
         _fallbackLocalShadowView = factory.CreateTextureView(_fallbackLocalShadowTexture);
         _shadowSampler = factory.CreateSampler(new SamplerDescription

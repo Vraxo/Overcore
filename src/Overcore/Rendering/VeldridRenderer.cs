@@ -302,7 +302,6 @@ public partial class VeldridRenderer : IRenderer
             RuntimeMode = false,
             MsaaSamples = 4,
             ShadowResolution = shadowFrame.Resolution,
-            LocalShadowResolution = shadowFrame.LocalResolution,
             CascadeLayers = Math.Max(1, shadowFrame.Cascades.Count),
             EnableGtao = uber.AmbientOcclusion > 0f,
             EnableDof = uber.DepthOfField,

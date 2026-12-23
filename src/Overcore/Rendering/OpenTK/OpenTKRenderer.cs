@@ -321,7 +321,6 @@ public class OpenTKRenderer : IRenderer, IDisposable
             RuntimeMode = isRuntimeMode,
             MsaaSamples = 4,
             ShadowResolution = shadows.Resolution,
-            LocalShadowResolution = shadows.LocalResolution,
             CascadeLayers = Math.Max(1, shadows.Cascades.Count),
             EnableGtao = uber.AmbientOcclusion > 0f,
             EnableDof = uber.DepthOfField,
