@@ -103,7 +103,7 @@ public partial class VeldridRenderer : IRenderer
     }
     public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
     {
-        List<GameObject> sceneObjects = [.. gameObjects];
+        List<GameObject> sceneObjects = DrawList.WithDescendants(gameObjects);
         List<Light> frameLights = [.. lights];
         // The unfiltered originals: the main camera's layer filter below replaces frameLights, while
         // extra cameras (§4.6) filter from this list by their own layers.

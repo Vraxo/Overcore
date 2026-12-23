@@ -96,7 +96,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         }
 
         bool sceneRendered = mainCamera is not null;
-        List<GameObject> sceneObjects = [.. gameObjects];
+        List<GameObject> sceneObjects = DrawList.WithDescendants(gameObjects);
         List<Light> frameLights = [.. lights];
         // The unfiltered originals: building the main camera's state replaces frameLights with its own
         // layer-filtered copy, while extra cameras (§4.6) filter from this list by their own layers.
