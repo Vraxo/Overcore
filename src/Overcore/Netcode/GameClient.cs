@@ -19,8 +19,10 @@ public readonly record struct PlayerSnapshot(int Id, ReadOnlyMemory<byte> State)
 /// <summary>The players as the server had them after one tick.</summary>
 /// <param name="Tick">The server's tick.</param>
 /// <param name="LastCommandTick">The newest of this client's commands the server had simulated by then.</param>
+/// <param name="Buffered">How many more of this client's commands the server had waiting.</param>
 /// <param name="Players">Every player, this client's included.</param>
-public sealed record ServerSnapshot(uint Tick, uint LastCommandTick, IReadOnlyList<PlayerSnapshot> Players);
+public sealed record ServerSnapshot(
+    uint Tick, uint LastCommandTick, int Buffered, IReadOnlyList<PlayerSnapshot> Players);
 
 /// <summary>
 /// One player's connection to a <see cref="GameServer"/>. Call <see cref="Poll"/> every frame and
@@ -216,6 +218,7 @@ public sealed class GameClient : IDisposable
     {
         uint tick = reader.UInt32();
         uint lastCommandTick = reader.UInt32();
+        int buffered = reader.Byte();
         var players = new PlayerSnapshot[reader.Byte()];
         for (int i = 0; i < players.Length; i++)
         {
@@ -223,7 +226,7 @@ public sealed class GameClient : IDisposable
             players[i] = new PlayerSnapshot(id, reader.Bytes(reader.Byte()).ToArray());
         }
 
-        return reader.Failed ? null : new ServerSnapshot(tick, lastCommandTick, players);
+        return reader.Failed ? null : new ServerSnapshot(tick, lastCommandTick, buffered, players);
     }
 
     private void End(DisconnectReason reason)

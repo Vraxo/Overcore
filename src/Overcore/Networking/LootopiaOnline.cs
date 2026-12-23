@@ -8,14 +8,20 @@ using System.Numerics;
 namespace Overcore.Networking;
 
 /// <summary>
-/// Joins an OvercoreServer: sends the commands <see cref="LootopiaPlayerController"/> simulates and stands an
-/// avatar where the server says each other player is. The local player is predicted but not yet corrected, and
-/// the others move only as snapshots arrive.
+/// Joins an OvercoreServer: sends the commands <see cref="LootopiaPlayerController"/> simulates, has it take the
+/// server's corrections, and draws each other player a tenth of a second in the past, moving smoothly between
+/// the states the server sent.
 /// </summary>
 public class LootopiaOnline : Script, IClientOnly
 {
-    private readonly Dictionary<int, GameObject> _others = [];
+    private readonly record struct Pose(Vector3 Position, float Yaw);
+
+    private sealed record Remote(GameObject Avatar, InterpolationBuffer<Pose> Poses);
+
+    private readonly Dictionary<int, Remote> _others = [];
+    private readonly CommandClockSync _sync = new();
     private readonly Stopwatch _clock = new();
+    private InterpolationClock _interpolation = new(LootopiaPlayerController.TickRate);
     private GameClient? _client;
     private LootopiaPlayerController? _controller;
 
@@ -26,7 +32,8 @@ public class LootopiaOnline : Script, IClientOnly
     public GameObject? AvatarTemplate { get; set; }
 
     /// <summary>The avatars by player id.</summary>
-    public IReadOnlyDictionary<int, GameObject> Others => _others;
+    public IReadOnlyDictionary<int, GameObject> Others =>
+        _others.ToDictionary(other => other.Key, other => other.Value.Avatar);
 
     public override void Start()
     {
@@ -54,7 +61,11 @@ public class LootopiaOnline : Script, IClientOnly
         }
     }
 
-    public override void Update(float deltaTime) => _client?.Poll(_clock.Elapsed.TotalSeconds);
+    public override void Update(float deltaTime)
+    {
+        _client?.Poll(_clock.Elapsed.TotalSeconds);
+        Interpolate(deltaTime);
+    }
 
     public override void OnDestroy()
     {
@@ -68,34 +79,64 @@ public class LootopiaOnline : Script, IClientOnly
         }
     }
 
-    /// <summary>Places an avatar for every player in a snapshot but our own, and removes those who have gone.</summary>
+    /// <summary>
+    /// Takes in a snapshot: corrects our own player, and gives every other one an avatar and a new state to move
+    /// towards. Players no longer in it lose their avatars.
+    /// </summary>
     public void Apply(ServerSnapshot snapshot, int ownId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
+        _interpolation.Observe(snapshot.Tick);
         HashSet<int> present = [];
         foreach (PlayerSnapshot player in snapshot.Players)
         {
-            if (player.Id == ownId
-                || !LootopiaStateCodec.TryRead(player.State.Span, out LootopiaMovementState state, out float yaw))
+            if (!LootopiaStateCodec.TryRead(player.State.Span, out LootopiaMovementState state, out float yaw))
             {
                 continue;
             }
 
-            present.Add(player.Id);
-            if (!_others.TryGetValue(player.Id, out GameObject? avatar))
+            if (player.Id == ownId)
             {
-                _others[player.Id] = avatar = CreateAvatar(player.Id);
+                _controller?.Reconcile(snapshot.LastCommandTick, state);
+                continue;
             }
 
-            avatar.Transform.WorldPosition = state.Position;
-            avatar.Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw + MathF.PI);
+            present.Add(player.Id);
+            if (!_others.TryGetValue(player.Id, out Remote? other))
+            {
+                _others[player.Id] = other = new Remote(CreateAvatar(player.Id), new InterpolationBuffer<Pose>(Lerp));
+                Place(other.Avatar, new Pose(state.Position, yaw));
+            }
+
+            other.Poses.Add(snapshot.Tick, new Pose(state.Position, yaw));
         }
 
         foreach (int gone in _others.Keys.Where(id => !present.Contains(id)).ToList())
         {
-            GameObject.Destroy(_others[gone]);
+            GameObject.Destroy(_others[gone].Avatar);
             _others.Remove(gone);
         }
+    }
+
+    /// <summary>Moves the avatars on by <paramref name="deltaTime"/> seconds.</summary>
+    public void Interpolate(float deltaTime)
+    {
+        _interpolation.Advance(deltaTime);
+        foreach (Remote other in _others.Values)
+        {
+            if (other.Poses.TrySample(_interpolation.Tick, out Pose pose)) Place(other.Avatar, pose);
+        }
+    }
+
+    private static Pose Lerp(Pose from, Pose to, float amount) => new(
+        Vector3.Lerp(from.Position, to.Position, amount),
+        // The short way round.
+        from.Yaw + (MathF.IEEERemainder(to.Yaw - from.Yaw, MathF.Tau) * amount));
+
+    private static void Place(GameObject avatar, Pose pose)
+    {
+        avatar.Transform.WorldPosition = pose.Position;
+        avatar.Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, pose.Yaw + MathF.PI);
     }
 
     private GameObject CreateAvatar(int playerId)
@@ -116,7 +157,12 @@ public class LootopiaOnline : Script, IClientOnly
         return avatar;
     }
 
-    private void OnSnapshot(ServerSnapshot snapshot) => Apply(snapshot, _client!.PlayerId);
+    private void OnSnapshot(ServerSnapshot snapshot)
+    {
+        _sync.Observe(snapshot.Buffered);
+        _controller!.TickScale = _sync.Scale;
+        Apply(snapshot, _client!.PlayerId);
+    }
 
     private void Send(PlayerCommand command) => _client?.Send(command);
 
@@ -132,12 +178,15 @@ public class LootopiaOnline : Script, IClientOnly
         }
 
         Logger.Info($"[Online] Joined {Address} as player {_client.PlayerId}.");
+        _sync.Reset();
+        _interpolation = new InterpolationClock(_client.TickRate);
         _controller!.Respawn(_client.Spawn);
     }
 
     private void OnDisconnected(DisconnectReason reason)
     {
         Logger.Warning($"[Online] Disconnected from {Address}: {reason}.");
-        Apply(new ServerSnapshot(0, 0, []), 0);
+        _controller!.TickScale = 1f;
+        Apply(new ServerSnapshot(0, 0, 0, []), 0);
     }
 }

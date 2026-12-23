@@ -259,6 +259,7 @@ public sealed class GameServer : IDisposable
             PacketWriter writer = new(_outgoing, MessageType.Snapshot, connection.Salt);
             writer.UInt32(_simulation.Tick);
             writer.UInt32(_simulation.LastCommandTick(connection.PlayerId));
+            writer.Byte((byte)Math.Min(_simulation.BufferedCommands(connection.PlayerId), byte.MaxValue));
             writer.Byte(count);
             writer.Bytes(_players.AsSpan(0, length));
             _transport.Send(connection.Address, writer.Written);

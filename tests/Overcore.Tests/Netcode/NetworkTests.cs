@@ -177,7 +177,7 @@ public sealed class NetworkTests : IDisposable
             // Half carry a valid protocol id and a known message type, to get past the first check.
             if (i % 2 == 0 && noise.Length >= 5)
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3143564F);
+                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3243564F);
                 noise[4] = (byte)random.Next(1, 9);
             }
 

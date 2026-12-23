@@ -107,6 +107,9 @@ public sealed class ServerSimulation : IDisposable
     /// <summary>The tick of the newest command simulated for a player, or 0 before the first.</summary>
     public uint LastCommandTick(int playerId) => _players[playerId].Commands.LastConsumedTick;
 
+    /// <summary>How many of a player's commands are waiting to be simulated.</summary>
+    public int BufferedCommands(int playerId) => _players[playerId].Commands.Count;
+
     public void AddPlayer(int playerId, Vector3 spawn)
     {
         if (_players.ContainsKey(playerId))

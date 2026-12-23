@@ -69,7 +69,44 @@ public class LootopiaPlayerController : Script, IClientOnly
         _previousPosition = position;
         _lastDrawn = position;
         Transform.WorldPosition = position;
+        _prediction.Clear();
+        _correction = Vector3.Zero;
     }
+
+    /// <summary>Multiplies the time fed to the movement clock, to stay in step with a server.</summary>
+    public float TickScale { get; set; } = 1f;
+
+    /// <summary>How many times a server has overruled where this player is.</summary>
+    public int Corrections => _prediction.Corrections;
+
+    /// <summary>
+    /// Takes the server's state for this player as of one of its commands, replaying the newer ones if it was not
+    /// what was predicted. A small correction is blended in over a few frames.
+    /// </summary>
+    public void Reconcile(uint acknowledged, in LootopiaMovementState server)
+    {
+        CharacterController body = LootopiaMovement.Body(GameObject!);
+        float interval = (float)_clock.Interval;
+        // Replaying moves the body, which is this object, so put it back where it was drawn afterwards.
+        Vector3 drawn = Transform.WorldPosition;
+        Vector3 before = _state.Position;
+        if (_prediction.Reconcile(
+            acknowledged, server, ref _state, (state, command) => LootopiaMovement.Step(state, command, interval, body)))
+        {
+            Vector3 moved = _state.Position - before;
+            _previousPosition += moved;
+            _correction = moved.Length() > SnapDistance ? Vector3.Zero : _correction - moved;
+        }
+
+        Transform.WorldPosition = drawn;
+    }
+
+    // Beyond this a correction is a teleport, not something to glide through.
+    private const float SnapDistance = 3f;
+
+    private readonly LootopiaPrediction _prediction = new();
+    // Where the player is drawn relative to where they are, fading to nothing after a correction.
+    private Vector3 _correction;
 
     private LootopiaMatch? _match;
     private LootopiaSession? _session;
@@ -221,16 +258,18 @@ public class LootopiaPlayerController : Script, IClientOnly
         sbyte moveY = PlayerCommand.Axis((Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f));
 
         CharacterController body = LootopiaMovement.Body(GameObject!);
-        for (int ticks = _clock.Advance(deltaTime); ticks > 0; ticks--)
+        for (int ticks = _clock.Advance(deltaTime * TickScale); ticks > 0; ticks--)
         {
             var command = new PlayerCommand(++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses);
             _presses = PlayerButtons.None;
             _previousPosition = _state.Position;
             _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval, body);
+            _prediction.Record(command, _state);
             CommandSimulated?.Invoke(command);
         }
 
-        return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f));
+        _correction *= MathF.Exp(-12f * deltaTime);
+        return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f)) + _correction;
     }
 
     /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
