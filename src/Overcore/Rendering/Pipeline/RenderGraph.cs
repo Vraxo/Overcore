@@ -541,6 +541,9 @@ public sealed record FrameGraphOptions
 
     /// <summary>Local shadow array layers (the shadow budget's faces).</summary>
     public int LocalShadowLayers { get; init; } = 24;
+
+    /// <summary>Local shadow targets' side length (the frame's local resolution; cascades use <see cref="ShadowResolution"/>).</summary>
+    public int LocalShadowResolution { get; init; } = 2048;
 }
 
 /// <summary>The handles <see cref="FrameGraph.Build"/> declared, for callers (and executors) that need them.</summary>
@@ -573,7 +576,7 @@ public static class FrameGraph
             RenderTargetDescriptor.DepthArray(options.ShadowResolution, options.CascadeLayers));
         RenderTargetHandle localShadowDepth = graph.CreateTransient(
             "LocalShadowDepth",
-            RenderTargetDescriptor.DepthArray(options.ShadowResolution, options.LocalShadowLayers));
+            RenderTargetDescriptor.DepthArray(options.LocalShadowResolution, options.LocalShadowLayers));
         RenderTargetHandle sceneHdrMsaa = graph.CreateTransient(
             "SceneHdrMsaa",
             new RenderTargetDescriptor(options.Width, options.Height, 1,

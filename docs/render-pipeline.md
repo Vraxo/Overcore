@@ -1,7 +1,7 @@
 # Rendering pipeline: one graph, no fixed light ceiling
 
 > **Status: design contract; increments 1–2 (§7) are implemented on both backends, increment 3's pure core and
-> both receivers have landed, and increment 4's graph core is in** — increment 3 so far is `ForwardPlus` (`Rendering/Pipeline/ForwardPlus.cs`): CPU tile assignment
+> both receivers have landed, and increment 4 is in (graph core + both drivers migrated)** — increment 3 so far is `ForwardPlus` (`Rendering/Pipeline/ForwardPlus.cs`): CPU tile assignment
 > (range-sphere vs tile frustum slice, geometry-sphere depth ranges standing in for the §4.4 prepass until the
 > graph exists), mask + budget selection by coverage-then-intensity with counted drops, and the light-table
 > packing. The OpenGL receiver uploads table + tile lists as one packed texture on Texture16 (`OpenGLTiledLightTexture`) —
@@ -13,15 +13,18 @@
 > the depth prepass node, which lands as a graph node. Increment 4 so far is the pure `RenderGraph`
 > (`Rendering/Pipeline/RenderGraph.cs`): declared pass reads/writes, compile-time culling (side-effecting
 > passes explicit), lifetime-based transient pooling, and `FrameGraph.Build` writing §1's sequence once —
-> executed by `OpenGLRenderGraphExecutor` / `VeldridRenderGraphExecutor` beside their backends. Migrating the
-> two drivers' imperative sequences onto it is the next step. Increment 1:
+> executed by `OpenGLRenderGraphExecutor` / `VeldridRenderGraphExecutor` beside their backends. Both drivers
+> (`OpenTKRenderer.RenderFrame`, `VeldridRenderer.RenderFrame`) now build this graph and execute it with
+> handlers over today's sub-renderers, in the same order; target ownership stays with the sub-renderers this
+> step (handlers adopt pooled targets pass by pass), so pooling is structural before it is load-bearing.
+> Increment 1:
 > `RenderList.BuildOpaqueStatic` decides the opaque static pass once, backend-neutrally, and repeated draws of
 > one mesh/material submit as a single instanced call (`OpenGLInstancedMeshData` + the `OVERCORE_INSTANCED` stage
 > variant; Veldrid's second vertex layout slot); increment 2 adds `LODGroup` selection in the builder (screen
 > height from the culler's FOV, one claimed level per group per frame) and per-material constant batching
 > (OpenGL: `MaterialConstantCache`, once per material per program per frame; Veldrid: a property-block memo per
 > slot — cross-renderer slot *sharing* on Veldrid is deferred, and LOD still changes only the colour list, the
-> shadow level pick belonging to §4.8). The rest of increment 3, the increment-4 driver migration and increments 5–7 are not built. This code was written without a compiler
+> shadow level pick belonging to §4.8). The rest of increment 3 and increments 5–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests` and `MaterialBatchingTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after

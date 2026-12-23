@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using System.Numerics;
 using Veldrid;
@@ -20,6 +21,7 @@ public partial class VeldridRenderer : IRenderer
     private readonly IResourceManager _resourceManager;
     private Sampler _sampler;
     private readonly Snapshotter _snapshotter;
+    private readonly VeldridRenderGraphExecutor _graphExecutor;
     private bool _snapshotRequested;
     private string _snapshotPath;
     public bool ShowGrid { get; set; }
@@ -30,6 +32,7 @@ public partial class VeldridRenderer : IRenderer
         _graphicsDevice = graphicsDevice;
         _resourceManager = resourceManager;
         _snapshotter = new Snapshotter(_graphicsDevice);
+        _graphExecutor = new VeldridRenderGraphExecutor(_graphicsDevice);
         CreateResources();
     }
     public void RequestSnapshot(string path)
@@ -117,42 +120,91 @@ public partial class VeldridRenderer : IRenderer
         ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, mainCamera, aspect, lights: frameLights,
             viewCuller: culler);
         CommandList cl = _graphicsManager.CommandList;
-        cl.Begin();
-        TextureView? shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
-        TextureView? localShadowMap = _shadowRenderer.LocalShadowMapView;
-        // Pass 1: Render scene to MSAA framebuffer
-        cl.SetFramebuffer(_graphicsManager.MsaaFramebuffer);
-        cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-        cl.ClearColorTarget(0, RgbaFloat.Black);
-        cl.ClearDepthStencil(1f, 0);
-        if (skybox is not null)
-        {
-            _skyboxRenderer.Render(cl, skybox, view, projection);
-        }
+        _graphExecutor.CommandList = cl;
+        TextureView? shadowMap = null;
+        TextureView? localShadowMap = null;
 
-        _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
-            mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
-            shadowFrame, shadowMap, localShadowMap, culler);
-        if (selectedObject?.GetComponent<MeshRenderer>() is not null)
+        // The frame as a graph (docs/render-pipeline.md §1/§4.1), the same description the OpenGL backend
+        // executes: handlers close over this frame's locals and call the same sub-renderers in the same
+        // order. Target ownership stays with the graphics manager this step; handlers adopt pooled targets
+        // pass by pass. There is no present pass here — composite already draws to the swapchain on this
+        // backend, so RuntimeMode stays false and the graph's composite target is the swapchain.
+        _graphExecutor.Register<ShadowDepthPassData>((pass, frame) =>
         {
-            _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));
-        }
-        // Pass 2: Resolve MSAA
-        cl.SetFramebuffer(_graphicsManager.FinalFramebuffer);
-        cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-        _resolveRenderer.Render(cl, _graphicsManager.MsaaColorView);
-        // Pass 3: Bloom
-        var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
-        cl.SetViewport(0, bloomViewport);
-        cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
-        _bloomRenderer.RenderBrightPass(cl, _graphicsManager.FinalColorView);
-        _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
-        // Pass 4: Composite and draw to screen
-        cl.SetFramebuffer(_graphicsManager.SwapchainFramebuffer);
-        cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-        _finalPassRenderer.Render(cl, _graphicsManager.FinalColorView, exposure);
-        _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView);
-        _uiRenderer.Render(cl, sceneObjects, (int)windowWidth, (int)windowHeight);
+            shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
+            localShadowMap = _shadowRenderer.LocalShadowMapView;
+        });
+        _graphExecutor.Register<ScenePassData>((pass, frame) =>
+        {
+            cl.SetFramebuffer(_graphicsManager.MsaaFramebuffer);
+            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            cl.ClearColorTarget(0, RgbaFloat.Black);
+            cl.ClearDepthStencil(1f, 0);
+            if (skybox is not null)
+            {
+                _skyboxRenderer.Render(cl, skybox, view, projection);
+            }
+
+            _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
+                mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
+                shadowFrame, shadowMap, localShadowMap, culler);
+            if (selectedObject?.GetComponent<MeshRenderer>() is not null)
+            {
+                _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));
+            }
+        });
+        _graphExecutor.Register<ResolvePassData>((pass, frame) =>
+        {
+            cl.SetFramebuffer(_graphicsManager.FinalFramebuffer);
+            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            _resolveRenderer.Render(cl, _graphicsManager.MsaaColorView);
+        });
+        _graphExecutor.Register<BloomPassData>((pass, frame) =>
+        {
+            var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
+            cl.SetViewport(0, bloomViewport);
+            cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
+            _bloomRenderer.RenderBrightPass(cl, _graphicsManager.FinalColorView);
+            _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
+        });
+        _graphExecutor.Register<CompositePassData>((pass, frame) =>
+        {
+            cl.SetFramebuffer(_graphicsManager.SwapchainFramebuffer);
+            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            _finalPassRenderer.Render(cl, _graphicsManager.FinalColorView, frame.Exposure);
+            _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView);
+        });
+        _graphExecutor.Register<UiPassData>((pass, frame) =>
+        {
+            _uiRenderer.Render(cl, sceneObjects, (int)windowWidth, (int)windowHeight);
+        });
+
+        FrameGraphResult frameGraph = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = (int)windowWidth,
+            Height = (int)windowHeight,
+            HasScene = true,
+            RuntimeMode = false,
+            MsaaSamples = 4,
+            ShadowResolution = shadowFrame.Resolution,
+            LocalShadowResolution = shadowFrame.LocalResolution,
+            CascadeLayers = Math.Max(1, shadowFrame.Cascades.Count),
+        });
+        _graphExecutor.SetImportedTarget(frameGraph.Composite, _graphicsManager.SwapchainFramebuffer);
+        var context = new FrameContext
+        {
+            Width = (int)windowWidth,
+            Height = (int)windowHeight,
+            Objects = sceneObjects,
+            Lights = frameLights,
+            Camera = mainCamera,
+            View = view,
+            Projection = projection,
+            Exposure = exposure,
+            RuntimeMode = false,
+        };
+        cl.Begin();
+        frameGraph.Graph.Execute(_graphExecutor, context);
         if (_snapshotRequested && _snapshotter is not null)
         {
             _snapshotter.RecordCopyCommand(cl, _graphicsManager.FinalColorTarget);
@@ -180,6 +232,7 @@ public partial class VeldridRenderer : IRenderer
         _finalPassRenderer.Dispose();
         _bloomRenderer.Dispose();
         _uiRenderer.Dispose();
+        _graphExecutor.Dispose();
         _sampler.Dispose();
         _snapshotter.Dispose();
         _graphicsManager.Dispose();

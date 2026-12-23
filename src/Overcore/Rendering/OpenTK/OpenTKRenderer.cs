@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using OpenTK.Graphics.OpenGL4;
 using OpenTK.Mathematics;
@@ -21,6 +22,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
     private readonly OpenGLShadowRenderer _shadowRenderer;
     private readonly OpenGLParticleRenderer _particleRenderer;
     private readonly OpenGLUIRenderer _uiRenderer;
+    private readonly OpenGLRenderGraphExecutor _graphExecutor = new();
     private readonly IResourceManager? _resourceManager;
     private readonly bool _renderImGui;
     private Vector2i _viewportSize = new(1, 1);
@@ -85,48 +87,15 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 _postProcessor.OnResize(_viewportSize.X, _viewportSize.Y);
             }
         }
-        bool sceneRendered = false;
-        if (mainCamera is not null)
-        {
-            RenderScenePass(mainCamera, skybox, fog, gameObjects, lights, selectedObject, exposure, isRuntimeMode);
-            sceneRendered = true;
-        }
-        // Composite UI into the post-processed scene texture before it is shown or captured. This keeps the same
-        // image in the standalone runtime, native editor viewport and headless/web editor viewport paths.
-        System.Numerics.Vector2 pointerPosition = Input.MousePosition;
-        if (!isRuntimeMode && _renderImGui && _imGuiController is not null)
-        {
-            pointerPosition -= _viewportScreenOrigin;
-        }
 
-        _uiRenderer.Render(gameObjects, _viewportSize.X, _viewportSize.Y,
-            _postProcessor.CompositeFramebuffer, clearTarget: !sceneRendered,
-            pointerPosition: pointerPosition, inputEnabled: isRuntimeMode || UIInputEnabled);
-
-        if (isRuntimeMode)
-        {
-            _postProcessor.BlitToScreen();
-        }
-
-        // Runtime already blitted either the scene or the cleared UI canvas to the window; editor mode clears the
-        // native window behind its ImGui panels while the game view remains in the off-screen texture.
-        RenderUIPass((int)windowWidth, (int)windowHeight, clearScreen: !isRuntimeMode);
-        _viewportConfiguredThisFrame = false;
-    }
-
-    [Obsolete]
-    private void RenderScenePass(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float exposure, bool isRuntimeMode)
-    {
-        // The depth pass runs first and owns its own framebuffer, so it has to finish before BeginFrame binds the
-        // MSAA target the colour pass draws into. Sharing that target instead would leave it with a depth attachment
-        // that has been resolved four times and can be neither read nor compared.
+        bool sceneRendered = mainCamera is not null;
         float aspectRatio = (float)_viewportSize.X / MathF.Max(1f, _viewportSize.Y);
         List<GameObject> sceneObjects = [.. gameObjects];
         List<Light> frameLights = [.. lights];
 
         // A model imported directly into a scene may still carry material asset paths rather than GPU handles. Resolve
         // base color before the depth pass so cutout shadows match the very first color frame too.
-        if (_resourceManager is not null)
+        if (sceneRendered && _resourceManager is not null)
         {
             foreach (GameObject gameObject in sceneObjects)
             {
@@ -149,66 +118,140 @@ public class OpenTKRenderer : IRenderer, IDisposable
         // One culling policy for the frame: the camera's mask, its per-layer distances and its frustum, applied by the
         // depth pass, the colour pass and the particle pass alike. Built here rather than inside each pass so a
         // layer's distance can never mean one thing to the shadows and another to the picture.
-        ViewCuller culler = ViewCuller.FromCamera(mainCamera, aspectRatio);
+        ViewCuller culler = sceneRendered
+            ? ViewCuller.FromCamera(mainCamera, aspectRatio)
+            : ViewCuller.Everything;
 
         // A light whose mask reaches no layer the camera draws is dropped before anything uploads it: it could only
         // contribute to geometry that is not being drawn. The rest keep their place in the frame's fixed light slots,
         // which is what the shadow pass's light indices are aligned against.
         frameLights = frameLights.Where(culler.ReachesDrawnLayers).ToList();
 
-        ShadowFrame shadows = ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights,
-            viewCuller: culler);
+        ShadowFrame shadows = sceneRendered
+            ? ShadowFrame.Build(sceneObjects, mainCamera, aspectRatio, lights: frameLights, viewCuller: culler)
+            : ShadowFrame.None;
 
-        _ = System.Numerics.Matrix4x4.Invert(mainCamera.GetViewMatrix(), out System.Numerics.Matrix4x4 eye);
-        _shadowRenderer.Render(
-            shadows,
-            sceneObjects,
-            _sceneRenderer.GetOrCreateBackendData,
-            _sceneRenderer.GetOrCreateSkinnedData,
-            _resourceManager,
-            eye.Translation);
-
-        GL.Enable(EnableCap.FramebufferSrgb);
-        _postProcessor.BeginFrame();
-        GL.Enable(EnableCap.DepthTest);
-        GL.Enable(EnableCap.CullFace);
-        GL.CullFace(CullFaceMode.Back);
-        GL.Disable(EnableCap.Blend);
-        var view = ToOpenTKMatrix(mainCamera.GetViewMatrix());
-
-        // The camera keeps its own values inside what a perspective projection accepts — a near plane of -0.02
-        // used to throw here and take the render loop with it — and the aspect is floored, so a viewport that
-        // has not been measured yet cannot divide by zero either. The same aspect the cascades were fitted for, so
-        // the receiver's cascades and the map's slices cover the same wedge of the world.
-        var projection = Matrix4.CreatePerspectiveFieldOfView(
-            mainCamera.FieldOfViewRadians,
-            aspectRatio,
-            mainCamera.NearClipPlane,
-            mainCamera.FarClipPlane);
-        // Drawn whether or not the scene brought a skybox: without this the background is a cleared buffer, and an
-        // empty scene reads as a black void with a grid floating in it, in the editor and at runtime alike.
-        _skyboxRenderer.Render(skybox, view, projection);
-        if (!isRuntimeMode)
+        System.Numerics.Vector3 eyePosition = default;
+        Matrix4 view = default;
+        Matrix4 projection = default;
+        System.Numerics.Matrix4x4 viewNumerics = System.Numerics.Matrix4x4.Identity;
+        System.Numerics.Matrix4x4 projectionNumerics = System.Numerics.Matrix4x4.Identity;
+        if (sceneRendered)
         {
-            if (ShowGrid)
+            viewNumerics = mainCamera.GetViewMatrix();
+            _ = System.Numerics.Matrix4x4.Invert(viewNumerics, out System.Numerics.Matrix4x4 eye);
+            eyePosition = eye.Translation;
+            view = ToOpenTKMatrix(viewNumerics);
+
+            // The camera keeps its own values inside what a perspective projection accepts — a near plane of -0.02
+            // used to throw here and take the render loop with it — and the aspect is floored, so a viewport that
+            // has not been measured yet cannot divide by zero either. The same aspect the cascades were fitted for, so
+            // the receiver's cascades and the map's slices cover the same wedge of the world.
+            projection = Matrix4.CreatePerspectiveFieldOfView(
+                mainCamera.FieldOfViewRadians,
+                aspectRatio,
+                mainCamera.NearClipPlane,
+                mainCamera.FarClipPlane);
+            projectionNumerics = mainCamera.GetProjectionMatrix(aspectRatio);
+        }
+
+        // Composite UI into the post-processed scene texture before it is shown or captured. This keeps the same
+        // image in the standalone runtime, native editor viewport and headless/web editor viewport paths.
+        System.Numerics.Vector2 pointerPosition = Input.MousePosition;
+        if (!isRuntimeMode && _renderImGui && _imGuiController is not null)
+        {
+            pointerPosition -= _viewportScreenOrigin;
+        }
+
+        // The frame as a graph (docs/render-pipeline.md §1/§4.1): handlers close over this frame's locals and
+        // call the same sub-renderers the imperative sequence did, in the same order. Target ownership stays
+        // with the sub-renderers this step — the post-processor's framebuffers are not yet the executor pool's —
+        // so the graph owns structure (order, culling, declared dependencies) while handlers adopt pooled
+        // targets pass by pass. The depth pass's old "never share the MSAA target" caution is now structural:
+        // the shadow targets' lifetimes overlap the scene pass, so pooling cannot alias them.
+        _graphExecutor.Register<ShadowDepthPassData>((pass, frame) =>
+        {
+            _shadowRenderer.Render(
+                shadows,
+                sceneObjects,
+                _sceneRenderer.GetOrCreateBackendData,
+                _sceneRenderer.GetOrCreateSkinnedData,
+                _resourceManager,
+                eyePosition);
+        });
+        _graphExecutor.Register<ScenePassData>((pass, frame) =>
+        {
+            GL.Enable(EnableCap.FramebufferSrgb);
+            _postProcessor.BeginFrame();
+            GL.Enable(EnableCap.DepthTest);
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+            GL.Disable(EnableCap.Blend);
+            // Drawn whether or not the scene brought a skybox: without this the background is a cleared buffer, and an
+            // empty scene reads as a black void with a grid floating in it, in the editor and at runtime alike.
+            _skyboxRenderer.Render(skybox, view, projection);
+            if (!isRuntimeMode && ShowGrid)
             {
                 var cameraPos = view.Inverted().Row3.Xyz;
                 _gridRenderer.Render(view, projection, cameraPos);
             }
-        }
-        _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
-            _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler, fog);
-        _particleRenderer.Render(sceneObjects, view, projection, _resourceManager, culler);
-        if (!isRuntimeMode)
+
+            _sceneRenderer.Render(sceneObjects, frameLights, view, projection, shadows,
+                _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, culler, fog);
+            _particleRenderer.Render(sceneObjects, view, projection, _resourceManager, culler);
+            if (!isRuntimeMode)
+            {
+                _gizmoRenderer.Render(gameObjects, selectedObject, ShowPhysicsColliders);
+                _debugRenderer.Render(view, projection);
+            }
+        });
+        _graphExecutor.Register<ResolvePassData>((pass, frame) => _postProcessor.ResolveMsaa());
+        _graphExecutor.Register<BloomPassData>((pass, frame) => _postProcessor.RenderBloom());
+        _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
-            _gizmoRenderer.Render(gameObjects, selectedObject, ShowPhysicsColliders);
-            _debugRenderer.Render(view, projection);
-        }
-        _postProcessor.ResolveMsaa();
-        _postProcessor.RenderBloom();
-        _postProcessor.Composite(exposure);
-        GL.Disable(EnableCap.FramebufferSrgb);
+            _postProcessor.Composite(frame.Exposure);
+            GL.Disable(EnableCap.FramebufferSrgb);
+        });
+        _graphExecutor.Register<UiPassData>((pass, frame) =>
+        {
+            _uiRenderer.Render(gameObjects, _viewportSize.X, _viewportSize.Y,
+                _postProcessor.CompositeFramebuffer, clearTarget: !sceneRendered,
+                pointerPosition: pointerPosition, inputEnabled: isRuntimeMode || UIInputEnabled);
+        });
+        _graphExecutor.Register<PresentPassData>((pass, frame) => _postProcessor.BlitToScreen());
+
+        FrameGraphResult frameGraph = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = _viewportSize.X,
+            Height = _viewportSize.Y,
+            HasScene = sceneRendered,
+            RuntimeMode = isRuntimeMode,
+            MsaaSamples = 4,
+            ShadowResolution = shadows.Resolution,
+            LocalShadowResolution = shadows.LocalResolution,
+            CascadeLayers = Math.Max(1, shadows.Cascades.Count),
+        });
+        _graphExecutor.SetImportedTarget(frameGraph.Composite, _postProcessor.CompositeFramebuffer);
+        var context = new FrameContext
+        {
+            Width = _viewportSize.X,
+            Height = _viewportSize.Y,
+            Objects = sceneObjects,
+            Lights = frameLights,
+            Camera = mainCamera,
+            View = viewNumerics,
+            Projection = projectionNumerics,
+            Exposure = exposure,
+            RuntimeMode = isRuntimeMode,
+        };
+        frameGraph.Graph.Execute(_graphExecutor, context);
+
+        // Runtime already blitted either the scene or the cleared UI canvas to the window; editor mode clears the
+        // native window behind its ImGui panels while the game view remains in the off-screen texture.
+        RenderUIPass((int)windowWidth, (int)windowHeight, clearScreen: !isRuntimeMode);
+        _viewportConfiguredThisFrame = false;
     }
+
     private void RenderUIPass(int width, int height, bool clearScreen)
     {
         // Hosts without an in-engine UI (headless backends) render the scene pass only; there is no
@@ -245,6 +288,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _debugRenderer.Dispose();
         _gridRenderer.Dispose();
         _uiRenderer.Dispose();
+        _graphExecutor.Dispose();
     }
     private static Matrix4 ToOpenTKMatrix(System.Numerics.Matrix4x4 m)
     {

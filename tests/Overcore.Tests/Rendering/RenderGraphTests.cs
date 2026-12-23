@@ -257,4 +257,25 @@ public sealed class RenderGraphTests
         first.Ops.Should().StartWith("begin").And.EndWith("end");
         first.Ops.Count(op => op.StartsWith("pass:")).Should().Be(7);
     }
+
+    [Fact]
+    public void LocalShadowResolutionSizesOnlyTheLocalTarget()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = 640,
+            Height = 360,
+            ShadowResolution = 2048,
+            LocalShadowResolution = 512,
+            CascadeLayers = 3,
+            LocalShadowLayers = 12,
+        });
+
+        CompiledGraph compiled = result.Graph.Compile();
+
+        compiled.Targets.Single(t => t.Name == "ShadowDepth").Descriptor
+            .Should().Be(RenderTargetDescriptor.DepthArray(2048, 3));
+        compiled.Targets.Single(t => t.Name == "LocalShadowDepth").Descriptor
+            .Should().Be(RenderTargetDescriptor.DepthArray(512, 12));
+    }
 }

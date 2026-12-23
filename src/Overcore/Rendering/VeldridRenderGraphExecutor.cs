@@ -65,14 +65,10 @@ internal sealed class VeldridRenderGraphExecutor : IRenderBackendExecutor, IDisp
     public void BeginFrame(CompiledGraph graph, FrameContext frame)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        // Pooling is lazy: a slot's textures are created the first time a handler resolves it this frame,
+        // so passes whose bodies still own their targets (the graphics manager's, during the driver
+        // migration) allocate nothing here.
         _graph = graph;
-        foreach (CompiledTarget target in graph.Targets)
-        {
-            if (!target.IsImported)
-            {
-                Acquire(target.Descriptor, target.Slot);
-            }
-        }
     }
 
     public void ExecutePass(CompiledPass pass, FrameContext frame)

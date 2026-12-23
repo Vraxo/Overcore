@@ -46,27 +46,26 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
     public void BeginFrame(CompiledGraph graph, FrameContext frame)
     {
         ArgumentNullException.ThrowIfNull(graph);
+        // Pooling is lazy: a slot's framebuffer is created the first time a handler resolves it this frame,
+        // so passes whose bodies still own their targets (the post-processor's, during the driver migration)
+        // allocate nothing here.
         _graph = graph;
-        foreach (CompiledTarget target in graph.Targets)
-        {
-            if (!target.IsImported)
-            {
-                Acquire(target.Descriptor, target.Slot);
-            }
-        }
     }
 
     public void ExecutePass(CompiledPass pass, FrameContext frame)
     {
-        if (pass.Data is ResolvePassData)
-        {
-            Resolve(pass);
-            return;
-        }
-
+        // A registered handler always wins — including for resolve, while the post-processor still owns the
+        // MSAA/resolved pair the generic blit below would otherwise read. The generic path serves handlers
+        // that draw into the pooled targets directly.
         if (_handlers.TryGetValue(pass.Data.GetType(), out Action<CompiledPass, FrameContext>? handler))
         {
             handler(pass, frame);
+            return;
+        }
+
+        if (pass.Data is ResolvePassData)
+        {
+            Resolve(pass);
             return;
         }
 
