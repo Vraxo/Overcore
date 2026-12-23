@@ -1,6 +1,5 @@
 using Overcore.Rendering.Pipeline;
 using Veldrid;
-using Texture = Veldrid.Texture;
 
 namespace Overcore;
 
@@ -23,9 +22,9 @@ internal sealed class VeldridRenderGraphExecutor : IRenderBackendExecutor, IDisp
 {
     private sealed class PooledTarget
     {
-        public Texture? ColorTexture;
+        public Veldrid.Texture? ColorTexture;
         public TextureView? ColorView;
-        public Texture? DepthTexture;
+        public Veldrid.Texture? DepthTexture;
         public TextureView? DepthView;
         public Framebuffer? Framebuffer;
     }
@@ -144,14 +143,14 @@ internal sealed class VeldridRenderGraphExecutor : IRenderBackendExecutor, IDisp
     private Framebuffer CreateFramebuffer(RenderTargetDescriptor descriptor, PooledTarget pooled)
     {
         ResourceFactory factory = _device.ResourceFactory;
-        if (pooled.ColorView is not null && pooled.DepthView is not null)
+        if (pooled.ColorTexture is not null && pooled.DepthTexture is not null)
         {
-            return factory.CreateFramebuffer(new FramebufferDescription(pooled.DepthView, pooled.ColorView));
+            return factory.CreateFramebuffer(new FramebufferDescription(pooled.DepthTexture, pooled.ColorTexture));
         }
 
-        if (pooled.ColorView is not null)
+        if (pooled.ColorTexture is not null)
         {
-            return factory.CreateFramebuffer(new FramebufferDescription(null, pooled.ColorView));
+            return factory.CreateFramebuffer(new FramebufferDescription(null, pooled.ColorTexture));
         }
 
         // Depth-only: layer 0 of the depth texture, as the GL executor's array note and the shadow

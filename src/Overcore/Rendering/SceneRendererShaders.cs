@@ -586,7 +586,7 @@ internal static class SceneRendererShaders
                 }";
 
         ShaderDescription vertexShaderDesc = new(ShaderStages.Vertex, Encoding.UTF8.GetBytes(vertexCode), "main");
-        return factory.CreateFromSpirv(vertexShaderDesc)[0];
+        return factory.CreateFromSpirv(vertexShaderDesc);
     }
 
     /// <summary>
@@ -606,7 +606,7 @@ internal static class SceneRendererShaders
                 }";
 
         ShaderDescription fragmentShaderDesc = new(ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragmentCode), "main");
-        return factory.CreateFromSpirv(fragmentShaderDesc)[0];
+        return factory.CreateFromSpirv(fragmentShaderDesc);
     }
 
     internal static (Shader, Shader, Shader, Shader) LoadOutlineShaders(ResourceFactory factory)
