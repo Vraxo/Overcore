@@ -154,9 +154,9 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
-- **Cost at 100 players.** In CI, 100 bots average 8 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
-  ticks take under 17 ms. The worst of a run, 60 to 140 ms, is the very first: start-up, before anyone is connected.
-  With network clients the next slowest, 20 to 35 ms, included ticks around when they join. No garbage collection ran
+- **Cost at 100 players.** In CI, 100 bots average 7 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
+  ticks take under 17 ms. The worst of a run, 40 to 140 ms, is the very first: start-up, before anyone is connected.
+  With network clients the next slowest, 15 to 35 ms, included ticks around when they join. No garbage collection ran
   during any of the slowest, and the real-time run dropped no ticks.
 - **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
   and 3.5 MB/s up for the server.
