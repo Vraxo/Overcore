@@ -39,6 +39,10 @@ public class VolumeTests
         settings.GrainIntensity.Should().Be(0f);
         settings.GrainTime.Should().Be(3f);
         settings.ChromaticAberration.Should().Be(0f);
+        settings.AmbientOcclusion.Should().Be(0f);
+        settings.DepthOfField.Should().BeFalse();
+        settings.FocusDistance.Should().Be(10f);
+        settings.Aperture.Should().Be(0.5f);
     }
 
     [Fact]
@@ -159,6 +163,40 @@ public class VolumeTests
             .Exposure.Should().Be(4f);
         VolumeStack.Evaluate([Blend(volume, -1f)], fallbackExposure: 1f, grainTime: 0f)
             .Exposure.Should().Be(1f);
+    }
+
+    [Fact]
+    public void AmbientOcclusionBlendsDepthOfFieldSwitchesFocusBlends()
+    {
+        Volume bottom = new()
+        {
+            AmbientOcclusionOverride = true,
+            AmbientOcclusion = 0.4f,
+            DepthOfFieldOverride = true,
+            DepthOfField = true,
+            FocusDistanceOverride = true,
+            FocusDistance = 4f,
+        };
+        Volume top = new()
+        {
+            AmbientOcclusionOverride = true,
+            AmbientOcclusion = 0.8f,
+            DepthOfFieldOverride = true,
+            DepthOfField = false,
+            ApertureOverride = true,
+            Aperture = 1.5f,
+        };
+
+        UberSettings settings = VolumeStack.Evaluate(
+            [Blend(bottom), Blend(top, 0.5f)], fallbackExposure: 1f, grainTime: 0f);
+
+        settings.AmbientOcclusion.Should().BeApproximately(0.6f, 1e-6f);
+        // The DOF switch is not blended: the top volume's word wins outright, as with the tonemapper.
+        settings.DepthOfField.Should().BeFalse();
+        // The top volume does not flag focus distance, so the bottom volume's 4 stands untouched.
+        settings.FocusDistance.Should().Be(4f);
+        // Aperture lerps from the default (0.5) toward the top's 1.5.
+        settings.Aperture.Should().Be(1f);
     }
 
     [Fact]

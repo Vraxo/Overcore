@@ -130,6 +130,103 @@ internal sealed class SceneRendererRenderPass
     }
 
     /// <summary>
+    /// The §4.4 prepass draw (the Veldrid twin of OpenGLSceneRendererRenderPass.RenderPrepass): the render
+    /// list's opaque static and instanced runs, plus the skinned opaque walk, through the prepass pipelines.
+    /// Transparent geometry is excluded — GTAO/DOF read it as background — and alpha cutout is not honoured
+    /// (the known v1 limitation, shared with OpenGL). The caller has the prepass framebuffer bound and
+    /// cleared; returns false when the prepass pipelines were never built, so GTAO/DOF stay off rather than
+    /// sampling a stale target.
+    /// </summary>
+    internal bool RenderPrepass(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        IEnumerable<GameObject> scene,
+        Func<MeshRenderer, VeldridMeshRendererData> backendDataProvider,
+        ViewCuller? culler = null)
+    {
+        if (_renderer._prepassPipeline is null)
+        {
+            return false;
+        }
+
+        ViewCuller visible = culler ?? ViewCuller.Everything;
+        List<GameObject> sceneObjects = [.. scene];
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible);
+
+        foreach (RenderRun run in renderList.Runs)
+        {
+            if (run.IsInstanced)
+            {
+                VeldridMeshRendererData data = backendDataProvider(run.First.Renderer);
+                commandList.SetPipeline(run.DoubleSided ? _renderer._prepassInstancedDoubleSidedPipeline : _renderer._prepassInstancedPipeline);
+                commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { view * projection, Matrix4x4.Identity });
+                commandList.SetVertexBuffer(0, data.VertexBuffer);
+                commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+                commandList.SetVertexBuffer(1, UploadInstances(commandList, run.Instances));
+                commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+                commandList.DrawIndexed((uint)run.Submesh.IndexCount, (uint)run.Instances.Count, (uint)run.Submesh.IndexStart, 0, 0);
+                continue;
+            }
+
+            RenderInstance instance = run.First;
+            VeldridMeshRendererData data = backendDataProvider(instance.Renderer);
+            data.UpdateBlendShapes(commandList, instance.GameObject.GetComponent<SkinnedMesh>());
+            commandList.SetPipeline(run.Material.DoubleSided ? _renderer._prepassDoubleSidedPipeline : _renderer._prepassPipeline);
+            commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { instance.Model * view * projection, instance.Model });
+            commandList.SetVertexBuffer(0, data.VertexBuffer);
+            commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+            commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+            commandList.DrawIndexed((uint)run.Submesh.IndexCount, 1, (uint)run.Submesh.IndexStart, 0, 0);
+        }
+
+        foreach (GameObject gameObject in sceneObjects)
+        {
+            MeshRenderer? meshRenderer = gameObject.GetComponent<MeshRenderer>();
+            if (!gameObject.ActiveInHierarchy || gameObject.GetComponent<Skybox>() is not null ||
+                meshRenderer?.Mesh is null || !meshRenderer.Enabled || !ShadowCasters.IsVisible(gameObject))
+            {
+                continue;
+            }
+
+            SkinnedMesh? skinnedMesh = gameObject.GetComponent<SkinnedMesh>();
+            if (skinnedMesh?.Skeleton is not { BoneCount: > 0 })
+            {
+                continue;
+            }
+
+            Matrix4x4 worldMatrix = gameObject.Transform.GetModelMatrix();
+            if (!visible.IsVisible(gameObject, meshRenderer.Mesh.AABB, worldMatrix))
+            {
+                continue;
+            }
+
+            VeldridMeshRendererData data = backendDataProvider(meshRenderer);
+            data.UpdateBlendShapes(commandList, skinnedMesh);
+            data.UpdatePalette(skinnedMesh!.Skeleton!, worldMatrix, _renderer._graphicsDevice);
+
+            foreach (MeshSubmesh submesh in meshRenderer.Mesh.Submeshes)
+            {
+                Material material = meshRenderer.GetMaterial(submesh.MaterialIndex);
+                if (material.AlphaMode == MaterialAlphaMode.Blend)
+                {
+                    continue;
+                }
+
+                commandList.SetPipeline(material.DoubleSided ? _renderer._prepassSkinnedDoubleSidedPipeline : _renderer._prepassSkinnedPipeline);
+                commandList.SetGraphicsResourceSet(1, data.GetBoneSet(_renderer._graphicsDevice.ResourceFactory, _renderer._boneLayout));
+                commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { worldMatrix * view * projection, worldMatrix });
+                commandList.SetVertexBuffer(0, data.VertexBuffer);
+                commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+                commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+                commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// Draws one instanced run: the instanced pipeline, one material-slot upload, the run's instances streamed
     /// into the shared instance buffer at slot 1, and a single indexed draw with the instance count. The MVP
     /// buffer carries view-projection (and identity where the model matrix sits in static draws) because the

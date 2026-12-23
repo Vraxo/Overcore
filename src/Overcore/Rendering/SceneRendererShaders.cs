@@ -582,6 +582,26 @@ internal static class SceneRendererShaders
         return factory.CreateFromSpirv(vertexShaderDesc)[0];
     }
 
+    /// <summary>
+    /// The §4.4 prepass fragment stage: world normal encoded to [0,1] out, depth from the attachment.
+    /// Pairs with all three scene vertex stages (static, instanced, skinning), which all output
+    /// <c>fsin_WorldNormal</c> at location 4 — the twin of the OpenGL prepass.frag.
+    /// </summary>
+    internal static Shader LoadPrepassFragmentShader(ResourceFactory factory)
+    {
+        const string fragmentCode = @"
+                #version 450
+                layout(location = 0) out vec4 fsout_Color;
+                layout(location = 4) in vec3 fsin_WorldNormal;
+                void main()
+                {
+                    fsout_Color = vec4(normalize(fsin_WorldNormal) * 0.5 + 0.5, 1.0);
+                }";
+
+        ShaderDescription fragmentShaderDesc = new(ShaderStages.Fragment, Encoding.UTF8.GetBytes(fragmentCode), "main");
+        return factory.CreateFromSpirv(fragmentShaderDesc)[0];
+    }
+
     internal static (Shader, Shader, Shader, Shader) LoadOutlineShaders(ResourceFactory factory)
     {
         const string vertexCode = @"

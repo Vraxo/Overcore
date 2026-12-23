@@ -1,7 +1,7 @@
 # Rendering pipeline: one graph, no fixed light ceiling
 
 > **Status: design contract; increments 1–2 (§7) are implemented on both backends, increment 3's pure core and
-> both receivers have landed, and increment 4 is in (graph core + both drivers migrated)** — increment 3 so far is `ForwardPlus` (`Rendering/Pipeline/ForwardPlus.cs`): CPU tile assignment
+> both receivers have landed, increment 4 is in (graph core + both drivers migrated), and increment 3's prepass plus increment 5's GTAO/DOF have landed** — increment 3 so far is `ForwardPlus` (`Rendering/Pipeline/ForwardPlus.cs`): CPU tile assignment
 > (range-sphere vs tile frustum slice, geometry-sphere depth ranges standing in for the §4.4 prepass until the
 > graph exists), mask + budget selection by coverage-then-intensity with counted drops, and the light-table
 > packing. The OpenGL receiver uploads table + tile lists as one packed texture on Texture16 (`OpenGLTiledLightTexture`) —
@@ -9,8 +9,9 @@
 > (`OVERCORE_TILED_LIGHTS` gates the sampler and loops) — and both OpenGL fragment stages evaluate locals through
 > the tile loop; the `MaxPointLights`/`MaxSpotLights` 4+4 constants are deleted there. The Veldrid receiver
 > mirrors it with a structured buffer in set 0 (the lighting UBO shrinks from 30 vec4s to 7, fog still last;
-> the skinned pipelines share the fragment stage, so one tile loop covers both). Remaining in increment 3:
-> the depth prepass node, which lands as a graph node. Increment 4 so far is the pure `RenderGraph`
+> the skinned pipelines share the fragment stage, so one tile loop covers both). Increment 3's remaining piece,
+> the §4.4 depth/normal prepass, has since landed as a graph node on both backends (see §4.4's implementation
+> note for what it feeds today and what it does not). Increment 4 so far is the pure `RenderGraph`
 > (`Rendering/Pipeline/RenderGraph.cs`): declared pass reads/writes, compile-time culling (side-effecting
 > passes explicit), lifetime-based transient pooling, and `FrameGraph.Build` writing §1's sequence once —
 > executed by `OpenGLRenderGraphExecutor` / `VeldridRenderGraphExecutor` beside their backends. Both drivers
@@ -24,12 +25,13 @@
 > height from the culler's FOV, one claimed level per group per frame) and per-material constant batching
 > (OpenGL: `MaterialConstantCache`, once per material per program per frame; Veldrid: a property-block memo per
 > slot — cross-renderer slot *sharing* on Veldrid is deferred, and LOD still changes only the colour list, the
-> shadow level pick belonging to §4.8). Increment 5's volume half is in: `Volume` (`Rendering/Volume.cs`) with
+> shadow level pick belonging to §4.8). Increment 5 is in: `Volume` (`Rendering/Volume.cs`) with
 > the pure `VolumeStack` blending maths §4.5 keeps testable, resolved first-enabled-wins at scene scope like
 > `SceneFog`/`Shadows`; both composites are the uber pass (exposure → Reinhard|Aces|AgX|None → strip LUT +
 > saturation/contrast/gain → vignette/grain/CA → encode) and both bright passes take their threshold from the
-> settings, so a scene without a Volume reproduces today's frame exactly. GTAO/DOF (§4.5) still wait on the §4.4
-> prepass. The rest of increment 3 and increments 6–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
+> settings, so a scene without a Volume reproduces today's frame exactly. GTAO-lite and DOF (§4.5) have since
+> landed on the prepass (hemisphere-sample AO, depth-gather DOF — the lite forms §4.4/§4.5's notes describe).
+> Increments 6–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests` and `MaterialBatchingTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
@@ -265,6 +267,20 @@ writing the HDR target's depth plus a normal buffer — serves both, drawn from 
 prepass variant. It is a graph node (§4.1), so a scene with Forward+ off or GTAO off skips it whole. This is the
 one place the design spends bandwidth to buy back the fixed-function limit: accepted deliberately, and bounded
 to one extra geometry pass over the visible list.
+
+> **Implementation note (landed):** both backends draw the prepass from the same render list as the scene pass
+> (static + instanced runs, plus the skinned walk), through a normal-only fragment variant of the scene vertex
+> stages, into a dedicated full-resolution target (RGBA16F world normal + sampleable D32 depth) — the HDR
+> target's own depth is untouched, since the scene pass writes depth itself. The node exists only when GTAO or
+> DOF is enabled in the frame's resolved `Volume` (§4.5); Forward+ alone does not summon it, because tile depth
+> ranges still come from the render-list geometry spheres (GPU depth readback for ranges would stall the frame
+> — the one deliberate deviation from this section's "feeds tile depth ranges", revisited if a GPU-side
+> assignment ever lands). Alpha cutout is not honoured in the prepass, so GTAO/DOF treat cutout geometry as
+> solid; transparent and custom-shader objects are excluded entirely and read as background. GTAO is the lite
+> hemisphere-sample form (12 samples, centre-pixel range check), not the full multi-slice horizon algorithm;
+> DOF is a single-pass CoC gather with the usual silhouette bleed. Both are graph nodes between resolve and
+> composite (`Prepass → Scene → Resolve → Gtao → Bloom → Dof → Composite`, each stage rewiring the next
+> reader to its own output), and both are off — no node, no pass — when the scene's Volume does not ask.
 
 ### 4.5 Volumes: the finish becomes data
 

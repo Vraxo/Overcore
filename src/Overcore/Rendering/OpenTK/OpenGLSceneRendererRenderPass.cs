@@ -218,6 +218,131 @@ internal sealed class OpenGLSceneRendererRenderPass
     }
 
     /// <summary>
+    /// The §4.4 prepass draw: the same opaque geometry the scene pass draws (render list for static and
+    /// instanced, the skinned walk for palettes), through prepass programs whose fragment stage writes only
+    /// the world normal; depth comes from the fixed-function attachment the caller bound. Transparent and
+    /// custom-shader objects are excluded (GTAO/DOF treat them as background), and alpha cutout is not
+    /// honoured, so cutout geometry writes solid normals — the known v1 limitation. Returns false when no
+    /// prepass program exists, so the caller leaves GTAO/DOF off rather than sampling a stale target.
+    /// </summary>
+    internal bool RenderPrepass(IEnumerable<GameObject> objects, Matrix4 view, Matrix4 projection, ViewCuller? culler)
+    {
+        if (_renderer._prepass is not { } staticProgram)
+        {
+            return false;
+        }
+
+        ViewCuller visible = culler ?? _renderer._culler;
+        List<GameObject> objectList = [.. objects];
+        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible);
+
+        foreach (RenderRun run in list.Runs)
+        {
+            if (run.IsInstanced)
+            {
+                if (_renderer._prepassInstanced is not { } instancedProgram)
+                {
+                    continue;
+                }
+
+                instancedProgram.Program.Use();
+                GL.UniformMatrix4(instancedProgram.View, false, ref view);
+                GL.UniformMatrix4(instancedProgram.Projection, false, ref projection);
+                Matrix4 identity = Matrix4.Identity;
+                GL.UniformMatrix4(instancedProgram.Model, false, ref identity);
+                SetPrepassCull(run.DoubleSided);
+
+                OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+                data.UploadInstances(run.Instances);
+                GL.BindVertexArray(data.VaoHandle);
+                IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+                GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+                GL.BindVertexArray(0);
+                continue;
+            }
+
+            RenderInstance instance = run.First;
+            staticProgram.Program.Use();
+            GL.UniformMatrix4(staticProgram.View, false, ref view);
+            GL.UniformMatrix4(staticProgram.Projection, false, ref projection);
+            Matrix4 model = instance.Model;
+            GL.UniformMatrix4(staticProgram.Model, false, ref model);
+            SetPrepassCull(run.Material.DoubleSided);
+
+            OpenGLMeshRendererData data = _renderer.MeshData.GetOrCreateBackendData(instance.Renderer);
+            data.UpdateBlendShapes(instance.GameObject.GetComponent<SkinnedMesh>());
+            GL.BindVertexArray(data.VaoHandle);
+            IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+            GL.DrawElements(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            GL.BindVertexArray(0);
+        }
+
+        if (_renderer._prepassSkinned is { } skinnedProgram)
+        {
+            foreach (GameObject go in objectList)
+            {
+                if (!ShadowCasters.IsVisible(go)
+                    || go.GetComponent<SkinnedMesh>() is not { } skinned
+                    || skinned.Skeleton is not { } skeleton
+                    || go.GetComponent<MeshRenderer>() is not { } renderer
+                    || renderer.Mesh is null
+                    || !renderer.Enabled
+                    || !go.ActiveInHierarchy
+                    || go.GetComponent<Skybox>() is not null
+                    || !visible.IsVisible(go, renderer.Mesh.AABB, go.Transform.GetModelMatrix()))
+                {
+                    continue;
+                }
+
+                OpenGLSkinnedMeshData data = _renderer.MeshData.GetOrCreateSkinnedData(renderer, skeleton);
+                data.UpdateBlendShapes(skinned);
+                data.UpdatePalette(skeleton, go.Transform.GetModelMatrix());
+                data.BoneTexture.Bind();
+
+                skinnedProgram.Program.Use();
+                GL.UniformMatrix4(skinnedProgram.View, false, ref view);
+                GL.UniformMatrix4(skinnedProgram.Projection, false, ref projection);
+                GL.Uniform1(skinnedProgram.BoneTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
+                Matrix4 skinnedModel = OpenGLSceneRendererUtilities.ToOpenTKMatrix(go.Transform.GetModelMatrix());
+                GL.UniformMatrix4(skinnedProgram.Model, false, ref skinnedModel);
+
+                GL.BindVertexArray(data.VaoHandle);
+                foreach (MeshSubmesh submesh in renderer.Mesh.Submeshes)
+                {
+                    Material material = renderer.GetMaterial(submesh.MaterialIndex);
+                    if (material.AlphaMode == MaterialAlphaMode.Blend)
+                    {
+                        continue;
+                    }
+
+                    SetPrepassCull(material.DoubleSided);
+                    IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+                    GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+                }
+
+                GL.BindVertexArray(0);
+            }
+        }
+
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(CullFaceMode.Back);
+        return true;
+    }
+
+    private static void SetPrepassCull(bool doubleSided)
+    {
+        if (doubleSided)
+        {
+            GL.Disable(EnableCap.CullFace);
+        }
+        else
+        {
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+        }
+    }
+
+    /// <summary>
     /// Draws one instanced run: material state bound once, the run's instance buffer streamed, one instanced
     /// call for every instance. The run's grouping key guarantees the state bound here — material, cull mode,
     /// receive-shadows — is the state every instance in the run declared; what varies per instance is only the

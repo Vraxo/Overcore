@@ -115,6 +115,36 @@ public class Volume : Component
     [Range(0f, 0.05f, 0.001f)]
     public float ChromaticAberration { get; set; }
 
+    /// <summary>Whether <see cref="AmbientOcclusion"/> overrides.</summary>
+    public bool AmbientOcclusionOverride { get; set; }
+
+    /// <summary>
+    /// Screen-space ambient occlusion strength from the §4.4 prepass (0 = off, the default — no pass runs).
+    /// 1 is the full hemisphere-sample occlusion; values between blend toward the unoccluded colour.
+    /// </summary>
+    [Range(0f, 1f, 0.01f)]
+    public float AmbientOcclusion { get; set; }
+
+    /// <summary>Whether <see cref="DepthOfField"/> (a switch, top volume wins like the tonemapper) overrides.</summary>
+    public bool DepthOfFieldOverride { get; set; }
+
+    /// <summary>Depth-of-field gather from the prepass depth. Off by default; enabling it adds the DOF graph node.</summary>
+    public bool DepthOfField { get; set; }
+
+    /// <summary>Whether <see cref="FocusDistance"/> overrides.</summary>
+    public bool FocusDistanceOverride { get; set; }
+
+    /// <summary>Focus plane distance from the camera, in metres (the depth the DOF gather holds sharp).</summary>
+    [Range(0.1f, 1000f, 0.1f)]
+    public float FocusDistance { get; set; } = 10f;
+
+    /// <summary>Whether <see cref="Aperture"/> overrides.</summary>
+    public bool ApertureOverride { get; set; }
+
+    /// <summary>Circle-of-confusion gain: 0 sharp everywhere, ~0.5 a gentle lens, 2 a wide-open miniature look.</summary>
+    [Range(0f, 2f, 0.01f)]
+    public float Aperture { get; set; } = 0.5f;
+
     /// <summary>
     /// The scene's volume, Shadows-style: the first enabled <see cref="Volume"/> on an active object, or null
     /// when the scene has none (the drivers then reproduce today's constants exactly).
@@ -166,6 +196,10 @@ public class Volume : Component
 /// <param name="GrainIntensity">Film grain amplitude.</param>
 /// <param name="GrainTime">Seconds for grain animation (driver-supplied clock).</param>
 /// <param name="ChromaticAberration">Radial RGB split (UV fraction).</param>
+/// <param name="AmbientOcclusion">GTAO strength (0 = the GTAO node does not exist this frame).</param>
+/// <param name="DepthOfField">Whether the DOF node exists this frame (top-volume switch, not blended).</param>
+/// <param name="FocusDistance">DOF focus plane, metres from the camera.</param>
+/// <param name="Aperture">DOF circle-of-confusion gain.</param>
 public readonly record struct UberSettings(
     TonemapperMode Tonemapper,
     float Exposure,
@@ -181,7 +215,11 @@ public readonly record struct UberSettings(
     float VignetteSmoothness,
     float GrainIntensity,
     float GrainTime,
-    float ChromaticAberration)
+    float ChromaticAberration,
+    float AmbientOcclusion,
+    bool DepthOfField,
+    float FocusDistance,
+    float Aperture)
 {
     /// <summary>Today's finish at the given frame exposure: the compatibility default §4.5 promises.</summary>
     public static UberSettings Default(float exposure = 1f, float grainTime = 0f) => new(
@@ -199,7 +237,11 @@ public readonly record struct UberSettings(
         VignetteSmoothness: 0.4f,
         GrainIntensity: 0f,
         GrainTime: grainTime,
-        ChromaticAberration: 0f);
+        ChromaticAberration: 0f,
+        AmbientOcclusion: 0f,
+        DepthOfField: false,
+        FocusDistance: 10f,
+        Aperture: 0.5f);
 
     /// <summary>Whether a LUT is in play at all (name present and intensity above zero).</summary>
     public bool HasLut => LutTextureName is not null && LutIntensity > 0f;
@@ -232,7 +274,7 @@ public static class VolumeStack
         {
             Volume volume = blend.Volume;
             float w = Math.Clamp(blend.Weight, 0f, 1f);
-            if (w <= 0f && !volume.TonemapperOverride && !volume.LutOverride)
+            if (w <= 0f && !volume.TonemapperOverride && !volume.LutOverride && !volume.DepthOfFieldOverride)
             {
                 continue;
             }
@@ -240,6 +282,11 @@ public static class VolumeStack
             if (volume.TonemapperOverride)
             {
                 result = result with { Tonemapper = volume.Tonemapper };
+            }
+
+            if (volume.DepthOfFieldOverride)
+            {
+                result = result with { DepthOfField = volume.DepthOfField };
             }
 
             if (volume.LutOverride)
@@ -253,7 +300,8 @@ public static class VolumeStack
 
             if (!volume.ExposureOverride && !volume.BloomThresholdOverride && !volume.BloomIntensityOverride
                 && !volume.SaturationOverride && !volume.ContrastOverride && !volume.GainOverride
-                && !volume.VignetteOverride && !volume.GrainOverride && !volume.ChromaticAberrationOverride)
+                && !volume.VignetteOverride && !volume.GrainOverride && !volume.ChromaticAberrationOverride
+                && !volume.AmbientOcclusionOverride && !volume.FocusDistanceOverride && !volume.ApertureOverride)
             {
                 continue;
             }
@@ -270,6 +318,9 @@ public static class VolumeStack
                 VignetteSmoothness = volume.VignetteOverride ? Lerp(result.VignetteSmoothness, volume.VignetteSmoothness, w) : result.VignetteSmoothness,
                 GrainIntensity = volume.GrainOverride ? Lerp(result.GrainIntensity, volume.GrainIntensity, w) : result.GrainIntensity,
                 ChromaticAberration = volume.ChromaticAberrationOverride ? Lerp(result.ChromaticAberration, volume.ChromaticAberration, w) : result.ChromaticAberration,
+                AmbientOcclusion = volume.AmbientOcclusionOverride ? Lerp(result.AmbientOcclusion, volume.AmbientOcclusion, w) : result.AmbientOcclusion,
+                FocusDistance = volume.FocusDistanceOverride ? Lerp(result.FocusDistance, volume.FocusDistance, w) : result.FocusDistance,
+                Aperture = volume.ApertureOverride ? Lerp(result.Aperture, volume.Aperture, w) : result.Aperture,
             };
         }
 

@@ -206,6 +206,13 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 _resourceManager,
                 eyePosition);
         });
+        bool prepassDrawn = false;
+        _graphExecutor.Register<PrepassPassData>((pass, frame) =>
+        {
+            _postProcessor.BeginPrepass();
+            prepassDrawn = _sceneRenderer.RenderPrepass(sceneObjects, view, projection, culler);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
         {
             GL.Enable(EnableCap.FramebufferSrgb);
@@ -233,7 +240,21 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
         });
         _graphExecutor.Register<ResolvePassData>((pass, frame) => _postProcessor.ResolveMsaa());
+        _graphExecutor.Register<GtaoPassData>((pass, frame) =>
+        {
+            if (prepassDrawn)
+            {
+                _postProcessor.ApplyGtao(frame.Uber.AmbientOcclusion, view, projection);
+            }
+        });
         _graphExecutor.Register<BloomPassData>((pass, frame) => _postProcessor.RenderBloom());
+        _graphExecutor.Register<DofPassData>((pass, frame) =>
+        {
+            if (prepassDrawn)
+            {
+                _postProcessor.ApplyDof(frame.Uber.FocusDistance, frame.Uber.Aperture, projection);
+            }
+        });
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
             _postProcessor.Composite(frame.Uber);
@@ -257,6 +278,8 @@ public class OpenTKRenderer : IRenderer, IDisposable
             ShadowResolution = shadows.Resolution,
             LocalShadowResolution = shadows.LocalResolution,
             CascadeLayers = Math.Max(1, shadows.Cascades.Count),
+            EnableGtao = uber.AmbientOcclusion > 0f,
+            EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _postProcessor.CompositeFramebuffer);
         var context = new FrameContext

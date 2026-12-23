@@ -1,6 +1,7 @@
 using Overcore.Components;
 using Overcore.Core.Logging;
 using OpenTK.Graphics.OpenGL4;
+using OpenTK.Mathematics;
 
 namespace Overcore.Rendering.OpenTK;
 
@@ -10,10 +11,20 @@ internal sealed class OpenGLPostProcessor : IDisposable
     private Framebuffer? _resolvedFbo;
     private readonly Framebuffer?[] _bloomFbos = new Framebuffer[2];
     private Framebuffer? _compositeFbo;
+    private Framebuffer? _prepassFbo;
+    private Framebuffer? _gtaoFbo;
+    private Framebuffer? _dofFbo;
+
+    // The graph's source chain, mirrored in hardware (§4.5): GTAO replaces what bloom extracts from,
+    // DOF replaces what composite samples. Reset every frame in ResolveMsaa; null means "resolved HDR".
+    private Framebuffer? _sceneSourceOverride;
+    private Framebuffer? _compositeSourceOverride;
 
     private readonly ShaderProgram _brightPassShader;
     private readonly ShaderProgram _blurShader;
     private readonly ShaderProgram _compositeShader;
+    private readonly ShaderProgram _gtaoShader;
+    private readonly ShaderProgram _dofShader;
 
     private readonly int _quadVao;
     private readonly int _quadVbo;
@@ -37,6 +48,8 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _brightPassShader = LoadShaderOrThrow("Shaders/post_quad.vert", "Shaders/post_brightpass.frag");
         _blurShader = LoadShaderOrThrow("Shaders/post_quad.vert", "Shaders/post_blur.frag");
         _compositeShader = LoadShaderOrThrow("Shaders/post_quad.vert", "Shaders/post_composite.frag");
+        _gtaoShader = LoadShaderOrThrow("Shaders/post_quad.vert", "Shaders/gtao.frag");
+        _dofShader = LoadShaderOrThrow("Shaders/post_quad.vert", "Shaders/dof.frag");
 
         (_quadVao, _quadVbo) = CreateFullscreenQuad();
         CreateFramebuffers();
@@ -99,9 +112,126 @@ internal sealed class OpenGLPostProcessor : IDisposable
             return;
         }
 
+        // Each frame's source chain starts at the resolved HDR; the GTAO/DOF handlers rewire it as they run.
+        _sceneSourceOverride = null;
+        _compositeSourceOverride = null;
+
         GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _msaaFbo.Handle);
         GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, _resolvedFbo.Handle);
         GL.BlitFramebuffer(0, 0, _width, _height, 0, 0, _width, _height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Nearest);
+    }
+
+    /// <summary>
+    /// Binds the §4.4 prepass target and clears it: mid-grey colour (the encoded zero normal, which GTAO
+    /// reads as "no surface") and far depth. The scene renderer draws depth + world normal into it next.
+    /// </summary>
+    public void BeginPrepass()
+    {
+        if (_prepassFbo is null)
+        {
+            return;
+        }
+
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _prepassFbo.Handle);
+        GL.Viewport(0, 0, _width, _height);
+        GL.ClearColor(0.5f, 0.5f, 0.5f, 1.0f);
+        GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+        GL.Enable(EnableCap.DepthTest);
+    }
+
+    /// <summary>The prepass world-normal texture (encoded [0,1]), or 0 before the first resize.</summary>
+    public int PrepassNormalTexture => _prepassFbo?.ColorTexture ?? 0;
+
+    /// <summary>The prepass sampleable depth texture, or 0 when the framebuffer carries none.</summary>
+    public int PrepassDepthTexture => _prepassFbo?.DepthTexture ?? 0;
+
+    /// <summary>
+    /// GTAO-lite (§4.5): hemisphere-sample occlusion over the resolved HDR from the prepass depth and
+    /// normals, written to the GTAO target; bloom then extracts from that target. A no-op until the
+    /// prepass ran this frame (the driver only calls it then).
+    /// </summary>
+    public void ApplyGtao(float intensity, Matrix4 view, Matrix4 projection)
+    {
+        if (_resolvedFbo is null || _gtaoFbo is null || _prepassFbo is null || _prepassFbo.DepthTexture is not { } depthTexture)
+        {
+            return;
+        }
+
+        GL.Disable(EnableCap.DepthTest);
+        GL.Disable(EnableCap.CullFace);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _gtaoFbo.Handle);
+        GL.Viewport(0, 0, _width, _height);
+        GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        GL.Clear(ClearBufferMask.ColorBufferBit);
+
+        _gtaoShader.Use();
+        GL.ActiveTexture(TextureUnit.Texture0);
+        GL.BindTexture(TextureTarget.Texture2D, _resolvedFbo.ColorTexture);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("tColor"), 0);
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, _prepassFbo.ColorTexture);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("tNormal"), 1);
+        GL.ActiveTexture(TextureUnit.Texture2);
+        GL.BindTexture(TextureTarget.Texture2D, depthTexture);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("tDepth"), 2);
+
+        Matrix4 inverseProjection = projection.Inverted();
+        GL.UniformMatrix4(_gtaoShader.GetUniformLocation("uProjection"), false, ref projection);
+        GL.UniformMatrix4(_gtaoShader.GetUniformLocation("uInvProjection"), false, ref inverseProjection);
+        GL.UniformMatrix4(_gtaoShader.GetUniformLocation("uView"), false, ref view);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("uIntensity"), intensity);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("uRadius"), 0.75f);
+        GL.Uniform1(_gtaoShader.GetUniformLocation("uBias"), 0.02f);
+        DrawQuad();
+
+        GL.ActiveTexture(TextureUnit.Texture0);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        GL.Enable(EnableCap.DepthTest);
+        GL.Enable(EnableCap.CullFace);
+
+        _sceneSourceOverride = _gtaoFbo;
+    }
+
+    /// <summary>
+    /// Depth of field (§4.5): the prepass-depth gather over the current scene source (GTAO's output when
+    /// it ran, else the resolved HDR), written to the DOF target the composite then samples.
+    /// </summary>
+    public void ApplyDof(float focusDistance, float aperture, Matrix4 projection)
+    {
+        if (_dofFbo is null || _resolvedFbo is null || _prepassFbo?.DepthTexture is not { } depthTexture)
+        {
+            return;
+        }
+
+        Framebuffer source = _sceneSourceOverride ?? _resolvedFbo;
+
+        GL.Disable(EnableCap.DepthTest);
+        GL.Disable(EnableCap.CullFace);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, _dofFbo.Handle);
+        GL.Viewport(0, 0, _width, _height);
+        GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+        GL.Clear(ClearBufferMask.ColorBufferBit);
+
+        _dofShader.Use();
+        GL.ActiveTexture(TextureUnit.Texture0);
+        GL.BindTexture(TextureTarget.Texture2D, source.ColorTexture);
+        GL.Uniform1(_dofShader.GetUniformLocation("tColor"), 0);
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, depthTexture);
+        GL.Uniform1(_dofShader.GetUniformLocation("tDepth"), 1);
+
+        Matrix4 inverseProjection = projection.Inverted();
+        GL.UniformMatrix4(_dofShader.GetUniformLocation("uInvProjection"), false, ref inverseProjection);
+        GL.Uniform1(_dofShader.GetUniformLocation("uFocusDistance"), focusDistance);
+        GL.Uniform1(_dofShader.GetUniformLocation("uAperture"), aperture);
+        DrawQuad();
+
+        GL.ActiveTexture(TextureUnit.Texture0);
+        GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+        GL.Enable(EnableCap.DepthTest);
+        GL.Enable(EnableCap.CullFace);
+
+        _compositeSourceOverride = _dofFbo;
     }
 
     public void RenderBloom()
@@ -152,7 +282,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _compositeShader.Use();
 
         GL.ActiveTexture(TextureUnit.Texture0);
-        GL.BindTexture(TextureTarget.Texture2D, _resolvedFbo!.ColorTexture);
+        GL.BindTexture(TextureTarget.Texture2D, (_compositeSourceOverride ?? _resolvedFbo!).ColorTexture);
         GL.Uniform1(_compositeShader.GetUniformLocation("image"), 0);
         GL.ActiveTexture(TextureUnit.Texture1);
         GL.BindTexture(TextureTarget.Texture2D, _lutTexture != 0 ? _lutTexture : _whiteTexture);
@@ -212,7 +342,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _brightPassShader.Use();
         GL.Uniform1(_brightPassShader.GetUniformLocation("threshold"), _uber.BloomThreshold);
         GL.ActiveTexture(TextureUnit.Texture0);
-        GL.BindTexture(TextureTarget.Texture2D, _resolvedFbo!.ColorTexture);
+        GL.BindTexture(TextureTarget.Texture2D, (_sceneSourceOverride ?? _resolvedFbo!).ColorTexture);
         DrawQuad();
     }
 
@@ -279,6 +409,24 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _compositeFbo = new FramebufferBuilder(_width, _height)
             .WithColorFormat(PixelInternalFormat.Rgba8, PixelType.UnsignedByte)
             .Build("Composite");
+
+        // §4.4 prepass: world normal in RGBA16F colour, sampleable depth beside it. GTAO/DOF targets
+        // mirror the resolved HDR's shape — the graph's GtaoOut/DofOut descriptors say the same.
+        _prepassFbo = new FramebufferBuilder(_width, _height)
+            .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
+            .WithDepthTexture()
+            .WithWrapMode(TextureWrapMode.ClampToEdge)
+            .Build("Prepass");
+
+        _gtaoFbo = new FramebufferBuilder(_width, _height)
+            .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
+            .WithWrapMode(TextureWrapMode.ClampToEdge)
+            .Build("Gtao");
+
+        _dofFbo = new FramebufferBuilder(_width, _height)
+            .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
+            .WithWrapMode(TextureWrapMode.ClampToEdge)
+            .Build("Dof");
     }
 
     private void DisposeFramebuffers()
@@ -288,12 +436,20 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _bloomFbos[0]?.Dispose();
         _bloomFbos[1]?.Dispose();
         _compositeFbo?.Dispose();
+        _prepassFbo?.Dispose();
+        _gtaoFbo?.Dispose();
+        _dofFbo?.Dispose();
 
         _msaaFbo = null;
         _resolvedFbo = null;
         _bloomFbos[0] = null;
         _bloomFbos[1] = null;
         _compositeFbo = null;
+        _prepassFbo = null;
+        _gtaoFbo = null;
+        _dofFbo = null;
+        _sceneSourceOverride = null;
+        _compositeSourceOverride = null;
     }
 
     private static (int vao, int vbo) CreateFullscreenQuad()
@@ -329,6 +485,8 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _brightPassShader.Dispose();
         _blurShader.Dispose();
         _compositeShader.Dispose();
+        _gtaoShader.Dispose();
+        _dofShader.Dispose();
         GL.DeleteVertexArray(_quadVao);
         GL.DeleteBuffer(_quadVbo);
         GL.DeleteTexture(_whiteTexture);

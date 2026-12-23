@@ -73,6 +73,16 @@ public class SceneRenderer : IDisposable
     internal Pipeline _instancedPipeline;
     internal Pipeline _instancedDoubleSidedPipeline;
 
+    // §4.4 prepass: the scene vertex stages over a normal-only fragment stage, against the depth+normal
+    // target (see SceneRendererPipelines.SetPrepassFramebuffer). Opaque states only.
+    internal readonly Shader _prepassFragmentShader;
+    internal Pipeline _prepassPipeline;
+    internal Pipeline _prepassDoubleSidedPipeline;
+    internal Pipeline _prepassInstancedPipeline;
+    internal Pipeline _prepassInstancedDoubleSidedPipeline;
+    internal Pipeline _prepassSkinnedPipeline;
+    internal Pipeline _prepassSkinnedDoubleSidedPipeline;
+
     internal readonly record struct TransparentDraw(
         float ViewDepth,
         GameObject GameObject,
@@ -177,6 +187,7 @@ public class SceneRenderer : IDisposable
 
         (_vertexShader, _fragmentShader, _skinnedVertexShader, _skinnedFragmentShader) = SceneRendererShaders.LoadShaders(factory);
         _instancedVertexShader = SceneRendererShaders.LoadInstancedVertexShader(factory);
+        _prepassFragmentShader = SceneRendererShaders.LoadPrepassFragmentShader(factory);
         // The per-instance slot: five Float4 lanes (four matrix columns, one tint) at an instance step rate of 1.
         // Locations 7–11 follow the per-vertex layout's seven elements, which is what the instanced stage declares.
         _instanceLayout = new VertexLayoutDescription((uint)InstanceData.SizeInBytes, 1,
@@ -233,8 +244,15 @@ public class SceneRenderer : IDisposable
         _skinnedOutlinePipeline?.Dispose();
         _instancedPipeline?.Dispose();
         _instancedDoubleSidedPipeline?.Dispose();
+        _prepassPipeline?.Dispose();
+        _prepassDoubleSidedPipeline?.Dispose();
+        _prepassInstancedPipeline?.Dispose();
+        _prepassInstancedDoubleSidedPipeline?.Dispose();
+        _prepassSkinnedPipeline?.Dispose();
+        _prepassSkinnedDoubleSidedPipeline?.Dispose();
         _vertexShader.Dispose();
         _instancedVertexShader.Dispose();
+        _prepassFragmentShader.Dispose();
         _fragmentShader.Dispose();
         _skinnedVertexShader.Dispose();
         _skinnedFragmentShader.Dispose();

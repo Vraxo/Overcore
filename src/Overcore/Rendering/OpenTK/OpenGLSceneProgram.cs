@@ -365,6 +365,38 @@ internal sealed class OpenGLSceneProgram : IDisposable
         return new OpenGLSceneProgram(new ShaderProgram(vertex, fragment), vertexPath, fragmentPath);
     }
 
+    /// <summary>
+    /// One §4.4 prepass program: a scene vertex stage (static, its instanced twin, or the skinning stage)
+    /// over the depth/normal fragment stage, built from the same files as the lit programs so the transforms
+    /// cannot drift. Null when the prepass stage is missing or fails to link — GTAO/DOF then degrade to off
+    /// for the frame instead of taking the renderer down with them.
+    /// </summary>
+    internal static ShaderProgram? CreatePrepassProgram(string vertexPath, bool instanced)
+    {
+        try
+        {
+            string vertex = OpenGLCustomUniforms.ReadStage(vertexPath);
+            if (instanced)
+            {
+                vertex = WithDefineAfterVersion(vertex, "OVERCORE_INSTANCED");
+            }
+
+            string fragment = OpenGLCustomUniforms.ReadStage("Shaders/prepass.frag");
+            var program = new ShaderProgram(vertex, fragment);
+            if (program.Handle == 0)
+            {
+                program.Dispose();
+                return null;
+            }
+
+            return program;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private static string WithDefineAfterVersion(string source, string define)
     {
         string normalized = source.Replace("\r\n", "\n", StringComparison.Ordinal);

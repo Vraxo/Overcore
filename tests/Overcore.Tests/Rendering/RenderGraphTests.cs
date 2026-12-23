@@ -207,6 +207,93 @@ public sealed class RenderGraphTests
     }
 
     [Fact]
+    public void GtaoAddsPrepassBeforeSceneAndGtaoAfterResolve()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = 640,
+            Height = 360,
+            EnableGtao = true,
+        });
+
+        CompiledGraph compiled = result.Graph.Compile();
+
+        compiled.Passes.Select(p => p.Name).Should().Equal(
+            ["ShadowDepth", "Prepass", "Scene", "Resolve", "Gtao", "Bloom", "Composite", "UI"]);
+        result.PrepassDepthNormal.Should().NotBeNull();
+        result.GtaoOut.Should().NotBeNull();
+        result.DofOut.Should().BeNull();
+    }
+
+    [Fact]
+    public void DofAddsPrepassAndRunsAfterBloom()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = 640,
+            Height = 360,
+            EnableDof = true,
+        });
+
+        CompiledGraph compiled = result.Graph.Compile();
+
+        // DOF after bloom: bloom extracts from the sharp image, the gather happens after.
+        compiled.Passes.Select(p => p.Name).Should().Equal(
+            ["ShadowDepth", "Prepass", "Scene", "Resolve", "Bloom", "Dof", "Composite", "UI"]);
+        result.PrepassDepthNormal.Should().NotBeNull();
+        result.GtaoOut.Should().BeNull();
+        result.DofOut.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void GtaoAndDofComposeBehindOnePrepass()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = 640,
+            Height = 360,
+            EnableGtao = true,
+            EnableDof = true,
+        });
+
+        CompiledGraph compiled = result.Graph.Compile();
+
+        // One prepass serves both readers; GTAO feeds bloom, DOF gathers GTAO's output.
+        compiled.Passes.Select(p => p.Name).Should().Equal(
+            ["ShadowDepth", "Prepass", "Scene", "Resolve", "Gtao", "Bloom", "Dof", "Composite", "UI"]);
+    }
+
+    [Fact]
+    public void NoEffectsNoPrepass()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions { Width = 640, Height = 360 });
+
+        // §4.4: with Forward+ ranges CPU-side and no GTAO/DOF reader, the prepass node does not exist.
+        result.PrepassDepthNormal.Should().BeNull();
+        result.GtaoOut.Should().BeNull();
+        result.DofOut.Should().BeNull();
+        result.Graph.Compile().Passes.Select(p => p.Name).Should().NotContain("Prepass");
+    }
+
+    [Fact]
+    public void GtaoOutputCannotAliasTheResolvedHdrItReads()
+    {
+        FrameGraphResult result = FrameGraph.Build(new FrameGraphOptions
+        {
+            Width = 640,
+            Height = 360,
+            EnableGtao = true,
+        });
+
+        CompiledGraph compiled = result.Graph.Compile();
+
+        // Same descriptor, overlapping lifetimes (Gtao reads SceneHdr while writing GtaoOut): pooling by
+        // (descriptor, slot) must keep them apart exactly as it keeps the MSAA target from the shadows.
+        compiled.Targets.Single(t => t.Name == "SceneHdr").Slot
+            .Should().NotBe(compiled.Targets.Single(t => t.Name == "GtaoOut").Slot);
+    }
+
+    [Fact]
     public void ShadowDepthCannotAliasTheMsaaSceneTarget()
     {
         // The OpenTKRenderer depth-pass note, retired by construction: the shadow texture is read by the

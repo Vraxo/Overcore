@@ -17,6 +17,8 @@ public partial class VeldridRenderer : IRenderer
     private SkyboxRenderer _skyboxRenderer;
     private ResolveRenderer _resolveRenderer;
     private FinalPassRenderer _finalPassRenderer;
+    private readonly GtaoRenderer _gtaoRenderer;
+    private readonly DofRenderer _dofRenderer;
     private BloomRenderer _bloomRenderer;
     private VeldridUIRenderer _uiRenderer;
     private readonly IResourceManager _resourceManager;
@@ -78,6 +80,8 @@ public partial class VeldridRenderer : IRenderer
         _skyboxRenderer = new SkyboxRenderer(_graphicsDevice, _sampler, vertexLayout);
         _resolveRenderer = new ResolveRenderer(_graphicsDevice);
         _finalPassRenderer = new FinalPassRenderer(_graphicsDevice);
+        _gtaoRenderer = new GtaoRenderer(_graphicsDevice);
+        _dofRenderer = new DofRenderer(_graphicsDevice);
         _bloomRenderer = new BloomRenderer(_graphicsDevice);
         _uiRenderer = new VeldridUIRenderer(_graphicsDevice, _resourceManager);
         OnWindowResized();
@@ -152,6 +156,13 @@ public partial class VeldridRenderer : IRenderer
         TextureView? shadowMap = null;
         TextureView? localShadowMap = null;
 
+        // The §4.5 source chain, as locals the handlers rewire: bloom extracts from the GTAO output when
+        // it ran, composite samples the DOF output when it ran — the graph's rewiring, mirrored here
+        // because handlers own the concrete framebuffers.
+        TextureView bloomSourceView = _graphicsManager.FinalColorView;
+        TextureView compositeSourceView = _graphicsManager.FinalColorView;
+        bool prepassDrawn = false;
+
         // The frame as a graph (docs/render-pipeline.md §1/§4.1), the same description the OpenGL backend
         // executes: handlers close over this frame's locals and call the same sub-renderers in the same
         // order. Target ownership stays with the graphics manager this step; handlers adopt pooled targets
@@ -161,6 +172,14 @@ public partial class VeldridRenderer : IRenderer
         {
             shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
             localShadowMap = _shadowRenderer.LocalShadowMapView;
+        });
+        _graphExecutor.Register<PrepassPassData>((pass, frame) =>
+        {
+            cl.SetFramebuffer(_graphicsManager.PrepassFramebuffer);
+            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            cl.ClearColorTarget(0, new RgbaFloat(0.5f, 0.5f, 0.5f, 1f));
+            cl.ClearDepthStencil(1f, 0);
+            prepassDrawn = _sceneRenderer.RenderPrepass(cl, view, projection, sceneObjects, GetOrCreateBackendData, culler);
         });
         _graphExecutor.Register<ScenePassData>((pass, frame) =>
         {
@@ -187,13 +206,33 @@ public partial class VeldridRenderer : IRenderer
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
             _resolveRenderer.Render(cl, _graphicsManager.MsaaColorView);
         });
+        _graphExecutor.Register<GtaoPassData>((pass, frame) =>
+        {
+            if (prepassDrawn)
+            {
+                cl.SetFramebuffer(_graphicsManager.GtaoFramebuffer);
+                cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+                _gtaoRenderer.Render(cl, _graphicsManager.FinalColorView, _graphicsManager.PrepassNormalView, _graphicsManager.PrepassDepthView, view, projection, frame.Uber.AmbientOcclusion);
+                bloomSourceView = _graphicsManager.GtaoColorView;
+            }
+        });
         _graphExecutor.Register<BloomPassData>((pass, frame) =>
         {
             var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
             cl.SetViewport(0, bloomViewport);
             cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
-            _bloomRenderer.RenderBrightPass(cl, _graphicsManager.FinalColorView, frame.Uber.BloomThreshold);
+            _bloomRenderer.RenderBrightPass(cl, bloomSourceView, frame.Uber.BloomThreshold);
             _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
+        });
+        _graphExecutor.Register<DofPassData>((pass, frame) =>
+        {
+            if (prepassDrawn)
+            {
+                cl.SetFramebuffer(_graphicsManager.DofFramebuffer);
+                cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+                _dofRenderer.Render(cl, bloomSourceView, _graphicsManager.PrepassDepthView, projection, frame.Uber.FocusDistance, frame.Uber.Aperture);
+                compositeSourceView = _graphicsManager.DofColorView;
+            }
         });
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
@@ -217,6 +256,8 @@ public partial class VeldridRenderer : IRenderer
             ShadowResolution = shadowFrame.Resolution,
             LocalShadowResolution = shadowFrame.LocalResolution,
             CascadeLayers = Math.Max(1, shadowFrame.Cascades.Count),
+            EnableGtao = uber.AmbientOcclusion > 0f,
+            EnableDof = uber.DepthOfField,
         });
         _graphExecutor.SetImportedTarget(frameGraph.Composite, _graphicsManager.SwapchainFramebuffer);
         var context = new FrameContext

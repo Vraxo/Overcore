@@ -75,6 +75,18 @@ internal class OpenGLSceneRenderer : IDisposable
     internal readonly OpenGLSceneProgram _skinned;
     internal readonly int _boneTextureLocation;
 
+    /// <summary>
+    /// A §4.4 prepass program with its cached uniform locations. Raw <see cref="ShaderProgram"/>s, not
+    /// <see cref="OpenGLSceneProgram"/>s: the prepass uploads only model/view/projection (and the bone
+    /// palette unit for the skinning twin) — anything else it might set does not exist in these programs.
+    /// Null when the prepass stage failed to build; <see cref="RenderPrepass"/> then reports false.
+    /// </summary>
+    internal readonly record struct PrepassProgram(ShaderProgram Program, int Model, int View, int Projection, int BoneTexture);
+
+    internal readonly PrepassProgram? _prepass;
+    internal readonly PrepassProgram? _prepassInstanced;
+    internal readonly PrepassProgram? _prepassSkinned;
+
     /// <summary>The same two programs with a material's custom shader compiled into them.</summary>
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _staticVariants;
     internal readonly OpenGLShaderVariantCache<OpenGLSceneVariant> _skinnedVariants;
@@ -94,6 +106,9 @@ internal class OpenGLSceneRenderer : IDisposable
         // rather than a branch, because the branch would cost every static vertex a texture fetch it never uses.
         _skinned = new OpenGLSceneProgram("Shaders/skin.vert", "Shaders/skin.frag", "skinning");
         _boneTextureLocation = _skinned.Location("uBoneTexture");
+        _prepass = CreatePrepass("Shaders/scene.vert", instanced: false);
+        _prepassInstanced = CreatePrepass("Shaders/scene.vert", instanced: true);
+        _prepassSkinned = CreatePrepass("Shaders/skin.vert", instanced: false);
         _brdfLutHandle = CreateBrdfLut();
         _localShadowMatrixTexture = new OpenGLLocalShadowMatrixTexture(LocalShadowMatrixTextureUnit);
         _tiledLightTexture = new OpenGLTiledLightTexture(TiledLightTextureUnit);
@@ -103,6 +118,25 @@ internal class OpenGLSceneRenderer : IDisposable
 
         MeshData = new OpenGLSceneRendererMeshData(this);
         RenderPass = new OpenGLSceneRendererRenderPass(this);
+    }
+
+    private static PrepassProgram? CreatePrepass(string vertexPath, bool instanced)
+    {
+        ShaderProgram? program = OpenGLSceneProgram.CreatePrepassProgram(vertexPath, instanced);
+        if (program is null)
+        {
+            return null;
+        }
+
+        // The bone uniform exists only on the skinning twin; asking the others would warn for a location
+        // that is legitimately absent, so missing-uniform warnings are off for all three.
+        program.WarnOnMissingUniforms = false;
+        return new PrepassProgram(
+            program,
+            program.GetUniformLocation("model"),
+            program.GetUniformLocation("view"),
+            program.GetUniformLocation("projection"),
+            program.GetUniformLocation("uBoneTexture"));
     }
 
     internal static int CreateBrdfLut()
@@ -162,6 +196,18 @@ internal class OpenGLSceneRenderer : IDisposable
         SceneFog? fog = null) =>
         RenderPass.Render(gameObjects, lights, view, projection, shadows, shadowTexture, localShadowTexture, resourceManager, culler, fog);
 
+    /// <summary>
+    /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
+    /// target the caller bound. Returns false when no prepass program could be built — GTAO/DOF then
+    /// stay off for the frame rather than sampling a stale target.
+    /// </summary>
+    public bool RenderPrepass(
+        IEnumerable<GameObject> gameObjects,
+        Matrix4 view,
+        Matrix4 projection,
+        ViewCuller? culler = null) =>
+        RenderPass.RenderPrepass(gameObjects, view, projection, culler);
+
     internal OpenGLSkinnedMeshData GetOrCreateSkinnedData(MeshRenderer renderer, Skeleton skeleton) =>
         MeshData.GetOrCreateSkinnedData(renderer, skeleton);
 
@@ -174,6 +220,9 @@ internal class OpenGLSceneRenderer : IDisposable
         _static.Dispose();
         _staticInstanced.Dispose();
         _skinned.Dispose();
+        _prepass?.Program.Dispose();
+        _prepassInstanced?.Program.Dispose();
+        _prepassSkinned?.Program.Dispose();
         _staticVariants.Dispose();
         _skinnedVariants.Dispose();
         GL.DeleteTexture(_whiteTexture);

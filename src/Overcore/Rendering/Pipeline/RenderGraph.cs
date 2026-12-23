@@ -512,6 +512,19 @@ public sealed record ResolvePassData;
 /// <summary>Bloom pass payload: brightpass + blur from the resolved HDR into the bloom target. Internal ping-pong stays the backend's.</summary>
 public sealed record BloomPassData;
 
+/// <summary>Prepass pass payload (§4.4): colourless depth + world normal into the prepass target, drawn from the
+/// same render list as the scene pass. Exists only when GTAO or DOF does — with neither enabled the node (and its
+/// extra geometry pass) is skipped whole, as §4.4 contracts.</summary>
+public sealed record PrepassPassData;
+
+/// <summary>GTAO payload (§4.5): hemisphere-sample occlusion from the prepass depth/normals, multiplying the
+/// resolved HDR on its way into the GTAO target (bloom extracts from that target).</summary>
+public sealed record GtaoPassData;
+
+/// <summary>DOF payload (§4.5): depth-of-field gather from the prepass depth. Runs after bloom extraction,
+/// before composite, so bloom is computed from the sharp image.</summary>
+public sealed record DofPassData;
+
 /// <summary>Composite pass payload: exposure + tonemap (+ bloom add) into the composite target, exposure read
 /// from the <see cref="FrameContext"/>. UI is not graded (§1).</summary>
 public sealed record CompositePassData;
@@ -551,6 +564,13 @@ public sealed record FrameGraphOptions
 
     /// <summary>Local shadow targets' side length (the frame's local resolution; cascades use <see cref="ShadowResolution"/>).</summary>
     public int LocalShadowResolution { get; init; } = 2048;
+
+    /// <summary>Whether screen-space AO runs (§4.5): adds the prepass and GTAO nodes. Drivers set this from the
+    /// frame's resolved <see cref="UberSettings.AmbientOcclusion"/>; off keeps today's frame byte-identical.</summary>
+    public bool EnableGtao { get; init; }
+
+    /// <summary>Whether depth of field runs (§4.5): adds the prepass (shared with GTAO) and DOF nodes.</summary>
+    public bool EnableDof { get; init; }
 }
 
 /// <summary>The handles <see cref="FrameGraph.Build"/> declared, for callers (and executors) that need them.</summary>
@@ -562,7 +582,10 @@ public sealed record FrameGraphResult(
     RenderTargetHandle SceneHdr,
     RenderTargetHandle Bloom,
     RenderTargetHandle Composite,
-    RenderTargetHandle Screen);
+    RenderTargetHandle Screen,
+    RenderTargetHandle? PrepassDepthNormal,
+    RenderTargetHandle? GtaoOut,
+    RenderTargetHandle? DofOut);
 
 /// <summary>
 /// Builds the frame both backends run today (§1) as a graph: shadow depth → scene (MSAA HDR) → resolve →
@@ -595,6 +618,19 @@ public static class FrameGraph
             "Bloom",
             RenderTargetDescriptor.ColorOnly(
                 Math.Max(1, options.Width / 2), Math.Max(1, options.Height / 2)));
+        // The §4.4 prepass target (world normal in colour, sampleable depth beside it) and the §4.5 GTAO/DOF
+        // outputs. All three exist as handles unconditionally — descriptors are free until a pass writes them —
+        // but only the enabled passes are added below, and the result reports nulls for the disabled routes.
+        RenderTargetHandle prepassDepthNormal = graph.CreateTransient(
+            "PrepassDepthNormal",
+            new RenderTargetDescriptor(options.Width, options.Height, 1,
+                TargetColorFormat.Rgba16Float, TargetDepthFormat.Depth32Float, 1));
+        RenderTargetHandle gtaoOut = graph.CreateTransient(
+            "GtaoOut",
+            RenderTargetDescriptor.ColorOnly(options.Width, options.Height));
+        RenderTargetHandle dofOut = graph.CreateTransient(
+            "DofOut",
+            RenderTargetDescriptor.ColorOnly(options.Width, options.Height));
         RenderTargetHandle composite = graph.ImportTarget(
             "Composite",
             RenderTargetDescriptor.ColorOnly(options.Width, options.Height, TargetColorFormat.Rgba8));
@@ -606,14 +642,44 @@ public static class FrameGraph
         {
             graph.AddPass("ShadowDepth", new ShadowDepthPassData(),
                 pass => pass.Writes(shadowDepth, localShadowDepth));
+            // §4.4: one prepass (depth + world normal, same render list) serving GTAO and DOF. With neither
+            // enabled the node does not exist — the extra geometry pass is spent only when a reader exists.
+            // (Tile depth ranges still come from the render-list geometry spheres; GPU depth readback for them
+            // would stall the frame, so the prepass depth feeds the screen-space effects only, for now.)
+            if (options.EnableGtao || options.EnableDof)
+            {
+                graph.AddPass("Prepass", new PrepassPassData(),
+                    pass => pass.Writes(prepassDepthNormal));
+            }
+
             graph.AddPass("Scene", new ScenePassData(),
                 pass => pass.Reads(shadowDepth, localShadowDepth).Writes(sceneHdrMsaa));
             graph.AddPass("Resolve", new ResolvePassData(),
                 pass => pass.Reads(sceneHdrMsaa).Writes(sceneHdr));
+
+            // GTAO multiplies the resolved HDR before bloom extraction; DOF gathers after it. Each stage
+            // rewires the next reader to its own output, so every combination composes without gaps.
+            RenderTargetHandle bloomSource = sceneHdr;
+            if (options.EnableGtao)
+            {
+                graph.AddPass("Gtao", new GtaoPassData(),
+                    pass => pass.Reads(sceneHdr, prepassDepthNormal).Writes(gtaoOut));
+                bloomSource = gtaoOut;
+            }
+
             graph.AddPass("Bloom", new BloomPassData(),
-                pass => pass.Reads(sceneHdr).Writes(bloom));
+                pass => pass.Reads(bloomSource).Writes(bloom));
+
+            RenderTargetHandle compositeSource = bloomSource;
+            if (options.EnableDof)
+            {
+                graph.AddPass("Dof", new DofPassData(),
+                    pass => pass.Reads(bloomSource, prepassDepthNormal).Writes(dofOut));
+                compositeSource = dofOut;
+            }
+
             graph.AddPass("Composite", new CompositePassData(),
-                pass => pass.Reads(sceneHdr, bloom).Writes(composite));
+                pass => pass.Reads(compositeSource, bloom).Writes(composite));
         }
 
         graph.AddPass("UI", new UiPassData(),
@@ -625,6 +691,9 @@ public static class FrameGraph
         }
 
         return new FrameGraphResult(
-            graph, shadowDepth, localShadowDepth, sceneHdrMsaa, sceneHdr, bloom, composite, screen);
+            graph, shadowDepth, localShadowDepth, sceneHdrMsaa, sceneHdr, bloom, composite, screen,
+            options.EnableGtao || options.EnableDof ? prepassDepthNormal : null,
+            options.EnableGtao ? gtaoOut : null,
+            options.EnableDof ? dofOut : null);
     }
 }

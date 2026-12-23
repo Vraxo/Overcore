@@ -1,4 +1,4 @@
-﻿using OpenTK.Graphics.OpenGL4;
+using OpenTK.Graphics.OpenGL4;
 
 namespace Overcore.Rendering.OpenTK;
 
@@ -13,6 +13,7 @@ internal sealed class FramebufferBuilder
     private readonly PixelFormat _pixelFormat = PixelFormat.Rgba;
     private PixelType _pixelType = PixelType.UnsignedByte;
     private bool _depthStencil;
+    private bool _depthTexture;
     private TextureWrapMode _wrapMode = TextureWrapMode.Repeat;
 
     public FramebufferBuilder(int width, int height)
@@ -58,6 +59,17 @@ internal sealed class FramebufferBuilder
         return this;
     }
 
+    /// <summary>
+    /// A sampleable depth texture instead of a depth renderbuffer (the §4.4 prepass: GTAO/DOF read depth
+    /// back). Mutually exclusive with <see cref="WithDepthStencil"/> in effect — when both are set the
+    /// texture wins and no renderbuffer is created.
+    /// </summary>
+    public FramebufferBuilder WithDepthTexture()
+    {
+        _depthTexture = true;
+        return this;
+    }
+
     public Framebuffer Build(string label)
     {
         int w = _halfSize ? Math.Max(1, _width / 2) : _width;
@@ -76,7 +88,8 @@ internal sealed class FramebufferBuilder
             colorTexture = CreateRegularColorTexture(w, h);
         }
 
-        int? depthStencil = _depthStencil ? CreateDepthStencil(w, h) : null;
+        int? depthStencil = _depthStencil && !_depthTexture ? CreateDepthStencil(w, h) : null;
+        int? depthTexture = _depthTexture ? CreateDepthTexture(w, h) : null;
 
         var status = GL.CheckFramebufferStatus(FramebufferTarget.Framebuffer);
         if (status != FramebufferErrorCode.FramebufferComplete)
@@ -86,7 +99,23 @@ internal sealed class FramebufferBuilder
         }
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        return new Framebuffer(fbo, colorTexture, depthStencil);
+        return new Framebuffer(fbo, colorTexture, depthStencil, depthTexture);
+    }
+
+    private int CreateDepthTexture(int w, int h)
+    {
+        int tex = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, tex);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.DepthComponent32f, w, h, 0,
+            PixelFormat.DepthComponent, PixelType.Float, IntPtr.Zero);
+        // Depth is compared, never filtered: linear filtering across a silhouette would invent depths
+        // that no surface has (and needs OES_depth_texture-style care on some drivers besides).
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        GL.FramebufferTexture2D(FramebufferTarget.Framebuffer, FramebufferAttachment.DepthAttachment, TextureTarget.Texture2D, tex, 0);
+        return tex;
     }
 
     private int CreateMultisampleColorTexture(int w, int h)
