@@ -160,7 +160,7 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
             if (descriptor.Samples > 1)
             {
                 GL.TexImage2DMultisample(
-                    target, descriptor.Samples, internalFormat, descriptor.Width, descriptor.Height, true);
+                    TextureTargetMultisample.Texture2DMultisample, descriptor.Samples, internalFormat, descriptor.Width, descriptor.Height, true);
             }
             else
             {

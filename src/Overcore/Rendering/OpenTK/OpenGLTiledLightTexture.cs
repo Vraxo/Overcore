@@ -196,7 +196,7 @@ internal sealed class OpenGLTiledLightTexture : IDisposable
         }
 
         _warnedTruncation = true;
-        Overcore.Logging.Logger.Warning(
+        Overcore.Core.Logging.Logger.Warning(
             "[Forward+] Tiled light data exceeds the light-table texture; some tiles will miss local lights this frame.");
     }
 

@@ -66,7 +66,7 @@ internal static class LocalShadowMatrixData
         float inverseSide = 1f / LocalShadowAtlas.Side;
         foreach (LocalShadowLight light in frame.LocalLights)
         {
-            int faces = Math.Min(light.FaceCount, light.ViewProjections.Length, light.Tiles.Length);
+            int faces = Math.Min(Math.Min(light.FaceCount, light.ViewProjections.Length), light.Tiles.Length);
             for (int face = 0; face < faces; face++)
             {
                 int slot = light.FirstSlot + face;

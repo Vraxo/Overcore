@@ -190,7 +190,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         if (assignment.DroppedByBudget > 0)
         {
-            Overcore.Logging.Logger.Warning(
+            Overcore.Core.Logging.Logger.Warning(
                 $"[Forward+] {assignment.DroppedByBudget} local light(s) dropped by the {ForwardPlus.DefaultLightBudget}-light budget this frame.");
         }
 
@@ -254,11 +254,11 @@ internal sealed class OpenGLSceneRendererRenderPass
                 GL.UniformMatrix4(instancedProgram.Model, false, ref identity);
                 SetPrepassCull(run.DoubleSided);
 
-                OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
-                data.UploadInstances(run.Instances);
-                GL.BindVertexArray(data.VaoHandle);
-                IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
-                GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+                OpenGLInstancedMeshData instancedData = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+                instancedData.UploadInstances(run.Instances);
+                GL.BindVertexArray(instancedData.VaoHandle);
+                IntPtr instancedIndexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
+                GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, instancedIndexOffset, run.Instances.Count);
                 GL.BindVertexArray(0);
                 continue;
             }
@@ -267,7 +267,11 @@ internal sealed class OpenGLSceneRendererRenderPass
             staticProgram.Program.Use();
             GL.UniformMatrix4(staticProgram.View, false, ref view);
             GL.UniformMatrix4(staticProgram.Projection, false, ref projection);
-            Matrix4 model = instance.Model;
+            Matrix4 model = new(
+                instance.Model.M11, instance.Model.M12, instance.Model.M13, instance.Model.M14,
+                instance.Model.M21, instance.Model.M22, instance.Model.M23, instance.Model.M24,
+                instance.Model.M31, instance.Model.M32, instance.Model.M33, instance.Model.M34,
+                instance.Model.M41, instance.Model.M42, instance.Model.M43, instance.Model.M44);
             GL.UniformMatrix4(staticProgram.Model, false, ref model);
             SetPrepassCull(run.Material.DoubleSided);
 
@@ -391,7 +395,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0, _renderer._whiteTexture);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
-        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OccclusionTexture, TextureUnit.Texture5);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
         // Instanced instances carry no lightmap (the render list excludes lightmapped renderers), so the mode is
         // pinned off rather than left at whatever a previous draw with this program set.
@@ -463,7 +467,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0, _renderer._whiteTexture);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
-        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OccclusionTexture, TextureUnit.Texture5);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OcclusionTexture, TextureUnit.Texture5);
         OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
         program.UploadLightmap(0);
         GL.ActiveTexture(TextureUnit.Texture0);
