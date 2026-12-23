@@ -233,7 +233,7 @@ public class LootopiaMatch : Script
 
         if (hurt > 0f && !respawned)
         {
-            Damaged?.Invoke(new LootopiaDamage(SelfId, SelfId, hurt, Health, Shield, dead, "player"));
+            Damaged?.Invoke(new LootopiaDamage(SelfId, SelfId, hurt, Health, Shield, dead, string.Empty, "player"));
             Messaged?.Invoke(LootopiaEventKind.Damage, $"HIT BY A PLAYER · {FormatAmount(hurt)}");
         }
 
