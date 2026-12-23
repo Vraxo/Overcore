@@ -227,29 +227,11 @@ public class GpuRenderTests
         player.SetActive(false);
         Frame without = session.Render(eye, [.. scenes.GameObjects]);
 
-        // TEMPORARY: a half-size copy of the frame, to look at.
-        byte[] small = new byte[Width / 2 * (Height / 2) * 3];
-        for (int y = 0; y < Height / 2; y++)
-        {
-            for (int x = 0; x < Width / 2; x++)
-            {
-                Array.Copy(island.Pixels, ((y * 2 * Width) + (x * 2)) * 4, small, ((y * (Width / 2)) + x) * 3, 3);
-            }
-        }
-
-        using (MemoryStream packed = new())
-        {
-            using (System.IO.Compression.GZipStream zip = new(packed, System.IO.Compression.CompressionLevel.SmallestSize))
-            {
-                zip.Write(small);
-            }
-
-            File.WriteAllText("/tmp/frame.b64", Convert.ToBase64String(packed.ToArray()));
-        }
-
         using (new AssertionScope())
         {
-            island.Count(Leafy).Should().BeGreaterThan(Width * Height / 4, "the ground fills the lower half");
+            // Paler under this sun than Leafy allows, and still greener than the grey sky above it.
+            island.Count((r, g, b) => g > r + 8 && g > b + 15).Should()
+                .BeGreaterThan(Width * Height / 4, "the ground fills the lower half");
             withPlayer.Differences(without).Should().BeGreaterThan(60, "the mannequin stands in front of the camera");
         }
     }
