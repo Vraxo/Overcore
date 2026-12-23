@@ -59,6 +59,18 @@ public class LootopiaPlayerController : Script, IClientOnly
     /// <summary>True after the last <see cref="Update"/> while off the ground (jumping/falling).</summary>
     public bool IsAirborneNow { get; private set; }
 
+    /// <summary>Raised with each command after it has been simulated here, one per movement tick.</summary>
+    public event Action<PlayerCommand>? CommandSimulated;
+
+    /// <summary>Puts the player somewhere else, at rest.</summary>
+    public void Respawn(Vector3 position)
+    {
+        _state = LootopiaMovementState.At(position);
+        _previousPosition = position;
+        _lastDrawn = position;
+        Transform.WorldPosition = position;
+    }
+
     private LootopiaMatch? _match;
     private LootopiaSession? _session;
     private GameObject? _cameraObject;
@@ -215,6 +227,7 @@ public class LootopiaPlayerController : Script, IClientOnly
             _presses = PlayerButtons.None;
             _previousPosition = _state.Position;
             _state = LootopiaMovement.Step(_state, command, (float)_clock.Interval, body);
+            CommandSimulated?.Invoke(command);
         }
 
         return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f));

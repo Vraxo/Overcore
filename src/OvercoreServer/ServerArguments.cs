@@ -1,3 +1,4 @@
+using Overcore.Netcode;
 using System.Globalization;
 
 namespace OvercoreServer;
@@ -11,6 +12,9 @@ internal sealed class ServerArguments
           --scene <path>     Scene inside the project (default: Scenes/Main.yaml)
           --tick-rate <hz>   Simulation rate (default: 60)
           --bots <n>         Players driven by scripted commands, to load the server (default: 0)
+          --port <n>         Listen for clients on this UDP port
+          --max-players <n>  Players the world holds, bots included (default: 16, at most 22)
+          --connect <h:p>    Join a server with --bots scripted clients instead of serving
           --ticks <n>        Stop after n ticks (default: run until Ctrl+C)
           --uncapped         Run ticks back to back instead of in real time
           --record <file>    Write a command log
@@ -25,6 +29,12 @@ internal sealed class ServerArguments
     public int TickRate { get; private set; } = 60;
 
     public int Bots { get; private set; }
+
+    public int Port { get; private set; }
+
+    public int MaxPlayers { get; private set; } = 16;
+
+    public string? Connect { get; private set; }
 
     public uint Ticks { get; private set; }
 
@@ -56,6 +66,11 @@ internal sealed class ServerArguments
                 case "--tick-rate": parsed.TickRate = (int)Number(name, value, 1, 1000); break;
                 case "--bots": parsed.Bots = (int)Number(name, value, 0, 1000); break;
                 case "--ticks": parsed.Ticks = (uint)Number(name, value, 0, uint.MaxValue); break;
+                case "--port": parsed.Port = (int)Number(name, value, 1, ushort.MaxValue); break;
+                case "--max-players":
+                    parsed.MaxPlayers = (int)Number(name, value, 1, GameServer.PlayerLimit);
+                    break;
+                case "--connect": parsed.Connect = value; break;
                 case "--record": parsed.Record = value; break;
                 case "--replay": parsed.Replay = value; break;
                 default: throw new ArgumentException($"Unknown option {name}.");

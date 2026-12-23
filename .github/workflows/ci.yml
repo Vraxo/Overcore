@@ -42,6 +42,19 @@ jobs:
           # Annotations, so the numbers can be read without the step's log.
           grep -E '^(tick 1800|Replay)' server.log | sort -u | sed 's/^/::notice title=Dedicated server::/'
 
+      # A real server and real clients, talking UDP over loopback for ten seconds.
+      - name: Dedicated server with network clients
+        run: |
+          set -o pipefail
+          dotnet run --no-build --project src/OvercoreServer -- --port 27015 --ticks 1200 > serve.log &
+          server=$!
+          sleep 5
+          dotnet run --no-build --project src/OvercoreServer -- --connect 127.0.0.1:27015 --bots 16 --ticks 600 | tee clients.log
+          wait "$server"
+          cat serve.log
+          grep -h '^clients' clients.log | sed 's/^/::notice title=Network::/'
+          grep -E '^tick 1200' serve.log | sed 's/^/::notice title=Network server::/'
+
       # The tests above have no OpenGL context. These compile custom-shader variants with a real driver (Mesa's
       # software rasterizer, on a virtual X display) and draw with them. A variant is composed at run time, so the
       # shader validation below cannot see it.

@@ -13,10 +13,11 @@ if (args is ["--help"] or ["-h"])
 
 try
 {
-    return Run(ServerArguments.Parse(args));
+    ServerArguments parsed = ServerArguments.Parse(args);
+    return parsed.Connect is null ? Run(parsed) : BotClients.Run(parsed);
 }
 catch (Exception exception) when (exception is ArgumentException or InvalidOperationException
-    or IOException or InvalidDataException)
+    or IOException or InvalidDataException or System.Net.Sockets.SocketException)
 {
     Console.Error.WriteLine(exception.Message);
     return 2;
@@ -60,6 +61,15 @@ static int Run(ServerArguments options)
         bots.Add((id, new ScriptedBot(id)));
     }
 
+    using GameServer? server = options.Port == 0
+        ? null
+        : new GameServer(simulation, new UdpTransport(options.Port),
+            new GameServerOptions { MaxPlayers = options.MaxPlayers });
+    if (server is not null && options.Uncapped)
+    {
+        throw new ArgumentException("--uncapped cannot serve clients, who run in real time.");
+    }
+
     bool stop = false;
     Console.CancelKeyPress += (_, e) =>
     {
@@ -67,7 +77,8 @@ static int Run(ServerArguments options)
         Volatile.Write(ref stop, true);
     };
 
-    Console.WriteLine($"Simulating {options.Scene} at {options.TickRate} Hz with {bots.Count} bot(s). No network transport yet.");
+    Console.WriteLine($"Simulating {options.Scene} at {options.TickRate} Hz with {bots.Count} bot(s). " +
+        (server is null ? "Not listening." : $"Listening on UDP port {options.Port}."));
 
     FixedTickClock clock = new(options.TickRate);
     Stopwatch elapsed = Stopwatch.StartNew();
@@ -98,8 +109,17 @@ static int Run(ServerArguments options)
                 simulation.Submit(id, bot.Next());
             }
 
+            server?.Receive(elapsed.Elapsed.TotalSeconds);
             long started = Stopwatch.GetTimestamp();
-            simulation.Step();
+            if (server is null)
+            {
+                simulation.Step();
+            }
+            else
+            {
+                server.Step();
+            }
+
             double ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
             totalMs += ms;
             worstMs = Math.Max(worstMs, ms);
@@ -115,7 +135,7 @@ static int Run(ServerArguments options)
     return 0;
 
     void Report() => Console.WriteLine(
-        $"tick {simulation.Tick}  players {simulation.PlayerIds.Count}  " +
+        $"tick {simulation.Tick}  players {simulation.PlayerIds.Count}  clients {server?.ClientCount ?? 0}  " +
         $"tick time avg {totalMs / Math.Max(1u, simulation.Tick):F3} ms, worst {worstMs:F3} ms  " +
         $"dropped {clock.DroppedTicks}  state {simulation.HashState():X16}");
 }

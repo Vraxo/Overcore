@@ -27,6 +27,12 @@ public class LootopiaIslandBuilder : Script
 
     public string Playlist { get; set; } = "solo";
 
+    /// <summary>
+    /// The "host:port" of an OvercoreServer to join. Empty uses the OVERCORE_SERVER environment variable, and
+    /// with neither the match is offline.
+    /// </summary>
+    public string GameServerAddress { get; set; } = string.Empty;
+
     /// <summary>Seed for the deterministic tree/rock scatter (same island every run).</summary>
     public int Seed { get; set; } = 4173;
 
@@ -269,6 +275,14 @@ public class LootopiaIslandBuilder : Script
         });
         avatarTemplate.SetActive(false);
         session.RemoteAvatarTemplate = avatarTemplate;
+
+        string address = string.IsNullOrWhiteSpace(GameServerAddress)
+            ? Environment.GetEnvironmentVariable("OVERCORE_SERVER") ?? string.Empty
+            : GameServerAddress;
+        if (!string.IsNullOrWhiteSpace(address))
+        {
+            GameObject.AddComponent(new LootopiaOnline { Address = address.Trim(), AvatarTemplate = avatarTemplate });
+        }
 
         return match;
     }

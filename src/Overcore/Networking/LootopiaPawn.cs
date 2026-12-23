@@ -9,6 +9,7 @@ public class LootopiaPawn : Script, ICommandDriven
 {
     private LootopiaMovementState _state;
     private bool _placed;
+    private float _yaw;
 
     public LootopiaMovementState State => _state;
 
@@ -20,10 +21,16 @@ public class LootopiaPawn : Script, ICommandDriven
             _state = LootopiaMovementState.At(Transform.WorldPosition);
         }
 
+        _yaw = command.Yaw;
         _state = LootopiaMovement.Step(_state, command, deltaTime, LootopiaMovement.Body(GameObject!));
         Transform.WorldPosition = _state.Position;
         Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, command.Yaw + MathF.PI);
     }
+
+    public int WriteState(Span<byte> destination) =>
+        // Before the first tick the object's transform is all there is.
+        LootopiaStateCodec.Write(
+            _placed ? _state : LootopiaMovementState.At(Transform.WorldPosition), _yaw, destination);
 
     public void HashState(ref StateHash hash)
     {

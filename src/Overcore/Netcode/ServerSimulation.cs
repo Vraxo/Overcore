@@ -102,6 +102,11 @@ public sealed class ServerSimulation : IDisposable
 
     public GameObject GetPlayer(int playerId) => _players[playerId].Object;
 
+    public ICommandDriven GetPawn(int playerId) => _players[playerId].Pawn;
+
+    /// <summary>The tick of the newest command simulated for a player, or 0 before the first.</summary>
+    public uint LastCommandTick(int playerId) => _players[playerId].Commands.LastConsumedTick;
+
     public void AddPlayer(int playerId, Vector3 spawn)
     {
         if (_players.ContainsKey(playerId))

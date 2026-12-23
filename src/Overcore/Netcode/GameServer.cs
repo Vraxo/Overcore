@@ -1,0 +1,267 @@
+using Overcore.Core.Logging;
+using System.Buffers.Binary;
+using System.Net;
+using System.Numerics;
+using System.Security.Cryptography;
+
+namespace Overcore.Netcode;
+
+/// <summary>How a <see cref="GameServer"/> admits and updates its clients.</summary>
+public sealed class GameServerOptions
+{
+    /// <summary>Players in the world, scripted ones included, at most <see cref="GameServer.PlayerLimit"/>.</summary>
+    public int MaxPlayers { get; init; } = 16;
+
+    /// <summary>Ticks between snapshots. 2 sends 30 a second at 60 Hz.</summary>
+    public int SnapshotInterval { get; init; } = 2;
+
+    /// <summary>Seconds of silence after which a client is dropped.</summary>
+    public double Timeout { get; init; } = 5;
+
+    /// <summary>Where a joining player appears. By default, spread around the origin.</summary>
+    public Func<int, Vector3> Spawn { get; init; } = DefaultSpawn;
+
+    private static Vector3 DefaultSpawn(int playerId)
+    {
+        // The golden angle keeps successive joiners apart however many there are.
+        float angle = playerId * 2.399963f;
+        return new Vector3(MathF.Sin(angle) * 5f, 0f, MathF.Cos(angle) * 5f);
+    }
+}
+
+/// <summary>
+/// Puts a <see cref="ServerSimulation"/> on the network: admits clients, feeds it their commands and sends them
+/// the state of every player. Call <see cref="Receive"/> and then <see cref="Step"/> once per tick.
+/// </summary>
+public sealed class GameServer : IDisposable
+{
+    /// <summary>The most players whose state fits one snapshot datagram. More needs interest management.</summary>
+    public const int PlayerLimit = 22;
+
+    private sealed class Connection(IPEndPoint address, ulong salt, int playerId, Vector3 spawn)
+    {
+        public IPEndPoint Address { get; } = address;
+        public ulong Salt { get; } = salt;
+        public int PlayerId { get; } = playerId;
+        public Vector3 Spawn { get; } = spawn;
+        public double LastHeard { get; set; }
+    }
+
+    private readonly ServerSimulation _simulation;
+    private readonly IDatagramTransport _transport;
+    private readonly GameServerOptions _options;
+    private readonly Dictionary<IPEndPoint, Connection> _connections = [];
+    private readonly byte[] _secret = RandomNumberGenerator.GetBytes(32);
+    private readonly byte[] _incoming = new byte[NetProtocol.MaxDatagram];
+    private readonly byte[] _outgoing = new byte[NetProtocol.MaxDatagram];
+    private readonly byte[] _players = new byte[NetProtocol.MaxDatagram];
+    private int _nextPlayerId = 1;
+    private bool _disposed;
+
+    /// <param name="simulation">The world. The caller keeps ownership of it.</param>
+    /// <param name="transport">Owned by the server from here on.</param>
+    public GameServer(ServerSimulation simulation, IDatagramTransport transport, GameServerOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(simulation);
+        ArgumentNullException.ThrowIfNull(transport);
+        _options = options ?? new GameServerOptions();
+        ArgumentOutOfRangeException.ThrowIfLessThan(_options.MaxPlayers, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(_options.MaxPlayers, PlayerLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThan(_options.SnapshotInterval, 1);
+        _simulation = simulation;
+        _transport = transport;
+    }
+
+    /// <summary>The number of connected clients.</summary>
+    public int ClientCount => _connections.Count;
+
+    /// <summary>Handles what has arrived and drops clients that have gone quiet.</summary>
+    /// <param name="now">The current time in seconds, on any clock that only moves forward.</param>
+    public void Receive(double now)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // Bounded, so that a flood cannot keep the server from ticking.
+        for (int i = 0; i < 64 * PlayerLimit; i++)
+        {
+            if (!_transport.TryReceive(_incoming, out int length, out IPEndPoint from)) break;
+
+            Handle(from, _incoming.AsSpan(0, length), now);
+        }
+
+        foreach (Connection quiet in _connections.Values.Where(c => now - c.LastHeard > _options.Timeout).ToList())
+        {
+            Drop(quiet, DisconnectReason.TimedOut);
+        }
+    }
+
+    /// <summary>Simulates one tick and, when one is due, sends every client a snapshot.</summary>
+    public void Step()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _simulation.Step();
+        if (_connections.Count > 0 && _simulation.Tick % (uint)_options.SnapshotInterval == 0)
+        {
+            SendSnapshots();
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+
+        foreach (Connection connection in _connections.Values.ToList())
+        {
+            Drop(connection, DisconnectReason.Closed);
+        }
+
+        _disposed = true;
+        _transport.Dispose();
+    }
+
+    private void Handle(IPEndPoint from, ReadOnlySpan<byte> data, double now)
+    {
+        PacketReader reader = new(data);
+        if (!reader.TryReadHeader(out MessageType type, out ulong salt)) return;
+
+        switch (type)
+        {
+            case MessageType.Hello when data.Length >= NetProtocol.HandshakeSize:
+                SendChallenge(from, salt);
+                break;
+
+            case MessageType.Connect when data.Length >= NetProtocol.HandshakeSize:
+                // The cookie proves the sender receives at the address it claims, before anything is kept for it.
+                if (reader.UInt64() == Cookie(from, salt)) Admit(from, salt, now);
+                break;
+
+            case MessageType.Commands:
+                if (Verified(from, salt, ref reader) is not { } connection) return;
+
+                connection.LastHeard = now;
+                int count = Math.Min((int)reader.Byte(), NetProtocol.CommandRedundancy);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!PlayerCommand.TryRead(reader.Bytes(PlayerCommand.Size), out PlayerCommand command)) break;
+
+                    _simulation.Submit(connection.PlayerId, command);
+                }
+
+                break;
+
+            case MessageType.Disconnect:
+                if (Verified(from, salt, ref reader) is { } leaving) Drop(leaving, DisconnectReason.Closed, notify: false);
+                break;
+        }
+    }
+
+    private Connection? Verified(IPEndPoint from, ulong salt, ref PacketReader reader) =>
+        _connections.TryGetValue(from, out Connection? connection) && connection.Salt == salt
+        && reader.UInt64() == Cookie(from, salt)
+            ? connection
+            : null;
+
+    private ulong Cookie(IPEndPoint from, ulong salt)
+    {
+        Span<byte> input = stackalloc byte[16 + 2 + 8];
+        from.Address.TryWriteBytes(input, out int length);
+        BinaryPrimitives.WriteUInt16LittleEndian(input[length..], (ushort)from.Port);
+        BinaryPrimitives.WriteUInt64LittleEndian(input[(length + 2)..], salt);
+        Span<byte> hash = stackalloc byte[32];
+        HMACSHA256.HashData(_secret, input[..(length + 10)], hash);
+        return BinaryPrimitives.ReadUInt64LittleEndian(hash);
+    }
+
+    private void SendChallenge(IPEndPoint to, ulong salt)
+    {
+        PacketWriter writer = new(_outgoing, MessageType.Challenge, salt);
+        writer.UInt64(Cookie(to, salt));
+        _transport.Send(to, writer.Written);
+    }
+
+    private void Admit(IPEndPoint from, ulong salt, double now)
+    {
+        if (_connections.TryGetValue(from, out Connection? existing))
+        {
+            if (existing.Salt == salt)
+            {
+                // The welcome was lost.
+                existing.LastHeard = now;
+                SendWelcome(existing);
+                return;
+            }
+
+            // The same address starting over: the old session is dead.
+            Drop(existing, DisconnectReason.Closed, notify: false);
+        }
+
+        if (_simulation.PlayerIds.Count >= _options.MaxPlayers)
+        {
+            PacketWriter writer = new(_outgoing, MessageType.Reject, salt);
+            writer.Byte((byte)DisconnectReason.ServerFull);
+            _transport.Send(from, writer.Written);
+            return;
+        }
+
+        while (_simulation.PlayerIds.Contains(_nextPlayerId)) _nextPlayerId = (_nextPlayerId % ushort.MaxValue) + 1;
+
+        int playerId = _nextPlayerId;
+        _nextPlayerId = (_nextPlayerId % ushort.MaxValue) + 1;
+        Connection connection = new(from, salt, playerId, _options.Spawn(playerId)) { LastHeard = now };
+        _simulation.AddPlayer(playerId, connection.Spawn);
+        _connections.Add(from, connection);
+        Logger.Info($"[Server] Player {playerId} joined from {from}.");
+        SendWelcome(connection);
+    }
+
+    private void SendWelcome(Connection connection)
+    {
+        PacketWriter writer = new(_outgoing, MessageType.Welcome, connection.Salt);
+        writer.UInt16((ushort)connection.PlayerId);
+        writer.UInt16((ushort)_simulation.TickRate);
+        writer.Vector3(connection.Spawn);
+        _transport.Send(connection.Address, writer.Written);
+    }
+
+    private void Drop(Connection connection, DisconnectReason reason, bool notify = true)
+    {
+        _connections.Remove(connection.Address);
+        _simulation.RemovePlayer(connection.PlayerId);
+        Logger.Info($"[Server] Player {connection.PlayerId} left ({reason}).");
+        if (!notify) return;
+
+        PacketWriter writer = new(_outgoing, MessageType.Disconnect, connection.Salt);
+        writer.Byte((byte)reason);
+        _transport.Send(connection.Address, writer.Written);
+    }
+
+    private void SendSnapshots()
+    {
+        // The players are the same for everyone, so they are encoded once.
+        Span<byte> state = stackalloc byte[ICommandDriven.MaxStateSize];
+        int length = 0;
+        byte count = 0;
+        foreach (int id in _simulation.PlayerIds)
+        {
+            int size = _simulation.GetPawn(id).WriteState(state);
+            // Only scripted players added past MaxPlayers can overflow a datagram.
+            if (count == PlayerLimit) break;
+
+            BinaryPrimitives.WriteUInt16LittleEndian(_players.AsSpan(length), (ushort)id);
+            _players[length + 2] = (byte)size;
+            state[..size].CopyTo(_players.AsSpan(length + 3));
+            length += 3 + size;
+            count++;
+        }
+
+        foreach (Connection connection in _connections.Values)
+        {
+            PacketWriter writer = new(_outgoing, MessageType.Snapshot, connection.Salt);
+            writer.UInt32(_simulation.Tick);
+            writer.UInt32(_simulation.LastCommandTick(connection.PlayerId));
+            writer.Byte(count);
+            writer.Bytes(_players.AsSpan(0, length));
+            _transport.Send(connection.Address, writer.Written);
+        }
+    }
+}

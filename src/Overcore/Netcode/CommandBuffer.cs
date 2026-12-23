@@ -27,6 +27,9 @@ public sealed class CommandBuffer
 
     public int Count => _pending.Count;
 
+    /// <summary>The tick of the newest command consumed, or 0 before the first.</summary>
+    public uint LastConsumedTick => _consumedAny ? _last.Tick : 0;
+
     /// <summary>Commands refused as late or duplicate, or pushed out by newer ones.</summary>
     public long Rejected { get; private set; }
 

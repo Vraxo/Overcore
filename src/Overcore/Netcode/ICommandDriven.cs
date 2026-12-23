@@ -3,6 +3,12 @@ namespace Overcore.Netcode;
 /// <summary>A component a player steers, one <see cref="PlayerCommand"/> per simulation tick.</summary>
 public interface ICommandDriven
 {
+    /// <summary>The most bytes <see cref="WriteState"/> may write.</summary>
+    const int MaxStateSize = 48;
+
+    /// <summary>Writes what a client needs to know of this player and returns the number of bytes.</summary>
+    int WriteState(Span<byte> destination);
+
     /// <summary>Advances by one tick. Must depend only on the component's state, the command and the step.</summary>
     void Simulate(in PlayerCommand command, float deltaTime);
 

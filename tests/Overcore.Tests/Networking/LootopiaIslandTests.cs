@@ -187,6 +187,24 @@ public class LootopiaIslandTests
     }
 
     [Fact]
+    public void Online_StandsAnAvatarForEveryOtherPlayerInASnapshot()
+    {
+        GameObject player = new("Player");
+        LootopiaOnline online = player.AddComponent(new LootopiaOnline());
+        _ = new Scene("Test.scene", [player]);
+        byte[] state = new byte[LootopiaStateCodec.Size];
+        LootopiaStateCodec.Write(LootopiaMovementState.At(new Vector3(3f, 0f, 4f)), 0f, state);
+
+        online.Apply(new Overcore.Netcode.ServerSnapshot(1, 0, [new(1, state), new(2, state)]), ownId: 1);
+
+        online.Others.Keys.Should().Equal(2);
+        online.Others[2].Transform.WorldPosition.Should().Be(new Vector3(3f, 0f, 4f));
+
+        online.Apply(new Overcore.Netcode.ServerSnapshot(2, 0, [new(1, state)]), ownId: 1);
+        online.Others.Should().BeEmpty();
+    }
+
+    [Fact]
     public void Catalog_OffersTheIslandComponents()
     {
         ComponentCatalog.Find("Lootopia Island Builder")!.ComponentType.Should().Be(typeof(LootopiaIslandBuilder));
