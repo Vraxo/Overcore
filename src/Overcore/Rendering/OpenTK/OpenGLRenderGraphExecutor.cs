@@ -235,6 +235,13 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
 
     private static void SetParameters(TextureTarget target)
     {
+        // Multisample textures have no filter/wrap state (the sampling is fixed by the storage);
+        // setting those parameters is an InvalidEnum on strict drivers, Mesa included.
+        if (target == TextureTarget.Texture2DMultisample)
+        {
+            return;
+        }
+
         GL.TexParameter(target, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
         GL.TexParameter(target, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
         GL.TexParameter(target, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
