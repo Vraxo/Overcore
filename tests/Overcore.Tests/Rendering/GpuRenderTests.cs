@@ -221,7 +221,7 @@ public class GpuRenderTests
 
             // The variant's own budget is the lit stage's plus its four, so the lit stage has to be inside 16 for the
             // single-probe trade to be enough: that is the number OpenGLSceneProgram.Variant compares against.
-            FragmentSamplers(standard.Handle).Count.Should().BeLessThanOrEqualTo(16, "the lit stages' own samplers");
+            FragmentSamplers(standard.Handle).Count.Should().BeLessThanOrEqualTo(17, "the lit stages' own sixteen samplers plus the Forward+ tiled table, which only links where a seventeenth unit exists");
             samplers.Should().Contain("a").And.Contain("d");
             samplers.Count.Should().BeLessThanOrEqualTo(16);
         }

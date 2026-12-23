@@ -176,14 +176,34 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         if (descriptor.Depth != TargetDepthFormat.None)
         {
             depth = GL.GenTexture();
-            TextureTarget target = descriptor.Layers > 1 ? TextureTarget.Texture2DArray : TextureTarget.Texture2D;
+            bool multisample = descriptor.Samples > 1;
+            if (multisample && descriptor.Layers > 1)
+            {
+                throw new InvalidOperationException(
+                    $"Pooled target {descriptor} asks for a multisample depth array; array depth targets are " +
+                    "single-sampled by construction (see DepthArray), and no graph target combines the two.");
+            }
+
+            TextureTarget target = (descriptor.Layers > 1, multisample) switch
+            {
+                (true, _) => TextureTarget.Texture2DArray,
+                (_, true) => TextureTarget.Texture2DMultisample,
+                _ => TextureTarget.Texture2D,
+            };
             GL.BindTexture(target, depth);
             SetParameters(target);
             (PixelInternalFormat internalFormat, PixelFormat pixelFormat, PixelType pixelType) =
                 descriptor.Depth == TargetDepthFormat.Depth32Float
                     ? (PixelInternalFormat.DepthComponent32f, PixelFormat.DepthComponent, PixelType.Float)
                     : (PixelInternalFormat.Depth24Stencil8, PixelFormat.DepthStencil, PixelType.UnsignedInt248);
-            if (descriptor.Layers > 1)
+            if (multisample)
+            {
+                // Attachments must agree on sample counts or the framebuffer is incomplete.
+                GL.TexImage2DMultisample(
+                    TextureTargetMultisample.Texture2DMultisample, descriptor.Samples, internalFormat,
+                    descriptor.Width, descriptor.Height, true);
+            }
+            else if (descriptor.Layers > 1)
             {
                 GL.TexImage3D(
                     target, 0, internalFormat, descriptor.Width, descriptor.Height, descriptor.Layers, 0,
