@@ -38,7 +38,7 @@ public class LightmapSourceTests
         string renderer = RendererUnit.Veldrid(root);
         string resources = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "VeldridMeshRendererData.cs"));
         renderer.Should().Contain("LightmapTexture").And.Contain("LightmapSampler").And.Contain("LightmapSettings.x > 0.5")
-            .And.Contain("mixedLightmap && packedIntensity < 0.0");
+            .And.Contain("mixedLightmap && colorIntensity.w < 0.0");
         resources.Should().Contain("new Vector4[24]")
             .And.Contain("ResolveTexture(null, lightmapTextureName, null, TextureColorSpace.Linear, resources)")
             .And.Contain("data[23] = new Vector4(hasLightmap ? 1f : 0f");

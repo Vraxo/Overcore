@@ -162,7 +162,7 @@ public class StreamingCellTests
         Scene scene = StartHost(scenes, managerRoot, focus, nearRoot, farRoot);
 
         SceneStreamingStep.Advance(scene, 0.016f);
-        loader.Started.Should().Equal("Cells/Near.yaml", "one load per frame, nearest first");
+        loader.Started.Should().Equal("Cells/Near.yaml"); // one load per frame, nearest first
         near.State.Should().Be(StreamingCellState.Loading);
         nearImpostor.ActiveSelf.Should().BeTrue("the impostor covers the flight");
         farImpostor.ActiveSelf.Should().BeTrue();
@@ -282,11 +282,11 @@ public class StreamingCellTests
     {
         GameObject focus = FocusAt("Focus", new Vector3(10f, 0f, 0f));
         (GameObject managerRoot, StreamingManager manager) = ManagerFor(focus, loads: 2, unloads: 3);
-        var (cellRoot, cell, _) = CellAt("Cell", new Vector3(100f, 0f, 0f), "Cells/Cell.yaml",
+        var (cellRoot, cell, impostorObject) = CellAt("Cell", new Vector3(100f, 0f, 0f), "Cells/Cell.yaml",
             loadRadius: 64f, unloadRadius: 96f, impostorRadius: 384f);
         cell.RetryDelay = 1.5f;
 
-        string yaml = new SceneSerializer().SerializeSceneToString([focus, managerRoot, cellRoot]);
+        string yaml = new SceneSerializer().SerializeSceneToString([focus, managerRoot, cellRoot, impostorObject]);
 
         var loader = new SceneLoader(null!);
         ComponentDeserializer.RegisterFactories(loader, null!);

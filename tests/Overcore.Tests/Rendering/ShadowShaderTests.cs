@@ -189,11 +189,13 @@ public class ShadowShaderTests
 
         source.Should().Contain("result += PbrLight(uDirLight.color, uDirLight.intensity, norm, viewDir, l,");
         source.Should().Contain("albedo, metallic, roughness) * shadow;");
-        string intensity = shader == "scene.frag" ? "abs(light.intensity)" : "light.intensity";
-        source.Should().Contain($"PbrLight(light.color, {intensity} * falloff, norm, viewDir,");
-        source.Should().Contain($"PbrLight(light.color, {intensity} * falloff * cone, norm, viewDir,");
-        source.Should().Contain("LocalShadowFactor(0, i, FragPos");
-        source.Should().Contain("LocalShadowFactor(1, i, FragPos");
+        // Forward+ locals: one table-driven loop (the fixed per-type arrays and their caps are gone);
+        // point and spot differ only by the cone fold, and either attenuates only its direct term.
+        source.Should().Contain("float intensity = abs(colorIntensity.w) * falloff;");
+        source.Should().Contain("intensity *= cone;");
+        source.Should().Contain("LocalShadowFactor(int(lanes.z + 0.5), int(lanes.y + 0.5), FragPos, norm, positionRange.xyz, positionRange.w,");
+        source.Should().Contain("result += PbrLight(colorIntensity.rgb, intensity, norm, viewDir,");
+        source.Should().Contain("l, albedo, metallic, roughness) * localShadow;");
     }
 
     [Theory]

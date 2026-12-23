@@ -169,8 +169,9 @@ public class RenderListTests
     {
         Material material = White();
         material.AlphaMode = MaterialAlphaMode.Mask;
-        GameObject a = CubeAt("A", Vector3.Zero, Mesh.CreateCube(), material, out _);
-        GameObject b = CubeAt("B", new Vector3(2f, 0f, 0f), Mesh.CreateCube(), material, out _);
+        Mesh cube = Mesh.CreateCube();
+        GameObject a = CubeAt("A", Vector3.Zero, cube, material, out _);
+        GameObject b = CubeAt("B", new Vector3(2f, 0f, 0f), cube, material, out _);
 
         RenderList list = RenderList.BuildOpaqueStatic([a, b], ViewCuller.Everything);
 
