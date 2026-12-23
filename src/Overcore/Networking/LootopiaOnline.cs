@@ -19,7 +19,13 @@ public class LootopiaOnline : Script, IClientOnly
     private sealed record Remote(GameObject Avatar, InterpolationBuffer<Pose> Poses)
     {
         public byte? Shots { get; set; }
+
+        /// <summary>The tick of the last snapshot that told of this player.</summary>
+        public uint LastSeen { get; set; }
     }
+
+    // Half a second. Distant players are not in every snapshot, and snapshots get lost.
+    private const uint ForgetTicks = 30;
 
     private readonly Dictionary<int, Remote> _others = [];
     private readonly CommandClockSync _sync = new();
@@ -85,14 +91,14 @@ public class LootopiaOnline : Script, IClientOnly
     }
 
     /// <summary>
-    /// Takes in a snapshot: corrects our own player, and gives every other one an avatar and a new state to move
-    /// towards. Players no longer in it lose their avatars.
+    /// Takes in a snapshot: corrects our own player, and gives every other one in it an avatar and a new state to
+    /// move towards. Players not heard of for a while, having left or gone far away, lose their avatars.
     /// </summary>
     public void Apply(ServerSnapshot snapshot, int ownId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         _interpolation.Observe(snapshot.Tick);
-        HashSet<int> present = [];
+        ApplyOwn(snapshot);
         foreach (PlayerSnapshot player in snapshot.Players)
         {
             if (!LootopiaStateCodec.TryRead(
@@ -101,19 +107,15 @@ public class LootopiaOnline : Script, IClientOnly
                 continue;
             }
 
-            if (player.Id == ownId)
-            {
-                ApplyOwn(snapshot, state);
-                continue;
-            }
+            if (player.Id == ownId) continue;
 
-            present.Add(player.Id);
             if (!_others.TryGetValue(player.Id, out Remote? other))
             {
                 _others[player.Id] = other = new Remote(CreateAvatar(player.Id), new InterpolationBuffer<Pose>(Lerp));
                 Place(other.Avatar, new Pose(state.Position, yaw));
             }
 
+            other.LastSeen = snapshot.Tick;
             other.Poses.Add(snapshot.Tick, new Pose(state.Position, yaw));
             other.Avatar.SetActive(!state.Dead);
             if (other.Shots is { } before && before != shots)
@@ -126,7 +128,12 @@ public class LootopiaOnline : Script, IClientOnly
             other.Shots = shots;
         }
 
-        foreach (int gone in _others.Keys.Where(id => !present.Contains(id)).ToList())
+        Forget(other => snapshot.Tick > other.LastSeen + ForgetTicks);
+    }
+
+    private void Forget(Func<Remote, bool> which)
+    {
+        foreach (int gone in _others.Where(pair => which(pair.Value)).Select(pair => pair.Key).ToList())
         {
             GameObject.Destroy(_others[gone].Avatar);
             _others.Remove(gone);
@@ -143,9 +150,10 @@ public class LootopiaOnline : Script, IClientOnly
         }
     }
 
-    private void ApplyOwn(ServerSnapshot snapshot, LootopiaMovementState state)
+    private void ApplyOwn(ServerSnapshot snapshot)
     {
-        if (!LootopiaStateCodec.TryReadOwner(snapshot.OwnState.Span, ref state.Arsenal, out LootopiaVitals vitals))
+        if (!LootopiaStateCodec.TryReadOwner(
+            snapshot.OwnState.Span, out LootopiaMovementState state, out LootopiaVitals vitals))
         {
             return;
         }
@@ -225,6 +233,6 @@ public class LootopiaOnline : Script, IClientOnly
         Logger.Warning($"[Online] Disconnected from {Address}: {reason}.");
         _controller!.TickScale = 1f;
         SetServerOwned(false);
-        Apply(new ServerSnapshot(0, 0, 0, []), 0);
+        Forget(_ => true);
     }
 }

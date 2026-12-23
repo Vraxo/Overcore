@@ -191,7 +191,11 @@ public class LootopiaIslandTests
         online.Others.Keys.Should().Equal(2);
         online.Others[2].Transform.WorldPosition.Should().Be(new Vector3(3f, 0f, 4f));
 
-        online.Apply(new Overcore.Netcode.ServerSnapshot(2, 0, 0, [new(1, state)]), ownId: 1);
+        // Missing from one snapshot is not gone: distant players are not in every one.
+        online.Apply(new Overcore.Netcode.ServerSnapshot(3, 0, 0, [new(1, state)]), ownId: 1);
+        online.Others.Should().ContainKey(2);
+
+        online.Apply(new Overcore.Netcode.ServerSnapshot(100, 0, 0, [new(1, state)]), ownId: 1);
         online.Others.Should().BeEmpty();
     }
 

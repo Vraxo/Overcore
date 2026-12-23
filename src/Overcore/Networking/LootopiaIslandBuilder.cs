@@ -87,7 +87,10 @@ public class LootopiaIslandBuilder : Script
 
         // The walkable top of the island disc, as a box: flat, and past the movement bound on every side.
         Child("GroundCollider", island).AddComponent(
-            new BoxCollider { Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f) });
+            new BoxCollider
+            {
+                Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f), IsStationary = true,
+            });
 
         Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f,
             Solid(new Vector3(0.93f, 0.96f, 0.99f)));
@@ -115,7 +118,7 @@ public class LootopiaIslandBuilder : Script
             GameObject trunkObject = MeshActor(
                 tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
             // Only the trunk is solid; the canopy hangs low enough that colliding with it would snag heads.
-            trunkObject.AddComponent(new CapsuleCollider { Radius = 0.18f, Height = 2f });
+            trunkObject.AddComponent(new CapsuleCollider { Radius = 0.18f, Height = 2f, IsStationary = true });
             if (random.NextDouble() < 0.35)
             {
                 MeshActor(tree, "Canopy", Mesh.CreateCone(1.2f, 2.6f, radialSegments: 10), leafDark, new Vector3(0f, 2.6f, 0f));
@@ -405,7 +408,10 @@ public class LootopiaIslandBuilder : Script
     }
 
     private static void AddMeshCollider(GameObject solid) =>
-        solid.AddComponent(new MeshCollider { SharedMesh = solid.GetComponent<MeshRenderer>()!.Mesh, Convex = true });
+        solid.AddComponent(new MeshCollider
+        {
+            SharedMesh = solid.GetComponent<MeshRenderer>()!.Mesh, Convex = true, IsStationary = true,
+        });
 
     private static bool NearMountain(Vector3 spot) =>
         Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(36f, 0f, -32f)) < 15f

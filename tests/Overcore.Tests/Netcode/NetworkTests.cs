@@ -20,7 +20,7 @@ public sealed class NetworkTests : IDisposable
     private ServerSimulation? _simulation;
     private GameServer? _server;
 
-    private GameServer Server(int maxPlayers = 16)
+    private GameServer Server(int maxPlayers = 16, Func<int, Vector3>? spawn = null)
     {
         _simulation = new ServerSimulation(new ServerSimulationOptions
         {
@@ -33,7 +33,9 @@ public sealed class NetworkTests : IDisposable
             },
         });
         return _server = new GameServer(
-            _simulation, _network.Open(ServerAddress.Port), new GameServerOptions { MaxPlayers = maxPlayers });
+            _simulation, _network.Open(ServerAddress.Port), spawn is null
+                ? new GameServerOptions { MaxPlayers = maxPlayers }
+                : new GameServerOptions { MaxPlayers = maxPlayers, Spawn = spawn });
     }
 
     private GameClient Client()
@@ -113,6 +115,52 @@ public sealed class NetworkTests : IDisposable
     }
 
     [Fact]
+    public void Snapshots_LeaveOutTheFarAndSendTheMiddleDistanceLessOften()
+    {
+        // Player 1 stands at the origin, 2 beside it, 3 in the middle distance and 4 out of range.
+        float[] distances = [0f, 5f, 60f, 120f];
+        Server(spawn: id => new Vector3(distances[id - 1], 0f, 0f));
+        GameClient viewer = Client();
+        Run(10);
+        for (int i = 0; i < 3; i++)
+        {
+            Client();
+            Run(10);
+        }
+
+        Dictionary<int, int> seen = [];
+        viewer.SnapshotReceived += snapshot =>
+        {
+            foreach (PlayerSnapshot player in snapshot.Players)
+            {
+                seen[player.Id] = seen.GetValueOrDefault(player.Id) + 1;
+            }
+        };
+        Run(120);
+
+        seen[1].Should().Be(60);
+        seen[2].Should().Be(60);
+        seen[3].Should().Be(30);
+        seen.Should().NotContainKey(4);
+    }
+
+    [Fact]
+    public void Snapshots_OfACrowdKeepToOneDatagramAndKeepTheNearest()
+    {
+        // A hundred players in a line, the first of them watching.
+        Server(maxPlayers: 100, spawn: id => new Vector3(id * 0.3f, 0f, 0f));
+        GameClient viewer = Client();
+        Run(10);
+        for (int id = 2; id <= 100; id++) _simulation!.AddPlayer(id, new Vector3(id * 0.3f, 0f, 0f));
+
+        Run(4);
+
+        List<int> ids = [.. viewer.Snapshot!.Players.Select(p => p.Id)];
+        ids.Count.Should().BeInRange(60, 80);
+        ids.Should().Equal(Enumerable.Range(1, ids.Count));
+    }
+
+    [Fact]
     public void Server_RemovesPlayersWhoLeaveOrGoSilent()
     {
         Server();
@@ -177,7 +225,7 @@ public sealed class NetworkTests : IDisposable
             // Half carry a valid protocol id and a known message type, to get past the first check.
             if (i % 2 == 0 && noise.Length >= 5)
             {
-                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3343564F);
+                BinaryPrimitives.WriteUInt32LittleEndian(noise, 0x3443564F);
                 noise[4] = (byte)random.Next(1, 9);
             }
 

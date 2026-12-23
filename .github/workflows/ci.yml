@@ -53,14 +53,14 @@ jobs:
       - name: Dedicated server with network clients
         run: |
           set -o pipefail
-          dotnet run --no-build --project src/OvercoreServer -- --port 27015 --ticks 1200 --lag 150 --loss 2 > serve.log &
+          dotnet run --no-build --project src/OvercoreServer -- --port 27015 --max-players 100 --ticks 1500 --lag 150 --loss 2 > serve.log &
           server=$!
           sleep 5
-          dotnet run --no-build --project src/OvercoreServer -- --connect 127.0.0.1:27015 --bots 16 --ticks 600 | tee clients.log
+          dotnet run --no-build --project src/OvercoreServer -- --connect 127.0.0.1:27015 --bots 100 --ticks 900 | tee clients.log
           wait "$server"
           cat serve.log
           grep -h '^clients' clients.log | sed 's/^/::notice title=Network::/'
-          grep -E '^tick 1200' serve.log | sed 's/^/::notice title=Network server::/'
+          grep -E '^tick 1500' serve.log | sed 's/^/::notice title=Network server::/'
 
       # The tests above have no OpenGL context. These compile custom-shader variants with a real driver (Mesa's
       # software rasterizer, on a virtual X display) and draw with them. A variant is composed at run time, so the

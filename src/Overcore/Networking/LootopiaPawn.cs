@@ -100,7 +100,7 @@ public class LootopiaPawn : Script, ICommandDriven
             LastCommand.Pitch, _shots);
 
     public int WriteOwnerState(Span<byte> destination) => LootopiaStateCodec.WriteOwner(
-        _placed ? _state.Arsenal : LootopiaArsenal.Full, _vitals, destination);
+        _placed ? _state : LootopiaMovementState.At(Transform.WorldPosition), _vitals, destination);
 
     public void HashState(ref StateHash hash)
     {

@@ -13,7 +13,7 @@ internal sealed class ServerArguments
           --tick-rate <hz>   Simulation rate (default: 60)
           --bots <n>         Players driven by scripted commands, to load the server (default: 0)
           --port <n>         Listen for clients on this UDP port
-          --max-players <n>  Players the world holds, bots included (default: 16, at most 22)
+          --max-players <n>  Players the world holds, bots included (default: 16, at most 100)
           --lag <ms>         Add this round trip to every client's connection, for testing
           --loss <percent>   Drop this share of datagrams each way, for testing
           --connect <h:p>    Join a server with --bots scripted clients instead of serving

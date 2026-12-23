@@ -16,11 +16,13 @@ public enum GameClientState
 /// <param name="State">What the player's <see cref="ICommandDriven.WriteState"/> wrote.</param>
 public readonly record struct PlayerSnapshot(int Id, ReadOnlyMemory<byte> State);
 
-/// <summary>The players as the server had them after one tick.</summary>
+/// <summary>What one client is told of the players after a tick.</summary>
 /// <param name="Tick">The server's tick.</param>
 /// <param name="LastCommandTick">The newest of this client's commands the server had simulated by then.</param>
 /// <param name="Buffered">How many more of this client's commands the server had waiting.</param>
-/// <param name="Players">Every player, this client's included.</param>
+/// <param name="Players">
+/// This client's player and those near it. Others farther off are not in every snapshot.
+/// </param>
 public sealed record ServerSnapshot(
     uint Tick, uint LastCommandTick, int Buffered, IReadOnlyList<PlayerSnapshot> Players)
 {

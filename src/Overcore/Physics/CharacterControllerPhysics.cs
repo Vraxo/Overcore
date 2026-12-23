@@ -19,9 +19,11 @@ internal static class CharacterControllerPhysics
 
         foreach (Collider collider in world.Colliders)
         {
-            if (collider.IsDestroyed || !collider.IsActive) continue;
+            // A controller that blocks nobody is no obstacle, and there may be a hundred of them.
+            if (collider is CharacterController { DetectCollisions: false }
+                || collider.IsDestroyed || !collider.IsActive) continue;
 
-            var bounds = collider.Bounds;
+            var bounds = collider.QueryBounds;
             if (BoundsOverlap(min, max, bounds.Min, bounds.Max)) results.Add(collider);
         }
     }

@@ -15,6 +15,12 @@ public sealed class GameServerOptions
     /// <summary>Ticks between snapshots. 2 sends 30 a second at 60 Hz.</summary>
     public int SnapshotInterval { get; init; } = 2;
 
+    /// <summary>Players farther from a client's than this are left out of its snapshots.</summary>
+    public float InterestRadius { get; init; } = 90f;
+
+    /// <summary>Players farther than this, but of interest, are sent in every other snapshot.</summary>
+    public float NearRadius { get; init; } = 40f;
+
     /// <summary>Seconds of silence after which a client is dropped.</summary>
     public double Timeout { get; init; } = 5;
 
@@ -30,13 +36,13 @@ public sealed class GameServerOptions
 }
 
 /// <summary>
-/// Puts a <see cref="ServerSimulation"/> on the network: admits clients, feeds it their commands and sends them
-/// the state of every player. Call <see cref="Receive"/> and then <see cref="Step"/> once per tick.
+/// Puts a <see cref="ServerSimulation"/> on the network: admits clients, feeds it their commands and sends each
+/// the state of the players near their own. Call <see cref="Receive"/> and then <see cref="Step"/> once per tick.
 /// </summary>
 public sealed class GameServer : IDisposable
 {
-    /// <summary>The most players whose state fits one snapshot datagram. More needs interest management.</summary>
-    public const int PlayerLimit = 22;
+    /// <summary>The most players a server holds.</summary>
+    public const int PlayerLimit = 100;
 
     private sealed class Connection(IPEndPoint address, ulong salt, int playerId, Vector3 spawn)
     {
@@ -54,7 +60,10 @@ public sealed class GameServer : IDisposable
     private readonly byte[] _secret = RandomNumberGenerator.GetBytes(32);
     private readonly byte[] _incoming = new byte[NetProtocol.MaxDatagram];
     private readonly byte[] _outgoing = new byte[NetProtocol.MaxDatagram];
-    private readonly byte[] _players = new byte[NetProtocol.MaxDatagram];
+    // Every player's entry, encoded once a snapshot and copied to whoever should have it.
+    private readonly List<(int Id, Vector3 Position, int Start, int Length)> _entries = [];
+    private readonly List<(float Distance, int Entry)> _chosen = [];
+    private byte[] _players = new byte[PlayerLimit * (3 + ICommandDriven.MaxStateSize)];
     private int _nextPlayerId = 1;
     private bool _disposed;
 
@@ -74,6 +83,11 @@ public sealed class GameServer : IDisposable
 
     /// <summary>The number of connected clients.</summary>
     public int ClientCount => _connections.Count;
+
+    public long SnapshotsSent { get; private set; }
+
+    /// <summary>The bytes in all those snapshots.</summary>
+    public long SnapshotBytesSent { get; private set; }
 
     /// <summary>Handles what has arrived and drops clients that have gone quiet.</summary>
     /// <param name="now">The current time in seconds, on any clock that only moves forward.</param>
@@ -237,35 +251,79 @@ public sealed class GameServer : IDisposable
 
     private void SendSnapshots()
     {
-        // The players are the same for everyone, so they are encoded once.
         Span<byte> state = stackalloc byte[ICommandDriven.MaxStateSize];
+        _entries.Clear();
         int length = 0;
-        byte count = 0;
         foreach (int id in _simulation.PlayerIds)
         {
-            int size = _simulation.GetPawn(id).WriteState(state);
-            // Only scripted players added past MaxPlayers can overflow a datagram.
-            if (count == PlayerLimit) break;
+            // Scripted players may be added past the limit.
+            if (length + 3 + state.Length > _players.Length) Array.Resize(ref _players, _players.Length * 2);
 
+            int size = _simulation.GetPawn(id).WriteState(state);
             BinaryPrimitives.WriteUInt16LittleEndian(_players.AsSpan(length), (ushort)id);
             _players[length + 2] = (byte)size;
             state[..size].CopyTo(_players.AsSpan(length + 3));
+            _entries.Add((id, _simulation.GetPlayer(id).Transform.WorldPosition, length, 3 + size));
             length += 3 + size;
-            count++;
         }
 
         foreach (Connection connection in _connections.Values)
         {
-            PacketWriter writer = new(_outgoing, MessageType.Snapshot, connection.Salt);
-            writer.UInt32(_simulation.Tick);
-            writer.UInt32(_simulation.LastCommandTick(connection.PlayerId));
-            writer.Byte((byte)Math.Min(_simulation.BufferedCommands(connection.PlayerId), byte.MaxValue));
-            writer.Byte(count);
-            writer.Bytes(_players.AsSpan(0, length));
-            int own = _simulation.GetPawn(connection.PlayerId).WriteOwnerState(state);
-            writer.Byte((byte)own);
-            writer.Bytes(state[..own]);
-            _transport.Send(connection.Address, writer.Written);
+            SendSnapshot(connection);
         }
+    }
+
+    private void SendSnapshot(Connection connection)
+    {
+        Choose(connection.PlayerId);
+        Span<byte> own = stackalloc byte[ICommandDriven.MaxStateSize];
+        own = own[.._simulation.GetPawn(connection.PlayerId).WriteOwnerState(own)];
+
+        PacketWriter writer = new(_outgoing, MessageType.Snapshot, connection.Salt);
+        writer.UInt32(_simulation.Tick);
+        writer.UInt32(_simulation.LastCommandTick(connection.PlayerId));
+        writer.Byte((byte)Math.Min(_simulation.BufferedCommands(connection.PlayerId), byte.MaxValue));
+
+        // Nearest first, so that when a crowd does not fit it is the farthest who are left out.
+        int room = NetProtocol.MaxDatagram - writer.Written.Length - 2 - own.Length;
+        int count = 0;
+        while (count < Math.Min(_chosen.Count, byte.MaxValue) && _entries[_chosen[count].Entry].Length <= room)
+        {
+            room -= _entries[_chosen[count].Entry].Length;
+            count++;
+        }
+
+        writer.Byte((byte)count);
+        for (int i = 0; i < count; i++)
+        {
+            (_, _, int start, int size) = _entries[_chosen[i].Entry];
+            writer.Bytes(_players.AsSpan(start, size));
+        }
+
+        writer.Byte((byte)own.Length);
+        writer.Bytes(own);
+        _transport.Send(connection.Address, writer.Written);
+        SnapshotsSent++;
+        SnapshotBytesSent += writer.Written.Length;
+    }
+
+    // Which players go into this client's snapshot: its own, those near, and in turn those farther off.
+    private void Choose(int playerId)
+    {
+        _chosen.Clear();
+        Vector3 centre = _simulation.GetPlayer(playerId).Transform.WorldPosition;
+        uint turn = _simulation.Tick / (uint)_options.SnapshotInterval;
+        for (int i = 0; i < _entries.Count; i++)
+        {
+            (int id, Vector3 position, _, _) = _entries[i];
+            float distance = id == playerId ? -1f : Vector3.Distance(centre, position);
+            if (distance > _options.InterestRadius) continue;
+            // Alternate by player, so that half of the distant ones travel in each snapshot.
+            if (distance > _options.NearRadius && (turn + (uint)id) % 2 != 0) continue;
+
+            _chosen.Add((distance, i));
+        }
+
+        _chosen.Sort();
     }
 }

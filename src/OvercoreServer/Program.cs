@@ -138,7 +138,10 @@ static int Run(ServerArguments options)
     void Report() => Console.WriteLine(
         $"tick {simulation.Tick}  players {simulation.PlayerIds.Count}  clients {server?.ClientCount ?? 0}  " +
         $"tick time avg {totalMs / Math.Max(1u, simulation.Tick):F3} ms, worst {worstMs:F3} ms  " +
-        $"dropped {clock.DroppedTicks}  state {simulation.HashState():X16}");
+        $"dropped {clock.DroppedTicks}  state {simulation.HashState():X16}" +
+        (server is { SnapshotsSent: > 0 }
+            ? $"  snapshot avg {server.SnapshotBytesSent / server.SnapshotsSent} bytes"
+            : string.Empty));
 }
 
 static IDatagramTransport Transport(ServerArguments options)

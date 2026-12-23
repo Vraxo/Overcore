@@ -63,9 +63,8 @@ public sealed class PredictionTests : IDisposable
     private void Correct(ServerSnapshot snapshot)
     {
         _sync.Observe(snapshot.Buffered);
-        PlayerSnapshot own = snapshot.Players.Single(p => p.Id == _client.PlayerId);
-        LootopiaStateCodec.TryRead(own.State.Span, out LootopiaMovementState server, out _).Should().BeTrue();
-        LootopiaStateCodec.TryReadOwner(snapshot.OwnState.Span, ref server.Arsenal, out _).Should().BeTrue();
+        LootopiaStateCodec.TryReadOwner(snapshot.OwnState.Span, out LootopiaMovementState server, out _)
+            .Should().BeTrue();
         _prediction.Reconcile(snapshot.LastCommandTick, server, ref _state, Step);
     }
 
@@ -110,8 +109,8 @@ public sealed class PredictionTests : IDisposable
         Run(120, Still);
         ICommandDriven pawn = _simulation.GetPawn(_client.PlayerId);
         Span<byte> bytes = stackalloc byte[ICommandDriven.MaxStateSize];
-        pawn.WriteState(bytes);
-        LootopiaStateCodec.TryRead(bytes, out LootopiaMovementState server, out _).Should().BeTrue();
+        pawn.WriteOwnerState(bytes);
+        LootopiaStateCodec.TryReadOwner(bytes, out LootopiaMovementState server, out _).Should().BeTrue();
         return Vector3.Distance(server.Position, _state.Position);
     }
 
@@ -177,8 +176,8 @@ public sealed class PredictionTests : IDisposable
 
         ICommandDriven pawn = _simulation.GetPawn(_client.PlayerId);
         Span<byte> bytes = stackalloc byte[ICommandDriven.MaxStateSize];
-        pawn.WriteState(bytes);
-        LootopiaStateCodec.TryRead(bytes, out LootopiaMovementState server, out _).Should().BeTrue();
+        pawn.WriteOwnerState(bytes);
+        LootopiaStateCodec.TryReadOwner(bytes, out LootopiaMovementState server, out _).Should().BeTrue();
 
         // The cheat only ever gets as far ahead as the commands still in flight.
         Vector3.Distance(server.Position, _state.Position).Should().BeLessThan(5f);

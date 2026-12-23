@@ -15,6 +15,8 @@ public sealed class UdpTransport : IDatagramTransport
         {
             _socket.Bind(new IPEndPoint(IPAddress.Any, port));
             _socket.Blocking = false;
+            // Room for a tick's worth of datagrams from a hundred clients, and a few late ticks besides.
+            _socket.ReceiveBufferSize = 1 << 20;
         }
         catch
         {
