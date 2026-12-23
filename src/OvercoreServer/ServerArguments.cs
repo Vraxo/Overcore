@@ -14,6 +14,8 @@ internal sealed class ServerArguments
           --bots <n>         Players driven by scripted commands, to load the server (default: 0)
           --port <n>         Listen for clients on this UDP port
           --max-players <n>  Players the world holds, bots included (default: 16, at most 22)
+          --lag <ms>         Add this round trip to every client's connection, for testing
+          --loss <percent>   Drop this share of datagrams each way, for testing
           --connect <h:p>    Join a server with --bots scripted clients instead of serving
           --ticks <n>        Stop after n ticks (default: run until Ctrl+C)
           --uncapped         Run ticks back to back instead of in real time
@@ -35,6 +37,10 @@ internal sealed class ServerArguments
     public int MaxPlayers { get; private set; } = 16;
 
     public string? Connect { get; private set; }
+
+    public int LagMs { get; private set; }
+
+    public int LossPercent { get; private set; }
 
     public uint Ticks { get; private set; }
 
@@ -70,6 +76,8 @@ internal sealed class ServerArguments
                 case "--max-players":
                     parsed.MaxPlayers = (int)Number(name, value, 1, GameServer.PlayerLimit);
                     break;
+                case "--lag": parsed.LagMs = (int)Number(name, value, 0, 2000); break;
+                case "--loss": parsed.LossPercent = (int)Number(name, value, 0, 90); break;
                 case "--connect": parsed.Connect = value; break;
                 case "--record": parsed.Record = value; break;
                 case "--replay": parsed.Replay = value; break;

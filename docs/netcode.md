@@ -1,9 +1,8 @@
 # Netcode: a server-authoritative simulation
 
-> **Status: steps 1 to 4 of 7 are in.** Clients join a dedicated server over UDP, send it their commands and see each
-> other. **Not yet playable competitively**: nothing corrects a client's own position, other players move in
-> snapshot-sized steps, and shooting is not on the server. The old WebSocket client (`docs/networking.md`) is still
-> there for Lootopia's Node server.
+> **Status: steps 1 to 5 of 7 are in.** Clients join a dedicated server over UDP, move without waiting for it, take
+> its corrections and see each other move smoothly. **Shooting is not on the server yet.** The old WebSocket client
+> (`docs/networking.md`) is still there for Lootopia's Node server.
 
 ## Goal
 
@@ -20,8 +19,8 @@ movement responds instantly, shots land where aimed, walls block them, and a spe
 | 2 | Fixed simulation tick, input as commands, shared movement, record/replay | in |
 | 3 | World collision for Lootopia; both sides move with `CharacterController` | in |
 | 4 | UDP transport, join/leave, spawning, state snapshots | in |
-| 5 | Client prediction and reconciliation; interpolation of other players | next |
-| 6 | Lag-compensated shooting against rewound hitboxes | |
+| 5 | Client prediction and reconciliation; interpolation of other players | in |
+| 6 | Lag-compensated shooting against rewound hitboxes | next |
 | 7 | Interest management (send each client only what is near), for 100 players | |
 
 ## What is in
@@ -52,7 +51,7 @@ client                                  server
   Connect (cookie)            ──>
                               <──       Welcome (player id, tick rate, spawn)
   Commands (last 8), 60 Hz    ──>
-                              <──       Snapshot (tick, your last command, every player), 30 Hz
+                              <──       Snapshot (tick, your last command, how many wait, every player), 30 Hz
   Disconnect                  <─>
 ```
 
@@ -68,10 +67,24 @@ can forge it.
 | `UdpTransport`, `SimulatedNetwork` | A real socket, and an in-process network with chosen delay and loss. |
 | `LootopiaOnline` | Joins from the game and shows the other players. |
 
+## Hiding the lag
+
+- **Prediction.** The client simulates each command as it makes it, with the same `LootopiaMovement` and the same
+  colliders as the server (`LootopiaPrediction`).
+- **Reconciliation.** A snapshot names the last command the server simulated. If the client's state after that
+  command differs, it takes the server's and replays the newer ones. Corrections under 3 m are blended in.
+- **Interpolation.** Other players are drawn 100 ms behind the newest snapshot, between two known states.
+- **Clock sync.** The client runs its tick clock up to 5% fast or slow to keep about two commands waiting on the
+  server (`CommandClockSync`).
+
+Tests run a client at a 150 ms round trip with 2% loss: over 15 seconds of running, jumping and colliding it is
+corrected fewer than 10 times and ends within 3 cm of the server. A client moving 50% too fast is pulled back.
+
 ## Running it
 
 ```bash
 dotnet run --project src/OvercoreServer -- --port 7777
+dotnet run --project src/OvercoreServer -- --port 7777 --lag 150 --loss 2       # as a distant player would see it
 dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients
 dotnet run --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record run.ovcl
 dotnet run --project src/OvercoreServer -- --replay run.ovcl
@@ -82,11 +95,8 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 
 ## Limits
 
-- **No correction.** The local player is predicted and never reconciled, so it can drift from the server's copy
-  (after heavy loss or a stall) and stay drifted.
-- **No interpolation.** Other players jump from snapshot to snapshot, unanimated.
-- **No clock sync.** A client running slightly fast fills the server's command buffer, adding up to 16 ticks
-  (267 ms) of lag.
+- **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
+- **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 22 players**, all sent to everyone in one datagram. IPv4 only.
 - **Movement cost.** In CI, 16 bots average about 3 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
   16 players and too slow for 100, which would need a real broadphase for character queries.

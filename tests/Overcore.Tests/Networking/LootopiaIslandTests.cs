@@ -205,6 +205,26 @@ public class LootopiaIslandTests
     }
 
     [Fact]
+    public void Controller_GlidesToWhereTheServerSaysItIs()
+    {
+        GameObject player = new("Player");
+        LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
+        LootopiaPlayerController controller = player.AddComponent(new LootopiaPlayerController());
+        _ = new Scene("Test.scene", [player]);
+        builder.Start();
+        controller.Update(1f / 60f);
+        Vector3 drawn = player.Transform.WorldPosition;
+
+        controller.Reconcile(1, LootopiaMovementState.At(drawn + Vector3.UnitX));
+
+        // Not at once, which would be a visible jump.
+        controller.Corrections.Should().Be(1);
+        player.Transform.WorldPosition.Should().Be(drawn);
+        for (int frame = 0; frame < 60; frame++) controller.Update(1f / 60f);
+        Vector3.Distance(player.Transform.WorldPosition, drawn + Vector3.UnitX).Should().BeLessThan(0.01f);
+    }
+
+    [Fact]
     public void Catalog_OffersTheIslandComponents()
     {
         ComponentCatalog.Find("Lootopia Island Builder")!.ComponentType.Should().Be(typeof(LootopiaIslandBuilder));

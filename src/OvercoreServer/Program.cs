@@ -63,7 +63,7 @@ static int Run(ServerArguments options)
 
     using GameServer? server = options.Port == 0
         ? null
-        : new GameServer(simulation, new UdpTransport(options.Port),
+        : new GameServer(simulation, Transport(options),
             new GameServerOptions { MaxPlayers = options.MaxPlayers });
     if (server is not null && options.Uncapped)
     {
@@ -138,4 +138,12 @@ static int Run(ServerArguments options)
         $"tick {simulation.Tick}  players {simulation.PlayerIds.Count}  clients {server?.ClientCount ?? 0}  " +
         $"tick time avg {totalMs / Math.Max(1u, simulation.Tick):F3} ms, worst {worstMs:F3} ms  " +
         $"dropped {clock.DroppedTicks}  state {simulation.HashState():X16}");
+}
+
+static IDatagramTransport Transport(ServerArguments options)
+{
+    UdpTransport socket = new(options.Port);
+    return options.LagMs == 0 && options.LossPercent == 0
+        ? socket
+        : new LaggedTransport(socket, TimeSpan.FromMilliseconds(options.LagMs), options.LossPercent / 100.0);
 }
