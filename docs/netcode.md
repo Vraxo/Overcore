@@ -53,6 +53,9 @@ dotnet run --project src/OvercoreServer -- --replay run.ovcl
 ## Limits
 
 - **No transport**, so no real clients can join.
+- **Movement cost.** In CI, 16 bots average about 3 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
+  16 players and too slow for 100, which would need a real broadphase for character queries.
+- **The third-person camera does not collide**, so it can clip into mountains and rocks.
 - **Collision is for movement only.** Shots still pass through the world. Tree canopies are not solid, and players
   walk through each other.
 - **No match rules on the server.** Fire, reload, weapon and use buttons are recorded but not acted on: health,
