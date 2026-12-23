@@ -91,6 +91,16 @@ public class Camera : Component
     /// <summary>The vertical field of view in radians, which is the unit a projection matrix takes.</summary>
     public float FieldOfViewRadians => _fieldOfView * (MathF.PI / 180f);
 
+    /// <summary>
+    /// The render texture this camera renders into instead of the window or editor viewport
+    /// (docs/render-pipeline.md §4.6, increment 6). When set on any camera other than the main one, the
+    /// renderer draws this camera into the texture before the main camera's frame; the main camera itself
+    /// always renders to its usual target (its <see cref="TargetTexture"/> is ignored). Null is the
+    /// default and changes nothing. Camera stacking (a target-bound camera composited over another) is
+    /// not built.
+    /// </summary>
+    public RenderTexture? TargetTexture { get; set; }
+
     // ---------------------------------------------------------------- culling
 
     private LayerMask _cullingMask = LayerMask.Everything;

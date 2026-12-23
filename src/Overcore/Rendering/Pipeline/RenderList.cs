@@ -129,6 +129,40 @@ public sealed class RenderRun
 }
 
 /// <summary>
+/// One script-submitted instance (<see cref="Overcore.Core.Graphics.DrawMeshInstanced"/>, §8 increment 6):
+/// a mesh, the material to draw it with, and where it sits — no scene object owns it.
+/// </summary>
+/// <param name="Mesh">The mesh to draw (its first submesh's index range; see <see cref="ScriptRun"/>).</param>
+/// <param name="Material">The opaque material every submesh-0 instance draws with.</param>
+/// <param name="Model">The instance's world matrix.</param>
+/// <param name="Tint">The instance tint/state lane; white unless the caller supplied colours.</param>
+public readonly record struct ScriptInstance(Mesh Mesh, Material Material, Matrix4x4 Model, Vector4 Tint);
+
+/// <summary>
+/// Script instances sharing one instanced draw: same mesh and material, submitted in call order.
+/// Always drawn instanced (that is the API's whole point — the §8 grass-tufts gate), submesh 0 only:
+/// a multi-submesh mesh that needs per-submesh materials belongs on a scene object, not in a script call.
+/// </summary>
+public sealed class ScriptRun
+{
+    internal ScriptRun(Mesh mesh, Material material)
+    {
+        Mesh = mesh;
+        Material = material;
+        Instances = [];
+    }
+
+    /// <summary>The mesh every instance draws.</summary>
+    public Mesh Mesh { get; }
+
+    /// <summary>The material every instance draws with.</summary>
+    public Material Material { get; }
+
+    /// <summary>The instances, in submission order (no depth sort: the caller owns placement).</summary>
+    public List<ScriptInstance> Instances { get; }
+}
+
+/// <summary>
 /// One frame's opaque static submission, decided once for both backends: which submeshes of which objects are
 /// drawn, grouped so repeated draws share one call, sorted front-to-back within a group.
 /// </summary>
@@ -155,6 +189,7 @@ public sealed class RenderRun
 public sealed class RenderList
 {
     private readonly List<RenderRun> _runs = [];
+    private readonly List<ScriptRun> _scriptRuns = [];
 
     private RenderList()
     {
@@ -172,11 +207,12 @@ public sealed class RenderList
     /// <summary>Instances submitted one draw at a time (single-instance runs and ineligible runs).</summary>
     public int IndividualInstanceCount { get; private set; }
 
-    /// <summary>Draw calls the opaque static pass will issue: one per run, instanced or not.</summary>
-    public int DrawCallCount => _runs.Count;
+    /// <summary>Draw calls the opaque static pass will issue: one per run, instanced or not, script runs
+    /// (§8 increment 6) included.</summary>
+    public int DrawCallCount => _runs.Count + _scriptRuns.Count;
 
     /// <summary>Draw calls saved against drawing every instance separately — <see cref="DrawCallCount"/> against <see cref="TotalInstances"/>.</summary>
-    public int DrawCallsSaved => TotalInstances - _runs.Count;
+    public int DrawCallsSaved => TotalInstances - DrawCallCount;
 
     /// <summary>
     /// Builds the opaque static list for one frame: objects the colour pass draws statically, per visible
@@ -186,7 +222,12 @@ public sealed class RenderList
     /// </summary>
     /// <param name="objects">The frame's objects, in scene order. Materialised by the caller, as both renderers already do.</param>
     /// <param name="culler">The frame's culling policy — whole-mesh and per-submesh tests, plus the eye and forward axis the depth sort reads.</param>
-    public static RenderList BuildOpaqueStatic(IReadOnlyList<GameObject> objects, ViewCuller culler)
+    /// <param name="scriptInstances">This frame's script-submitted instances (§8 increment 6), grouped into
+    /// <see cref="ScriptRuns"/> by (mesh, material) in first-seen order. Null (the default) submits none.</param>
+    public static RenderList BuildOpaqueStatic(
+        IReadOnlyList<GameObject> objects,
+        ViewCuller culler,
+        IReadOnlyList<ScriptInstance>? scriptInstances = null)
     {
         ArgumentNullException.ThrowIfNull(objects);
         ArgumentNullException.ThrowIfNull(culler);
@@ -365,6 +406,31 @@ public sealed class RenderList
             SubmitObject(selectedRenderer.GameObject, selectedRenderer, authoredIndices[selected], relativeHeight);
         }
 
+        // Script-submitted instances (§8 increment 6): grouped by (mesh, material) in first-seen order and
+        // always drawn instanced. No culling and no depth sort — the caller owns placement, exactly as with
+        // Unity's DrawMeshInstanced; a mesh with no submeshes submits nothing.
+        if (scriptInstances is { Count: > 0 })
+        {
+            var scriptGroups = new Dictionary<(Mesh, Material), ScriptRun>();
+            foreach (ScriptInstance instance in scriptInstances)
+            {
+                if (instance.Mesh is null || instance.Material is null || instance.Mesh.Submeshes.Count == 0)
+                {
+                    continue;
+                }
+
+                var key = (instance.Mesh, instance.Material);
+                if (!scriptGroups.TryGetValue(key, out ScriptRun? scriptRun))
+                {
+                    scriptRun = new ScriptRun(instance.Mesh, instance.Material);
+                    scriptGroups.Add(key, scriptRun);
+                    list._scriptRuns.Add(scriptRun);
+                }
+
+                scriptRun.Instances.Add(instance);
+            }
+        }
+
         foreach (RenderRun run in list._runs)
         {
             if (run.IsInstanced)
@@ -376,8 +442,12 @@ public sealed class RenderList
             }
         }
 
-        list.TotalInstances = list._runs.Sum(static run => run.Instances.Count);
-        list.IndividualInstanceCount = list.TotalInstances - list._runs.Where(static run => run.IsInstanced).Sum(static run => run.Instances.Count);
+        list.InstancedRunCount += list._scriptRuns.Count;
+        list.TotalInstances = list._runs.Sum(static run => run.Instances.Count)
+            + list._scriptRuns.Sum(static run => run.Instances.Count);
+        list.IndividualInstanceCount = list.TotalInstances
+            - list._runs.Where(static run => run.IsInstanced).Sum(static run => run.Instances.Count)
+            - list._scriptRuns.Sum(static run => run.Instances.Count);
 
         return list;
     }

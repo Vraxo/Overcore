@@ -59,7 +59,7 @@ internal sealed class SceneRendererRenderPass
         // static frame. Skinned and transparent draws keep the walk below: the list excludes both by filtering,
         // and their ordering rules (palette first, transparent back-to-front) are unchanged. The list is built
         // before the lighting upload because the Forward+ assignment reads it.
-        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible);
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances);
         Vector4 tiledHeader = UploadTiledLights(commandList, renderList, sceneObjects, litLights, view, projection, visible, shadowFrame);
         UploadLighting(commandList, litLights, cameraPosition, fog, tiledHeader);
         _renderer.Shadows.UploadShadowProperties(commandList, shadowFrame, cameraForward);
@@ -80,6 +80,8 @@ internal sealed class SceneRendererRenderPass
             EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, instance.WorldCenter, skybox?.CubeMapTexture, resources);
             DrawMaterial(commandList, view, projection, instance.GameObject, run.Submesh, run.Material, data, resources, sampler, environment: environment, skinned: false);
         }
+
+        DrawScriptRuns(renderList, commandList, view, projection, sceneObjects, skybox, resources, sampler);
 
         foreach (GameObject gameObject in sceneObjects)
         {
@@ -152,7 +154,7 @@ internal sealed class SceneRendererRenderPass
 
         ViewCuller visible = culler ?? ViewCuller.Everything;
         List<GameObject> sceneObjects = [.. scene];
-        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible);
+        RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances);
 
         foreach (RenderRun run in renderList.Runs)
         {
@@ -178,6 +180,19 @@ internal sealed class SceneRendererRenderPass
             commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
             commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
             commandList.DrawIndexed((uint)run.Submesh.IndexCount, 1, (uint)run.Submesh.IndexStart, 0, 0);
+        }
+
+        foreach (ScriptRun run in renderList.ScriptRuns)
+        {
+            VeldridMeshRendererData data = _renderer.GetOrCreateMeshData(run.Mesh);
+            commandList.SetPipeline(run.Material.DoubleSided ? _renderer._prepassInstancedDoubleSidedPipeline : _renderer._prepassInstancedPipeline);
+            commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { view * projection, Matrix4x4.Identity });
+            commandList.SetVertexBuffer(0, data.VertexBuffer);
+            commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+            commandList.SetVertexBuffer(1, UploadInstances(commandList, run.Instances));
+            commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+            MeshSubmesh submesh = run.Mesh.Submeshes[0];
+            commandList.DrawIndexed((uint)submesh.IndexCount, (uint)run.Instances.Count, (uint)submesh.IndexStart, 0, 0);
         }
 
         foreach (GameObject gameObject in sceneObjects)
@@ -226,6 +241,62 @@ internal sealed class SceneRendererRenderPass
         return true;
     }
 
+    /// <summary>Draws every script run in the list (§8 increment 6) through the instanced pipelines.</summary>
+    private void DrawScriptRuns(
+        RenderList list,
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        IReadOnlyList<GameObject> sceneObjects,
+        Skybox? skybox,
+        IResourceManager resources,
+        Sampler sampler)
+    {
+        foreach (ScriptRun run in list.ScriptRuns)
+        {
+            DrawScriptRun(commandList, view, projection, run, sceneObjects, skybox, resources, sampler);
+        }
+    }
+
+    /// <summary>
+    /// Draws one script run: the instanced pipeline over submesh 0 with the run's instances streamed —
+    /// the mirror of <see cref="DrawInstancedRun"/> for data with no scene object. Mesh-keyed backend
+    /// data lives on the renderer (script instances have no MeshRenderer to cache on).
+    /// </summary>
+    private void DrawScriptRun(
+        CommandList commandList,
+        Matrix4x4 view,
+        Matrix4x4 projection,
+        ScriptRun run,
+        IReadOnlyList<GameObject> sceneObjects,
+        Skybox? skybox,
+        IResourceManager resources,
+        Sampler sampler)
+    {
+        VeldridMeshRendererData data = _renderer.GetOrCreateMeshData(run.Mesh);
+        data.UpdateBlendShapes(commandList, null);
+        ScriptInstance first = run.Instances[0];
+        var firstCenter = new Vector3(first.Model.M41, first.Model.M42, first.Model.M43);
+        EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, firstCenter, skybox?.CubeMapTexture, resources);
+
+        commandList.SetPipeline(run.Material.DoubleSided ? _renderer._instancedDoubleSidedPipeline : _renderer._instancedPipeline);
+        _renderer.Environment.EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
+        commandList.SetGraphicsResourceSet(3, _renderer._environmentSet!);
+        commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
+        commandList.UpdateBuffer(_renderer._mvpBuffer, 0, new[] { view * projection, Matrix4x4.Identity });
+        commandList.SetVertexBuffer(0, data.VertexBuffer);
+        commandList.SetIndexBuffer(data.IndexBuffer, IndexFormat.UInt32);
+        commandList.SetVertexBuffer(1, UploadInstances(commandList, run.Instances));
+        commandList.SetGraphicsResourceSet(0, _renderer._mvpResourceSet);
+        MeshSubmesh submesh = run.Mesh.Submeshes[0];
+        VeldridMeshRendererData.MaterialSlot materialSlot = data.GetMaterialSlot(
+            _renderer._graphicsDevice, commandList, submesh.MaterialIndex, run.Material, _renderer.TextureLayout, _renderer.MaterialLayout, sampler, resources,
+            true, environment.Parameters, lightmapTextureName: string.Empty, lightmapRealtime: false);
+        commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
+        commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
+        commandList.DrawIndexed((uint)submesh.IndexCount, (uint)run.Instances.Count, (uint)submesh.IndexStart, 0, 0);
+    }
+
     /// <summary>
     /// Draws one instanced run: the instanced pipeline, one material-slot upload, the run's instances streamed
     /// into the shared instance buffer at slot 1, and a single indexed draw with the instance count. The MVP
@@ -266,9 +337,36 @@ internal sealed class SceneRendererRenderPass
     /// <summary>Packs one run's instances into the shared stream buffer and returns it for slot 1.</summary>
     private DeviceBuffer UploadInstances(CommandList commandList, IReadOnlyList<RenderInstance> instances)
     {
-        if (_instanceBuffer is null || instances.Count > _instanceCapacity)
+        EnsureInstanceBuffer(instances.Count);
+        for (int i = 0; i < instances.Count; i++)
         {
-            while (_instanceCapacity < instances.Count)
+            RenderInstance instance = instances[i];
+            _instanceScratch[i] = InstanceData.FromMatrix(instance.Model, instance.Tint);
+        }
+
+        commandList.UpdateBuffer(_instanceBuffer!, 0, _instanceScratch.AsSpan(0, instances.Count));
+        return _instanceBuffer!;
+    }
+
+    /// <summary>Packs one script run's instances into the shared stream buffer (§8 increment 6).</summary>
+    private DeviceBuffer UploadInstances(CommandList commandList, IReadOnlyList<ScriptInstance> instances)
+    {
+        EnsureInstanceBuffer(instances.Count);
+        for (int i = 0; i < instances.Count; i++)
+        {
+            ScriptInstance instance = instances[i];
+            _instanceScratch[i] = InstanceData.FromMatrix(instance.Model, instance.Tint);
+        }
+
+        commandList.UpdateBuffer(_instanceBuffer!, 0, _instanceScratch.AsSpan(0, instances.Count));
+        return _instanceBuffer!;
+    }
+
+    private void EnsureInstanceBuffer(int count)
+    {
+        if (_instanceBuffer is null || count > _instanceCapacity)
+        {
+            while (_instanceCapacity < count)
             {
                 _instanceCapacity *= 2;
             }
@@ -278,15 +376,6 @@ internal sealed class SceneRendererRenderPass
             _instanceBuffer = _renderer._graphicsDevice.ResourceFactory.CreateBuffer(
                 new BufferDescription((uint)(InstanceData.SizeInBytes * _instanceCapacity), BufferUsage.VertexBuffer | BufferUsage.Dynamic));
         }
-
-        for (int i = 0; i < instances.Count; i++)
-        {
-            RenderInstance instance = instances[i];
-            _instanceScratch[i] = InstanceData.FromMatrix(instance.Model, instance.Tint);
-        }
-
-        commandList.UpdateBuffer(_instanceBuffer, 0, _instanceScratch.AsSpan(0, instances.Count));
-        return _instanceBuffer;
     }
 
     internal void DrawMaterial(

@@ -165,7 +165,8 @@ public static class ScriptableObjectCatalog
     [
         new Entry("Audio/Audio Mixer", "NewAudioMixer", 0, typeof(Overcore.Audio.AudioMixer)),
         new Entry("Audio/Audio Random Container", "NewAudioRandomContainer", 1, typeof(Overcore.Audio.AudioRandomContainer)),
-        new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData))
+        new Entry("Terrain/Terrain Data", "NewTerrainData", 0, typeof(Overcore.Terrain.TerrainData)),
+        new Entry("Rendering/Render Texture", "NewRenderTexture", 0, typeof(Overcore.Rendering.RenderTexture))
     ];
 
     /// <summary>

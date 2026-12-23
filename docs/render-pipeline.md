@@ -31,9 +31,13 @@
 > saturation/contrast/gain → vignette/grain/CA → encode) and both bright passes take their threshold from the
 > settings, so a scene without a Volume reproduces today's frame exactly. GTAO-lite and DOF (§4.5) have since
 > landed on the prepass (hemisphere-sample AO, depth-gather DOF — the lite forms §4.4/§4.5's notes describe).
-> Increments 6–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
+> Increment 6 is in: the `RenderTexture` asset (`Rendering/RenderTexture.cs`, a `ScriptableObject` in the
+> catalog) named by `Camera.TargetTexture`, rendered graph-less by extra cameras before the main pass on both
+> backends, and `Graphics.DrawMeshInstanced` script instances grouped into the list's `ScriptRuns` — see §4.6's
+> implementation note. Increment 7 is not built; increment 4's remaining step is handlers adopting pooled targets
+> from their current owners. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
-> `ForwardPlusTests`, `RenderGraphTests` and `MaterialBatchingTests`; the GPU draws — including the gated twelve-lamp test in
+> `ForwardPlusTests`, `RenderGraphTests`, `MaterialBatchingTests` and `RenderTextureTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
 > [Culling](culling.md), [Shadows](shadows.md) and [Materials & PBR](materials.md): the structure that decides
 > *in what order, with what state, and to which targets* a frame is drawn. Today that structure is two hand-written
@@ -188,10 +192,7 @@ public sealed class RenderGraph
 
 The rules that make it a graph rather than a list of lambdas:
 
-- **Every pass declares its reads and writes** (targets, buffers, the render list subset it draws). Lifetime and
-  memory reuse — pooling the MSAA/HDR/bloom targets that `OpenGLPostProcessor` and `VeldridGraphicsManager`
-  allocate by hand today — fall out of first/last use, aliasing targets whose lifetimes don't overlap.
-- **Culling is graph culling first:** a pass whose outputs nothing reads this frame (a render target nobody
+- **Every pass degraph culling first:** a pass whose outputs nothing reads this frame (a render target nobody
   displays, an editor pass in runtime mode) is skipped whole, before any draw inside it is considered.
 - **Deletion is silent only where it is safe:** skipping a pass that writes a *declared* target is the graph's
   job; skipping a pass with side effects (UI into the composite) must be an explicit node property, pinned by
@@ -315,6 +316,23 @@ proposal follows it exactly:
   `Camera`, `Scene.cs:337`). Increment 6 (§8) keeps that signature for the main camera and renders extra
   target-bound cameras before it; camera stacking (UI camera over scene camera) is out of scope until a template
   needs it.
+
+> **Increment 6 is in** (both backends): `RenderTexture` (`Rendering/RenderTexture.cs`) is a
+> `ScriptableObject` in the catalog — size clamped ≥1, colour `Rgba8`/`Rgba16Float` (`None` coerces to
+> `Rgba8`), depth, 1–8 MSAA samples — and `Camera.TargetTexture` names it. The asset owns no GPU state: the
+> driver that renders into it publishes the sampleable texture through `ITexture.GetBackendHandle()` (a GL
+> texture id; an `Overcore.Texture` on Veldrid), and throws until then. Extra cameras are *graph-less* for
+> now — a deliberate deviation from the bullet above: each enabled target-bound camera (the main camera's own
+> `TargetTexture` is ignored) runs the scene pass directly before the main graph, reusing the same camera-state
+> builder (culler, layer-filtered lights, shadow frame) at the target's aspect. OpenGL draws into per-asset
+> framebuffers the driver owns (multisampled assets resolve by blit); Veldrid clones the main MSAA target's
+> signature at the asset's size so the existing pipelines bind unchanged, then resolves through the shared
+> resolve renderer (half-float) or a dedicated one (8-bit). Each extra camera renders its own shadow maps into
+> the shared targets; the main graph re-renders its own afterwards, so order makes the overwrite safe.
+> `Graphics.DrawMeshInstanced` queues per-frame script instances (optional per-instance tints; Blend materials
+> refused) that the list groups into `ScriptRuns` — submesh 0, always instanced, uncullled, drawn by every
+> camera and cleared by the drivers at frame end. The Lootopia gate (grass as instanced tufts, merged-patch
+> path deleted) is game-side and still owed.
 
 ### 4.7 LOD, occlusion, streaming
 
@@ -479,6 +497,11 @@ draw around their shaders.
 | `LODGroup` | `src/Overcore/Components/LODGroup.cs`, registered in `ComponentCatalog` |
 | Occlusion cells | `src/Overcore/Rendering/Culling/` beside `ViewCuller` |
 | Existing seams changed | `IRenderer.RenderFrame` (graph execution in), `OpenGLPostProcessor`/`FinalPassRenderer` (uber node), `SceneRendererRenderPass`/`OpenGLSceneRendererRenderPass` (list consumers), `ShadowFrame` (caster subset) |
+| The tests | `tests/Overcore.Tests/Rendering/` — `RenderListTests`, `ForwardPlusTests`, `VolumeTests`, `RenderGraphTests` |
+
+Until increment 1 lands, the code that exists is the table in §2, and the seams in the last rows above are the
+places it will change.
+rRenderPass` (list consumers), `ShadowFrame` (caster subset) |
 | The tests | `tests/Overcore.Tests/Rendering/` — `RenderListTests`, `ForwardPlusTests`, `VolumeTests`, `RenderGraphTests` |
 
 Until increment 1 lands, the code that exists is the table in §2, and the seams in the last rows above are the

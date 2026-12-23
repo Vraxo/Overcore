@@ -49,6 +49,25 @@ public class SceneRenderer : IDisposable
     internal ResourceSet? _environmentSet;
     internal readonly Dictionary<(object Local, object Secondary, object Global), ResourceSet> _environmentSets = [];
 
+    // Mesh-keyed backend data for script runs (§8 increment 6): script instances have no MeshRenderer to
+    // cache on (BackendData lives there), so the draw creates its data by mesh and keeps it here.
+    private readonly Dictionary<Mesh, VeldridMeshRendererData> _scriptMeshData = [];
+
+    /// <summary>Returns the mesh-keyed backend data for a script run's mesh, creating it on first use
+    /// (§8 increment 6). The MeshRenderer-keyed cache cannot serve script instances — they have no
+    /// MeshRenderer to cache on — so their data lives in <see cref="_scriptMeshData"/> for the renderer's
+    /// lifetime.</summary>
+    internal VeldridMeshRendererData GetOrCreateMeshData(Mesh mesh)
+    {
+        if (!_scriptMeshData.TryGetValue(mesh, out VeldridMeshRendererData? data))
+        {
+            data = new VeldridMeshRendererData(_graphicsDevice, mesh);
+            _scriptMeshData.Add(mesh, data);
+        }
+
+        return data;
+    }
+
     // Outline rendering resources
     internal readonly Shader _outlineVertexShader;
     internal readonly Shader _outlineFragmentShader;
@@ -286,5 +305,11 @@ public class SceneRenderer : IDisposable
         _lightingBuffer.Dispose();
         _tiledLightBuffer.Dispose();
         RenderPass.DisposeInstanceBuffer();
+        foreach (VeldridMeshRendererData data in _scriptMeshData.Values)
+        {
+            data.Dispose();
+        }
+
+        _scriptMeshData.Clear();
     }
 }

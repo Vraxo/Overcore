@@ -30,6 +30,12 @@ public partial class VeldridRenderer : IRenderer
     private readonly VeldridRenderGraphExecutor _graphExecutor;
     private bool _snapshotRequested;
     private string _snapshotPath;
+
+    // Framebuffers behind RenderTexture assets (§4.6), keyed by asset; recreated when a descriptor changes.
+    private readonly Dictionary<RenderTexture, ExtraRenderTextureTarget> _extraRenderTextures = [];
+    // A dedicated resolve renderer for 8-bit extra targets: the shared one's pipeline is built for the
+    // main Final target's signature (half-float), which is exactly what Rgba16Float extras resolve with.
+    private ResolveRenderer? _extraResolveRendererRgba8;
     public bool ShowGrid { get; set; }
     public bool ShowPhysicsColliders { get; set; }
     public VeldridRenderer(VeldridGraphicsManager graphicsManager, GraphicsDevice graphicsDevice, IResourceManager resourceManager)
@@ -99,6 +105,9 @@ public partial class VeldridRenderer : IRenderer
     {
         List<GameObject> sceneObjects = [.. gameObjects];
         List<Light> frameLights = [.. lights];
+        // The unfiltered originals: the main camera's layer filter below replaces frameLights, while
+        // extra cameras (§4.6) filter from this list by their own layers.
+        List<Light> allLights = frameLights;
         _uiRenderer.Prepare(sceneObjects, (int)windowWidth, (int)windowHeight);
         if (mainCamera is null)
         {
@@ -147,7 +156,7 @@ public partial class VeldridRenderer : IRenderer
             else if (!_lutWarned)
             {
                 _lutWarned = true;
-                Logger.Warn($"[VeldridRenderer] Volume LUT '{uber.LutTextureName}' is not a strip LUT (width must equal height^2); ignoring it.");
+                Logger.Warning($"[VeldridRenderer] Volume LUT '{uber.LutTextureName}' is not a strip LUT (width must equal height^2); ignoring it.");
             }
         }
 
@@ -274,7 +283,27 @@ public partial class VeldridRenderer : IRenderer
             RuntimeMode = false,
         };
         cl.Begin();
+
+        // Extra target-bound cameras render before the main camera (§4.6): every enabled camera naming a
+        // RenderTexture (other than the main camera, whose TargetTexture is ignored) renders the scene
+        // into its target, graph-less, on this command list. Script instances are drawn by every camera
+        // pass and cleared once, after the main graph executes below.
+        foreach (GameObject gameObject in sceneObjects)
+        {
+            if (gameObject.GetComponent<Camera>() is not { } extraCamera
+                || !extraCamera.Enabled
+                || !gameObject.ActiveInHierarchy
+                || ReferenceEquals(extraCamera, mainCamera)
+                || extraCamera.TargetTexture is not { } targetTexture)
+            {
+                continue;
+            }
+
+            RenderExtraCamera(cl, extraCamera, targetTexture, sceneObjects, allLights, skybox, fog);
+        }
+
         frameGraph.Graph.Execute(_graphExecutor, context);
+        Graphics.ClearPending();
         if (_snapshotRequested && _snapshotter is not null)
         {
             _snapshotter.RecordCopyCommand(cl, _graphicsManager.FinalColorTarget);
@@ -283,6 +312,158 @@ public partial class VeldridRenderer : IRenderer
         cl.End();
         _graphicsDevice.SubmitCommands(cl);
     }
+
+    /// <summary>Renders one target-bound extra camera into its <see cref="RenderTexture"/> (§4.6): no graph,
+    /// no post — the scene pass only, on the frame's command list before the main graph executes. The drawable
+    /// clones the main MSAA target's shapes at the asset's size, so the scene/skybox pipelines built for the
+    /// main target stay valid (Veldrid pipelines match framebuffers by attachment formats + sample count, not
+    /// identity) and no SetFramebuffer pipeline rebuild is needed. Extra cameras render before the main
+    /// camera (the main camera's TargetTexture is ignored; camera stacking is out of scope).</summary>
+    private void RenderExtraCamera(
+        CommandList cl,
+        Camera camera,
+        RenderTexture texture,
+        List<GameObject> sceneObjects,
+        List<Light> allLights,
+        Skybox skybox,
+        SceneFog? fog)
+    {
+        ExtraRenderTextureTarget target = GetOrCreateExtraRenderTextureTarget(texture);
+        float aspect = (float)texture.Width / Math.Max(1f, texture.Height);
+        Matrix4x4 view = camera.GetViewMatrix();
+        Matrix4x4 projection = camera.GetProjectionMatrix(aspect);
+        ViewCuller culler = ViewCuller.FromCamera(camera, aspect);
+        List<Light> extraLights = allLights.Where(culler.ReachesDrawnLayers).ToList();
+        ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, camera, aspect, lights: extraLights, viewCuller: culler);
+
+        // The extra camera renders its own shadow maps into the shared shadow targets; the main graph's
+        // shadow pass re-renders its own afterwards (its handlers run after this loop), so overwriting
+        // the maps here is safe within the frame.
+        TextureView? shadowMap = _shadowRenderer.Render(cl, shadowFrame, sceneObjects, GetOrCreateBackendData, _resourceManager);
+        TextureView? localShadowMap = _shadowRenderer.LocalShadowMapView;
+
+        cl.SetFramebuffer(target.DrawableFramebuffer);
+        cl.SetViewport(0, new Viewport(0, 0, texture.Width, texture.Height, 0, 1));
+        cl.ClearColorTarget(0, RgbaFloat.Black);
+        cl.ClearDepthStencil(1f, 0);
+        if (skybox is not null)
+        {
+            _skyboxRenderer.Render(cl, skybox, view, projection);
+        }
+
+        _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, extraLights,
+            camera.Transform.WorldPosition, camera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
+            shadowFrame, shadowMap, localShadowMap, culler);
+
+        cl.SetFramebuffer(target.ResolvedFramebuffer);
+        cl.SetViewport(0, new Viewport(0, 0, texture.Width, texture.Height, 0, 1));
+        target.ResolveRenderer.Render(cl, target.MsaaColorView);
+
+        texture.SetBackendHandle(target.Wrapper);
+    }
+
+    /// <summary>Returns the driver's textures/framebuffers for <paramref name="texture"/>, recreating them
+    /// when the asset's descriptor changes (size, formats, samples — the same equality the graph pools by).</summary>
+    private ExtraRenderTextureTarget GetOrCreateExtraRenderTextureTarget(RenderTexture texture)
+    {
+        RenderTargetDescriptor descriptor = texture.Descriptor;
+        if (_extraRenderTextures.TryGetValue(texture, out ExtraRenderTextureTarget? existing)
+            && existing.Descriptor == descriptor)
+        {
+            return existing;
+        }
+
+        existing?.Dispose();
+        var target = new ExtraRenderTextureTarget(
+            _graphicsDevice, _graphicsManager.MsaaFramebuffer, descriptor, _resolveRenderer, GetExtraResolveRendererRgba8);
+        _extraRenderTextures[texture] = target;
+        return target;
+    }
+
+    /// <summary>The shared resolve renderer resolves into the main Final target's signature — half-float,
+    /// single-sampled, no depth — which is exactly an Rgba16Float extra's resolved shape, so those extras
+    /// reuse it untouched. 8-bit extras get a dedicated renderer whose pipeline is built once (for the first
+    /// 8-bit resolved framebuffer) and then stays valid for every same-signature framebuffer.</summary>
+    private ResolveRenderer GetExtraResolveRendererRgba8(Framebuffer resolvedFramebuffer)
+    {
+        if (_extraResolveRendererRgba8 is null)
+        {
+            _extraResolveRendererRgba8 = new ResolveRenderer(_graphicsDevice);
+            _extraResolveRendererRgba8.SetFramebuffer(resolvedFramebuffer);
+        }
+
+        return _extraResolveRendererRgba8;
+    }
+
+    /// <summary>The Veldrid textures/framebuffers behind one <see cref="RenderTexture"/> asset: a drawable
+    /// cloned from the main MSAA target's shapes, the resolved texture scripts sample (wrapped and published
+    /// on the asset), and the framebuffer wrapping the resolved texture for the resolve pass.</summary>
+    private sealed class ExtraRenderTextureTarget : IDisposable
+    {
+        private readonly Texture _drawableColor;
+        private readonly Texture _drawableDepth;
+
+        public ExtraRenderTextureTarget(
+            GraphicsDevice graphicsDevice,
+            Framebuffer mainMsaaFramebuffer,
+            RenderTargetDescriptor descriptor,
+            ResolveRenderer rgba16ResolveRenderer,
+            Func<Framebuffer, ResolveRenderer> rgba8ResolveRendererFactory)
+        {
+            Descriptor = descriptor;
+            ResourceFactory factory = graphicsDevice.ResourceFactory;
+
+            // Clone the main MSAA target's signature so the scene/skybox pipelines built for it bind here
+            // unchanged (pipelines match framebuffers by attachment formats + sample count, not identity).
+            Texture mainColor = mainMsaaFramebuffer.ColorTargets[0];
+            Texture mainDepth = mainMsaaFramebuffer.DepthTarget
+                ?? throw new InvalidOperationException("The main MSAA target has no depth attachment; extra cameras need one to clone.");
+
+            _drawableColor = factory.CreateTexture(TextureDescription.Texture2D(
+                (uint)descriptor.Width, (uint)descriptor.Height, 1, 1,
+                mainColor.Format, TextureUsage.RenderTarget | TextureUsage.Sampled,
+                sampleCount: mainColor.SampleCount));
+            _drawableDepth = factory.CreateTexture(TextureDescription.Texture2D(
+                (uint)descriptor.Width, (uint)descriptor.Height, 1, 1,
+                mainDepth.Format, TextureUsage.DepthStencil,
+                sampleCount: mainDepth.SampleCount));
+            DrawableFramebuffer = factory.CreateFramebuffer(new FramebufferDescription(_drawableDepth, _drawableColor));
+            MsaaColorView = factory.CreateTextureView(_drawableColor);
+
+            // The resolved texture honours the asset's colour format (the drawable always clones the main
+            // HDR shape; only the resolve output is converted).
+            PixelFormat resolvedFormat = descriptor.Color == TargetColorFormat.Rgba16Float
+                ? mainColor.Format
+                : PixelFormat.R8_G8_B8_A8_UNorm;
+            Texture resolvedColor = factory.CreateTexture(TextureDescription.Texture2D(
+                (uint)descriptor.Width, (uint)descriptor.Height, 1, 1,
+                resolvedFormat, TextureUsage.RenderTarget | TextureUsage.Sampled));
+            TextureView resolvedView = factory.CreateTextureView(resolvedColor);
+            ResolvedFramebuffer = factory.CreateFramebuffer(new FramebufferDescription(null, resolvedColor));
+            Wrapper = new Overcore.Texture(resolvedColor, resolvedView);
+            ResolveRenderer = descriptor.Color == TargetColorFormat.Rgba16Float
+                ? rgba16ResolveRenderer
+                : rgba8ResolveRendererFactory(ResolvedFramebuffer);
+        }
+
+        public RenderTargetDescriptor Descriptor { get; }
+        public Framebuffer DrawableFramebuffer { get; }
+        public Framebuffer ResolvedFramebuffer { get; }
+        public TextureView MsaaColorView { get; }
+        public Overcore.Texture Wrapper { get; }
+        public ResolveRenderer ResolveRenderer { get; }
+
+        public void Dispose()
+        {
+            DrawableFramebuffer.Dispose();
+            MsaaColorView.Dispose();
+            _drawableColor.Dispose();
+            _drawableDepth.Dispose();
+            ResolvedFramebuffer.Dispose();
+            Wrapper.Dispose(); // owns the resolved texture + view
+        }
+    }
+
     public void OnWindowResized()
     {
         _graphicsManager.Resize((int)_graphicsManager.SwapchainFramebuffer.Width, (int)_graphicsManager.SwapchainFramebuffer.Height);
@@ -295,6 +476,13 @@ public partial class VeldridRenderer : IRenderer
     }
     public void Dispose()
     {
+        foreach (ExtraRenderTextureTarget target in _extraRenderTextures.Values)
+        {
+            target.Dispose();
+        }
+
+        _extraRenderTextures.Clear();
+        _extraResolveRendererRgba8?.Dispose();
         _shadowRenderer.Dispose();
         _sceneRenderer.Dispose();
         _skyboxRenderer.Dispose();

@@ -101,6 +101,25 @@ internal sealed class OpenGLInstancedMeshData : IDisposable
             (IntPtr)(InstanceData.SizeInBytes * instances.Count), _instanceScratch);
     }
 
+    /// <summary>
+    /// Uploads one script run's instances (§8 increment 6) — the same packing as the object runs, from
+    /// matrices the caller placed by hand.
+    /// </summary>
+    public void UploadInstances(IReadOnlyList<ScriptInstance> instances)
+    {
+        EnsureCapacity(instances.Count);
+
+        for (int i = 0; i < instances.Count; i++)
+        {
+            ScriptInstance instance = instances[i];
+            _instanceScratch[i] = InstanceData.FromMatrix(instance.Model, instance.Tint);
+        }
+
+        GL.BindBuffer(BufferTarget.ArrayBuffer, _instanceVboHandle);
+        GL.BufferSubData(BufferTarget.ArrayBuffer, IntPtr.Zero,
+            (IntPtr)(InstanceData.SizeInBytes * instances.Count), _instanceScratch);
+    }
+
     private void EnsureCapacity(int count)
     {
         if (count <= _instanceCapacity)

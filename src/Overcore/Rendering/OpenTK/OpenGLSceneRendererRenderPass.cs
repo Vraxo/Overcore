@@ -69,7 +69,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         // The opaque list is built here, before the programs are given the frame, because the Forward+ tile
         // assignment reads it: every program's local lights come from this one assignment and light table.
-        RenderList list = RenderList.BuildOpaqueStatic(objects, _renderer._culler);
+        RenderList list = RenderList.BuildOpaqueStatic(objects, _renderer._culler, Graphics.PendingInstances);
         System.Numerics.Vector4 tiledHeader = BuildTiledLights(list, objects, lit, view, projection, shadows);
 
         // One program per pass. A program's uniforms belong to it, so each is given the frame's matrices and lights
@@ -104,6 +104,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         _renderer._staticInstanced.UploadLocalShadowData(shadows);
 
         DrawObjects(list, shadows, shadowTexture, cameraForward, resourceManager);
+        DrawScriptRuns(list, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
         _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
@@ -234,7 +235,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         ViewCuller visible = culler ?? _renderer._culler;
         List<GameObject> objectList = [.. objects];
-        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible);
+        RenderList list = RenderList.BuildOpaqueStatic(objectList, visible, Graphics.PendingInstances);
 
         foreach (RenderRun run in list.Runs)
         {
@@ -274,6 +275,29 @@ internal sealed class OpenGLSceneRendererRenderPass
             GL.BindVertexArray(data.VaoHandle);
             IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            GL.BindVertexArray(0);
+        }
+
+        foreach (ScriptRun run in list.ScriptRuns)
+        {
+            if (_renderer._prepassInstanced is not { } instancedProgram)
+            {
+                break;
+            }
+
+            instancedProgram.Program.Use();
+            GL.UniformMatrix4(instancedProgram.View, false, ref view);
+            GL.UniformMatrix4(instancedProgram.Projection, false, ref projection);
+            Matrix4 identityMatrix = Matrix4.Identity;
+            GL.UniformMatrix4(instancedProgram.Model, false, ref identityMatrix);
+            SetPrepassCull(run.Material.DoubleSided);
+
+            OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+            data.UploadInstances(run.Instances);
+            GL.BindVertexArray(data.VaoHandle);
+            MeshSubmesh submesh = run.Mesh.Submeshes[0];
+            IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
+            GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
             GL.BindVertexArray(0);
         }
 
@@ -393,6 +417,66 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.CullFace(CullFaceMode.Back);
 
         OpenGLSceneRendererUtilities.CheckGLError("Draw instanced run");
+    }
+
+    /// <summary>Draws every script run in the list (§8 increment 6) through the instanced twin.</summary>
+    private void DrawScriptRuns(RenderList list, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        foreach (ScriptRun run in list.ScriptRuns)
+        {
+            DrawScriptRun(run, shadows, shadowTexture, cameraForward, resourceManager);
+        }
+    }
+
+    /// <summary>
+    /// Draws one script run: the instanced twin over submesh 0, material state bound exactly as an object
+    /// run's — script instances draw through the standard program (custom shaders are not honoured for
+    /// them; see <see cref="Graphics"/>). The frame's globals were uploaded in Render before this.
+    /// </summary>
+    private void DrawScriptRun(ScriptRun run, ShadowFrame shadows, int shadowTexture, Vector3 cameraForward, IResourceManager? resourceManager)
+    {
+        OpenGLSceneProgram program = _renderer._staticInstanced;
+        program.Use();
+
+        if (run.Material.DoubleSided)
+        {
+            GL.Disable(EnableCap.CullFace);
+        }
+        else
+        {
+            GL.Enable(EnableCap.CullFace);
+            GL.CullFace(CullFaceMode.Back);
+        }
+
+        Material material = run.Material;
+        OpenGLSceneRendererMaterialBinding.ResolveMaterialTextures(material, resourceManager);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.Texture, TextureUnit.Texture0, _renderer._whiteTexture);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.MetallicRoughnessTexture, TextureUnit.Texture3);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.NormalTexture, TextureUnit.Texture4);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.OccclusionTexture, TextureUnit.Texture5);
+        OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
+        program.UploadLightmap(0);
+        GL.ActiveTexture(TextureUnit.Texture0);
+
+        program.UploadMaterial(material, Matrix4.Identity);
+        ScriptInstance first = run.Instances[0];
+        System.Numerics.Vector3 firstCenter = new(first.Model.M41, first.Model.M42, first.Model.M43);
+        program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, firstCenter, _renderer._globalEnvironment, resourceManager));
+        program.UploadShadows(shadows, shadowTexture, cameraForward, true);
+
+        OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
+        data.UploadInstances(run.Instances);
+
+        GL.BindVertexArray(data.VaoHandle);
+        MeshSubmesh submesh = run.Mesh.Submeshes[0];
+        IntPtr indexOffset = (int)(submesh.IndexStart * sizeof(uint));
+        GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        GL.BindVertexArray(0);
+
+        GL.Enable(EnableCap.CullFace);
+        GL.CullFace(CullFaceMode.Back);
+
+        OpenGLSceneRendererUtilities.CheckGLError("Draw script run");
     }
 
     /// <summary>
