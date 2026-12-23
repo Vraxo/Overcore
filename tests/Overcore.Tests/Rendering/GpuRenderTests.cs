@@ -193,6 +193,47 @@ public class GpuRenderTests
     }
 
     /// <summary>
+    /// The island is made by a script at run time, so only a picture says whether what it made is drawn. This loads
+    /// the template and draws the scene's object list, as the editor and the runtime do.
+    /// </summary>
+    [GpuFact]
+    public void TheLootopiaTemplateShowsItsIslandAndItsPlayer()
+    {
+        using Session session = new();
+        ProjectFiles.ProjectRoot = RepositoryFile(
+            "src", "Overcore", "Resources", "ProjectTemplates", "lootopia", "project.yaml")[..^"project.yaml".Length];
+        SceneLoader loader = new(session.Resources);
+        ComponentDeserializer.RegisterFactories(loader, session.Resources);
+        using SceneManager scenes = new(enableAudioOutput: false) { SceneLoader = loader };
+        Scene scene = new("Scenes/Main.yaml", loader.LoadScene("Scenes/Main.yaml"));
+        scenes.OpenScene(scene);
+        scenes.Start();
+        session.Lights.Clear();
+        session.Lights.AddRange(scene.Lights);
+        GameObject eye = View(new Vector3(0f, 3f, 7f), pitchDegrees: -18f);
+
+        session.Render(eye, [.. scenes.GameObjects]);
+        Frame island = session.Render(eye, [.. scenes.GameObjects]);
+
+        // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
+        GameObject player = scene.GameObjects.First(o => o.Name == "Player");
+        foreach (Transform child in player.Transform.Children.Where(c => c.GameObject.Name is "Body" or "Gun"))
+        {
+            child.GameObject.SetActive(false);
+        }
+
+        Frame withPlayer = session.Render(eye, [.. scenes.GameObjects]);
+        player.SetActive(false);
+        Frame without = session.Render(eye, [.. scenes.GameObjects]);
+
+        using (new AssertionScope())
+        {
+            island.Count(Leafy).Should().BeGreaterThan(Width * Height / 4, "the ground fills the lower half");
+            withPlayer.Differences(without).Should().BeGreaterThan(60, "the mannequin stands in front of the camera");
+        }
+    }
+
+    /// <summary>
     /// macOS allows a fragment stage 16 samplers, which the lit shading fills by itself, so a lit shader that has
     /// textures gives up probe blending to link there.
     /// </summary>
@@ -619,6 +660,8 @@ public class GpuRenderTests
         }
 
         public Light Sun => _sun;
+
+        public OpenTKResourceManager Resources => _resources;
 
         /// <summary>The lights the next frames are drawn with: the sun, unless a test changes them.</summary>
         public List<Light> Lights { get; }
