@@ -78,6 +78,8 @@ public sealed class CharacterController : Collider
     private Collider? _supportCollider;
     private Vector3 _supportLocalPosition;
     private Vector3 _supportedAt;
+    // What the current move can reach, so that its many queries do not each search the whole world.
+    private readonly List<Collider> _nearby = [];
     private readonly HashSet<Collider> _activeTriggers = [];
     private readonly Queue<(Collider Trigger, TriggerPhase Phase)> _pendingTriggerEvents = [];
     private bool _dispatchingTriggerEvents;
@@ -155,6 +157,7 @@ public sealed class CharacterController : Collider
         Vector3 triggerStartPosition = frameStart;
         _supportCollider = null;
 
+        CollectNearby(motion.Length());
         if (EnableOverlapRecovery) RecoverOverlaps(movementPath);
         Vector3 movementStart = Transform.WorldPosition;
         int recoveryPathCount = movementPath.Count;
@@ -371,6 +374,15 @@ public sealed class CharacterController : Collider
         return true;
     }
 
+    private void CollectNearby(float motionLength)
+    {
+        GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
+        // The motion itself, a step up and back down, overlap recovery (0.5) and the ground probe.
+        Vector3 reach = new(radius + motionLength + StepOffset + 0.5f + SkinWidth + 0.03f);
+        Physics.CollectCollidersForController(
+            Vector3.Min(lower, upper) - reach, Vector3.Max(lower, upper) + reach, _nearby);
+    }
+
     private static void AddMotionSegment(List<MotionSegment> path, Vector3 start, Vector3 end)
     {
         if (Vector3.DistanceSquared(start, end) > 1e-12f) path.Add(new MotionSegment(start, end));
@@ -380,7 +392,7 @@ public sealed class CharacterController : Collider
     {
         GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
         if (Physics.CapsuleCastForController(
-            lower, upper, radius, motion, GameObject!, out RaycastHit result))
+            lower, upper, radius, motion, GameObject!, out RaycastHit result, _nearby))
         {
             hit = new SweepHit(result.Collider, result.Collider as CharacterController,
                 result.Distance, result.Point, result.Normal);
@@ -646,7 +658,7 @@ public sealed class CharacterController : Collider
         {
             GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
             if (!Physics.TryGetCapsulePenetration(lower, upper, radius, GameObject!,
-                out Vector3 correction, out _)) return;
+                out Vector3 correction, out _, _nearby)) return;
 
             float correctionLength = correction.Length();
             if (correctionLength < 1e-5f) return;

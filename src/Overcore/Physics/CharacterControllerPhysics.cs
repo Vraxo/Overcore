@@ -6,9 +6,25 @@ namespace Overcore.Core.Physics;
 internal static class CharacterControllerPhysics
 {
     internal static bool CapsuleCastForController(
-        Vector3 point1, Vector3 point2, float radius, Vector3 displacement, GameObject owner, out RaycastHit hit) =>
+        Vector3 point1, Vector3 point2, float radius, Vector3 displacement, GameObject owner, out RaycastHit hit,
+        IReadOnlyList<Collider>? candidates = null) =>
         PhysicsCast.CapsuleCastCore(point1, point2, radius, displacement, out hit, displacement.Length(), ~0,
-            QueryTriggerInteraction.Ignore, owner, respectCharacterControllerSettings: true);
+            QueryTriggerInteraction.Ignore, owner, respectCharacterControllerSettings: true, candidates);
+
+    /// <summary>Fills <paramref name="results"/> with the colliders whose bounds touch a box, in world order.</summary>
+    internal static void CollectColliders(Vector3 min, Vector3 max, List<Collider> results)
+    {
+        results.Clear();
+        if (!PhysicsQueryHelpers.TryGetWorld(out PhysicsSystem? world)) return;
+
+        foreach (Collider collider in world.Colliders)
+        {
+            if (collider.IsDestroyed || !collider.IsActive) continue;
+
+            var bounds = collider.Bounds;
+            if (BoundsOverlap(min, max, bounds.Min, bounds.Max)) results.Add(collider);
+        }
+    }
 
     internal static Collider[] ControllerTriggerColliders(GameObject owner)
     {
@@ -82,7 +98,8 @@ internal static class CharacterControllerPhysics
         minA.Z <= maxB.Z && maxA.Z >= minB.Z;
 
     internal static bool TryGetCapsulePenetration(
-        Vector3 point1, Vector3 point2, float radius, GameObject owner, out Vector3 correction, out float depth)
+        Vector3 point1, Vector3 point2, float radius, GameObject owner, out Vector3 correction, out float depth,
+        IReadOnlyList<Collider>? candidates = null)
     {
         correction = Vector3.Zero;
         depth = 0f;
@@ -92,7 +109,7 @@ internal static class CharacterControllerPhysics
         Vector3 radiusVector = new(radius);
         Vector3 capsuleMin = Vector3.Min(point1, point2) - radiusVector;
         Vector3 capsuleMax = Vector3.Max(point1, point2) + radiusVector;
-        foreach (Collider collider in world.Colliders)
+        foreach (Collider collider in candidates ?? world.Colliders)
         {
             GameObject? gameObject = collider.GameObject;
             if (collider.IsDestroyed || !collider.IsActive || gameObject is null || !gameObject.ActiveInHierarchy ||
