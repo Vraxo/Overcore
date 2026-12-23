@@ -1,4 +1,4 @@
-﻿using System.Numerics;
+using System.Numerics;
 using Veldrid;
 using Veldrid.SPIRV;
 
@@ -12,6 +12,8 @@ public class BloomRenderer : IDisposable
     private readonly ResourceLayout _textureLayout;
     private readonly ResourceLayout _blurParamsLayout;
     private readonly DeviceBuffer _blurParamsBuffer;
+    private readonly ResourceLayout _brightPassParamsLayout;
+    private readonly DeviceBuffer _brightPassParamsBuffer;
     private readonly GraphicsDevice _graphicsDevice;
     private readonly Shader _vertexShader;
     private readonly Shader _brightPassFragmentShader;
@@ -50,6 +52,15 @@ public class BloomRenderer : IDisposable
 
         _blurParamsBuffer = factory.CreateBuffer(new(16, BufferUsage.UniformBuffer));
 
+        // Bright-pass threshold (§4.5): one float in a Vector4-sized block, uploaded per frame.
+        _brightPassParamsLayout = factory.CreateResourceLayout(new(
+            new ResourceLayoutElementDescription(
+                "BrightParams",
+                ResourceKind.UniformBuffer,
+                ShaderStages.Fragment)));
+
+        _brightPassParamsBuffer = factory.CreateBuffer(new(16, BufferUsage.UniformBuffer));
+
         _clampSampler = factory.CreateSampler(new()
         {
             AddressModeU = SamplerAddressMode.Clamp,
@@ -75,7 +86,7 @@ public class BloomRenderer : IDisposable
             DepthStencilState = DepthStencilStateDescription.Disabled,
             RasterizerState = new RasterizerStateDescription(FaceCullMode.None, PolygonFillMode.Solid, FrontFace.Clockwise, false, false),
             PrimitiveTopology = PrimitiveTopology.TriangleStrip,
-            ResourceLayouts = new[] { _textureLayout },
+            ResourceLayouts = new[] { _textureLayout, _brightPassParamsLayout },
             ShaderSet = new ShaderSetDescription([quadLayout], [_vertexShader, _brightPassFragmentShader]),
             Outputs = brightPassTarget.OutputDescription
         });
@@ -92,17 +103,22 @@ public class BloomRenderer : IDisposable
         });
     }
 
-    public void RenderBrightPass(CommandList cl, TextureView sourceView)
+    public void RenderBrightPass(CommandList cl, TextureView sourceView, float threshold)
     {
         ResourceSet textureSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
             _textureLayout, sourceView, _graphicsDevice.LinearSampler));
+        ResourceSet paramsSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
+            _brightPassParamsLayout, _brightPassParamsBuffer));
 
+        cl.UpdateBuffer(_brightPassParamsBuffer, 0, new Vector4(threshold, 0, 0, 0));
         cl.SetVertexBuffer(0, _vertexBuffer);
         cl.SetPipeline(_brightPassPipeline);
         cl.SetGraphicsResourceSet(0, textureSet);
+        cl.SetGraphicsResourceSet(1, paramsSet);
         cl.Draw(4, 1, 0, 0);
 
         textureSet.Dispose();
+        paramsSet.Dispose();
     }
 
     public void RenderBlur(CommandList cl,
@@ -160,12 +176,12 @@ public class BloomRenderer : IDisposable
             layout(location = 0) out vec4 fsout_Color;
             layout(set = 0, binding = 0) uniform texture2D SourceTexture;
             layout(set = 0, binding = 1) uniform sampler SourceSampler;
-            const float threshold = 1.1;
+            layout(set = 1, binding = 0) uniform BrightParams { float Threshold; float Pad0; float Pad1; float Pad2; };
             void main() {
                 vec3 color = texture(sampler2D(SourceTexture, SourceSampler), fsin_TexCoord).rgb;
                 // Subtract the threshold to get a smooth falloff for bloom contribution.
                 // This avoids the hard edges from a step() function which cause bleeding artifacts.
-                vec3 finalColor = max(vec3(0.0), color - threshold);
+                vec3 finalColor = max(vec3(0.0), color - Threshold);
                 fsout_Color = vec4(finalColor, 1.0);
             }";
 
@@ -211,6 +227,8 @@ public class BloomRenderer : IDisposable
         _textureLayout.Dispose();
         _blurParamsLayout.Dispose();
         _blurParamsBuffer.Dispose();
+        _brightPassParamsLayout.Dispose();
+        _brightPassParamsBuffer.Dispose();
         _vertexBuffer.Dispose();
         _clampSampler.Dispose();
     }

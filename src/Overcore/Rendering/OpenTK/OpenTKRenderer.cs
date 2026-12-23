@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
 using Overcore.Rendering.Pipeline;
@@ -24,6 +25,9 @@ public class OpenTKRenderer : IRenderer, IDisposable
     private readonly OpenGLUIRenderer _uiRenderer;
     private readonly OpenGLRenderGraphExecutor _graphExecutor = new();
     private readonly IResourceManager? _resourceManager;
+
+    // One-shot guard for the LUT shape warning: a bad LUT asset must not spam the log every frame.
+    private bool _lutWarned;
     private readonly bool _renderImGui;
     private Vector2i _viewportSize = new(1, 1);
     private bool _viewportConfiguredThisFrame;
@@ -163,6 +167,29 @@ public class OpenTKRenderer : IRenderer, IDisposable
             pointerPosition -= _viewportScreenOrigin;
         }
 
+        // The frame's uber settings (§4.5): the scene's Volume evaluated against this frame's exposure, or
+        // today's constants when the scene has none. Grain time is a wall-clock stand-in — this driver has
+        // no frame clock of its own and only the grain hash consumes the value.
+        float grainTime = (Environment.TickCount64 / 1000f) % 3600f;
+        UberSettings uber = VolumeStack.ResolveForScene(sceneObjects, exposure, grainTime);
+        int lutTexture = 0;
+        if (uber.HasLut && _resourceManager is not null)
+        {
+            ITexture lut = _resourceManager.GetTexture(uber.LutTextureName!);
+            if (lut is OpenTKTexture lutGl && lutGl.Height >= 2 && lutGl.Width == lutGl.Height * lutGl.Height)
+            {
+                lutTexture = lutGl.Handle;
+                uber = uber with { LutSize = lutGl.Height };
+            }
+            else if (!_lutWarned)
+            {
+                _lutWarned = true;
+                Logger.Warn($"[OpenTKRenderer] Volume LUT '{uber.LutTextureName}' is not a strip LUT (width must equal height^2); ignoring it.");
+            }
+        }
+
+        _postProcessor.SetUberSettings(uber, lutTexture);
+
         // The frame as a graph (docs/render-pipeline.md §1/§4.1): handlers close over this frame's locals and
         // call the same sub-renderers the imperative sequence did, in the same order. Target ownership stays
         // with the sub-renderers this step — the post-processor's framebuffers are not yet the executor pool's —
@@ -209,7 +236,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _graphExecutor.Register<BloomPassData>((pass, frame) => _postProcessor.RenderBloom());
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
-            _postProcessor.Composite(frame.Exposure);
+            _postProcessor.Composite(frame.Uber);
             GL.Disable(EnableCap.FramebufferSrgb);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
@@ -242,6 +269,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             View = viewNumerics,
             Projection = projectionNumerics,
             Exposure = exposure,
+            Uber = uber,
             RuntimeMode = isRuntimeMode,
         };
         frameGraph.Graph.Execute(_graphExecutor, context);

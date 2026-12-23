@@ -1,4 +1,5 @@
 using Overcore.Components;
+using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
 using Overcore.Rendering.Pipeline;
@@ -19,6 +20,9 @@ public partial class VeldridRenderer : IRenderer
     private BloomRenderer _bloomRenderer;
     private VeldridUIRenderer _uiRenderer;
     private readonly IResourceManager _resourceManager;
+
+    // One-shot guard for the LUT shape warning: a bad LUT asset must not spam the log every frame.
+    private bool _lutWarned;
     private Sampler _sampler;
     private readonly Snapshotter _snapshotter;
     private readonly VeldridRenderGraphExecutor _graphExecutor;
@@ -119,6 +123,30 @@ public partial class VeldridRenderer : IRenderer
 
         ShadowFrame shadowFrame = ShadowFrame.Build(sceneObjects, mainCamera, aspect, lights: frameLights,
             viewCuller: culler);
+
+        // The frame's uber settings (§4.5): the scene's Volume evaluated against this frame's exposure, or
+        // today's constants when the scene has none. Grain time is a wall-clock stand-in — this driver has
+        // no frame clock of its own and only the grain hash consumes the value.
+        float grainTime = (Environment.TickCount64 / 1000f) % 3600f;
+        UberSettings uber = VolumeStack.ResolveForScene(sceneObjects, exposure, grainTime);
+        TextureView? lutView = null;
+        if (uber.HasLut)
+        {
+            ITexture lut = _resourceManager.GetTexture(uber.LutTextureName!);
+            if (lut is Overcore.Texture lutTex
+                && lutTex.VeldridTexture.Height >= 2
+                && lutTex.VeldridTexture.Width == lutTex.VeldridTexture.Height * lutTex.VeldridTexture.Height)
+            {
+                lutView = lutTex.VeldridTextureView;
+                uber = uber with { LutSize = lutTex.VeldridTexture.Height };
+            }
+            else if (!_lutWarned)
+            {
+                _lutWarned = true;
+                Logger.Warn($"[VeldridRenderer] Volume LUT '{uber.LutTextureName}' is not a strip LUT (width must equal height^2); ignoring it.");
+            }
+        }
+
         CommandList cl = _graphicsManager.CommandList;
         _graphExecutor.CommandList = cl;
         TextureView? shadowMap = null;
@@ -164,15 +192,15 @@ public partial class VeldridRenderer : IRenderer
             var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
             cl.SetViewport(0, bloomViewport);
             cl.SetFramebuffer(_graphicsManager.BloomFramebuffer);
-            _bloomRenderer.RenderBrightPass(cl, _graphicsManager.FinalColorView);
+            _bloomRenderer.RenderBrightPass(cl, _graphicsManager.FinalColorView, frame.Uber.BloomThreshold);
             _bloomRenderer.RenderBlur(cl, _graphicsManager.BloomColorView, _graphicsManager.BloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
         });
         _graphExecutor.Register<CompositePassData>((pass, frame) =>
         {
             cl.SetFramebuffer(_graphicsManager.SwapchainFramebuffer);
             cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
-            _finalPassRenderer.Render(cl, _graphicsManager.FinalColorView, frame.Exposure);
-            _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView);
+            _finalPassRenderer.Render(cl, _graphicsManager.FinalColorView, frame.Uber, lutView);
+            _finalPassRenderer.RenderBloom(cl, _graphicsManager.BloomColorView, lutView);
         });
         _graphExecutor.Register<UiPassData>((pass, frame) =>
         {
@@ -201,6 +229,7 @@ public partial class VeldridRenderer : IRenderer
             View = view,
             Projection = projection,
             Exposure = exposure,
+            Uber = uber,
             RuntimeMode = false,
         };
         cl.Begin();

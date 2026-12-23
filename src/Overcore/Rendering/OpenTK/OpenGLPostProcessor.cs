@@ -1,3 +1,4 @@
+using Overcore.Components;
 using Overcore.Core.Logging;
 using OpenTK.Graphics.OpenGL4;
 
@@ -20,6 +21,13 @@ internal sealed class OpenGLPostProcessor : IDisposable
     private int _width = 1;
     private int _height = 1;
 
+    // This frame's uber settings (§4.5): the bright pass reads its threshold from here, the composite
+    // pass reads everything else. _lutTexture is the resolved strip LUT (0 = none; the white placeholder
+    // is bound in its place so the sampler always has a defined texture).
+    private UberSettings _uber = UberSettings.Default();
+    private int _lutTexture;
+    private readonly int _whiteTexture;
+
     public int FinalSceneTexture => _compositeFbo?.ColorTexture ?? 0;
 
     public int CompositeFramebuffer => _compositeFbo?.Handle ?? 0;
@@ -32,6 +40,18 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
         (_quadVao, _quadVbo) = CreateFullscreenQuad();
         CreateFramebuffers();
+        _whiteTexture = CreateWhiteTexture();
+    }
+
+    private static int CreateWhiteTexture()
+    {
+        int handle = GL.GenTexture();
+        GL.BindTexture(TextureTarget.Texture2D, handle);
+        GL.TexImage2D(TextureTarget.Texture2D, 0, PixelInternalFormat.Rgba8, 1, 1, 0,
+            PixelFormat.Rgba, PixelType.UnsignedByte, new byte[] { 255, 255, 255, 255 });
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Linear);
+        GL.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Linear);
+        return handle;
     }
 
     private static ShaderProgram LoadShaderOrThrow(string vert, string frag)
@@ -101,12 +121,25 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.Enable(EnableCap.CullFace);
     }
 
-    public void Composite(float exposure)
+    /// <summary>
+    /// Stores this frame's uber settings (§4.5) and resolved strip LUT (0 = none): the bright pass reads
+    /// its threshold from here, the composite pass reads everything else. The driver calls this in frame
+    /// prep; <see cref="Composite"/> re-stores its own settings argument so either order works.
+    /// </summary>
+    public void SetUberSettings(UberSettings settings, int lutTexture)
+    {
+        _uber = settings;
+        _lutTexture = lutTexture;
+    }
+
+    public void Composite(UberSettings settings)
     {
         if (_compositeFbo == null)
         {
             return;
         }
+
+        SetUberSettings(settings, _lutTexture);
 
         GL.Disable(EnableCap.DepthTest);
         GL.Disable(EnableCap.CullFace);
@@ -121,13 +154,31 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.ActiveTexture(TextureUnit.Texture0);
         GL.BindTexture(TextureTarget.Texture2D, _resolvedFbo!.ColorTexture);
         GL.Uniform1(_compositeShader.GetUniformLocation("image"), 0);
-        GL.Uniform1(_compositeShader.GetUniformLocation("exposure"), exposure);
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, _lutTexture != 0 ? _lutTexture : _whiteTexture);
+        GL.Uniform1(_compositeShader.GetUniformLocation("lutTex"), 1);
+
+        GL.Uniform1(_compositeShader.GetUniformLocation("exposure"), settings.Exposure);
         GL.Uniform1(_compositeShader.GetUniformLocation("isBloomPass"), 0);
+        GL.Uniform1(_compositeShader.GetUniformLocation("bloomIntensity"), settings.BloomIntensity);
+        GL.Uniform1(_compositeShader.GetUniformLocation("tonemapperMode"), (int)settings.Tonemapper);
+        GL.Uniform3(_compositeShader.GetUniformLocation("gain"), settings.Gain.X, settings.Gain.Y, settings.Gain.Z);
+        GL.Uniform1(_compositeShader.GetUniformLocation("saturation"), settings.Saturation);
+        GL.Uniform1(_compositeShader.GetUniformLocation("contrast"), settings.Contrast);
+        GL.Uniform1(_compositeShader.GetUniformLocation("lutIntensity"),
+            settings.HasLut && _lutTexture != 0 ? settings.LutIntensity : 0f);
+        GL.Uniform1(_compositeShader.GetUniformLocation("lutSize"), settings.LutSize);
+        GL.Uniform1(_compositeShader.GetUniformLocation("vignetteIntensity"), settings.VignetteIntensity);
+        GL.Uniform1(_compositeShader.GetUniformLocation("vignetteSmoothness"), settings.VignetteSmoothness);
+        GL.Uniform1(_compositeShader.GetUniformLocation("grainIntensity"), settings.GrainIntensity);
+        GL.Uniform1(_compositeShader.GetUniformLocation("grainTime"), settings.GrainTime);
+        GL.Uniform1(_compositeShader.GetUniformLocation("chromaAberration"), settings.ChromaticAberration);
         DrawQuad();
 
         GL.Enable(EnableCap.Blend);
         GL.BlendFunc(BlendingFactor.One, BlendingFactor.One);
 
+        GL.ActiveTexture(TextureUnit.Texture0);
         GL.BindTexture(TextureTarget.Texture2D, _bloomFbos[0]!.ColorTexture);
         GL.Uniform1(_compositeShader.GetUniformLocation("isBloomPass"), 1);
         DrawQuad();
@@ -159,6 +210,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.Clear(ClearBufferMask.ColorBufferBit);
 
         _brightPassShader.Use();
+        GL.Uniform1(_brightPassShader.GetUniformLocation("threshold"), _uber.BloomThreshold);
         GL.ActiveTexture(TextureUnit.Texture0);
         GL.BindTexture(TextureTarget.Texture2D, _resolvedFbo!.ColorTexture);
         DrawQuad();
@@ -279,5 +331,6 @@ internal sealed class OpenGLPostProcessor : IDisposable
         _compositeShader.Dispose();
         GL.DeleteVertexArray(_quadVao);
         GL.DeleteBuffer(_quadVbo);
+        GL.DeleteTexture(_whiteTexture);
     }
 }

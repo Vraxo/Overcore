@@ -1,10 +1,46 @@
-﻿using System.Numerics;
+using Overcore.Components;
+using System.Numerics;
+using System.Runtime.InteropServices;
 using Veldrid;
 using Veldrid.SPIRV;
 namespace Overcore.Core;
 
 public class FinalPassRenderer : IDisposable
 {
+    /// <summary>
+    /// The composite shader's uniform block (§4.5): sixteen floats in declaration order — scalars pack
+    /// sequentially under std140, so the C# layout and the GLSL block stay byte-identical. The bloom
+    /// additive pass reuses the same block with <see cref="IsMainPass"/> 0 (passthrough × bloom intensity).
+    /// </summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct UberParams
+    {
+        public float Exposure, IsMainPass, TonemapperMode, BloomIntensity;
+        public float GainR, GainG, GainB, Saturation;
+        public float Contrast, LutIntensity, LutSize, VignetteIntensity;
+        public float VignetteSmoothness, GrainIntensity, GrainTime, ChromaAberration;
+
+        public static UberParams FromSettings(UberSettings settings, bool isMainPass) => new()
+        {
+            Exposure = settings.Exposure,
+            IsMainPass = isMainPass ? 1f : 0f,
+            TonemapperMode = (float)settings.Tonemapper,
+            BloomIntensity = settings.BloomIntensity,
+            GainR = settings.Gain.X,
+            GainG = settings.Gain.Y,
+            GainB = settings.Gain.Z,
+            Saturation = settings.Saturation,
+            Contrast = settings.Contrast,
+            LutIntensity = settings.LutIntensity,
+            LutSize = settings.LutSize,
+            VignetteIntensity = settings.VignetteIntensity,
+            VignetteSmoothness = settings.VignetteSmoothness,
+            GrainIntensity = settings.GrainIntensity,
+            GrainTime = settings.GrainTime,
+            ChromaAberration = settings.ChromaticAberration,
+        };
+    }
+
     private readonly DeviceBuffer _vertexBuffer;
     private Pipeline _pipeline;
     private Pipeline _bloomPipeline;
@@ -28,10 +64,12 @@ public class FinalPassRenderer : IDisposable
         gd.UpdateBuffer(_vertexBuffer, 0, quadVertices);
         _textureLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("SourceTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
-            new ResourceLayoutElementDescription("SourceSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
+            new ResourceLayoutElementDescription("SourceSampler", ResourceKind.Sampler, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("LutTexture", ResourceKind.TextureReadOnly, ShaderStages.Fragment),
+            new ResourceLayoutElementDescription("LutSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
         _paramsLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("Params", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
-        _paramsBuffer = factory.CreateBuffer(new BufferDescription(16, BufferUsage.UniformBuffer));
+        _paramsBuffer = factory.CreateBuffer(new BufferDescription(64, BufferUsage.UniformBuffer));
         _clampSampler = factory.CreateSampler(new SamplerDescription
         {
             AddressModeU = SamplerAddressMode.Clamp,
@@ -72,11 +110,18 @@ public class FinalPassRenderer : IDisposable
             Outputs = targetFramebuffer.OutputDescription
         });
     }
-    public void Render(CommandList cl, TextureView sourceView, float exposure)
+    /// <summary>
+    /// The uber composite (§4.5): exposure → tonemapper → grading (LUT + saturation/contrast/gain) →
+    /// vignette/grain/CA → encode (the target is LDR; the swapchain carries display-referred values).
+    /// </summary>
+    /// <param name="lutView">Resolved strip-LUT view, or null for none — the source view is then bound in
+    /// the LUT slot with the intensity zeroed, so the slot is always validly bound and never sampled.</param>
+    public void Render(CommandList cl, TextureView sourceView, UberSettings settings, TextureView? lutView)
     {
-        cl.UpdateBuffer(_paramsBuffer, 0, new Vector4(exposure, 1, 0, 0)); // Use Y=1 to signal main pass
+        UberSettings effective = lutView is null ? settings with { LutIntensity = 0f } : settings;
+        cl.UpdateBuffer(_paramsBuffer, 0, UberParams.FromSettings(effective, isMainPass: true)); // IsMainPass=1
         ResourceSet textureSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
-            _textureLayout, sourceView, _graphicsDevice.LinearSampler)); // Main scene can wrap
+            _textureLayout, sourceView, _graphicsDevice.LinearSampler, lutView ?? sourceView, _clampSampler)); // Main scene can wrap
         ResourceSet paramsSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
             _paramsLayout, _paramsBuffer));
         cl.SetVertexBuffer(0, _vertexBuffer);
@@ -87,11 +132,11 @@ public class FinalPassRenderer : IDisposable
         textureSet.Dispose();
         paramsSet.Dispose();
     }
-    public void RenderBloom(CommandList cl, TextureView bloomView)
+    public void RenderBloom(CommandList cl, TextureView bloomView, TextureView? lutView)
     {
-        cl.UpdateBuffer(_paramsBuffer, 0, new Vector4(0, 0, 0, 0)); // Use Y=0 to signal bloom pass
+        cl.UpdateBuffer(_paramsBuffer, 0, new UberParams { IsMainPass = 0f, BloomIntensity = 1f }); // IsMainPass=0: bloom pass
         ResourceSet textureSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
-            _textureLayout, bloomView, _clampSampler)); // Bloom must clamp
+            _textureLayout, bloomView, _clampSampler, lutView ?? bloomView, _clampSampler)); // Bloom must clamp
         ResourceSet paramsSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
             _paramsLayout, _paramsBuffer));
         cl.SetVertexBuffer(0, _vertexBuffer);
@@ -120,16 +165,83 @@ layout(location = 0) in vec2 fsin_TexCoord;
 layout(location = 0) out vec4 fsout_Color;
 layout(set = 0, binding = 0) uniform texture2D SourceTexture;
 layout(set = 0, binding = 1) uniform sampler SourceSampler;
-layout(set = 1, binding = 0) uniform Params { float Exposure; float IsMainPass; }; // IsMainPass is 1.0 or 0.0
+layout(set = 0, binding = 2) uniform texture2D LutTexture;
+layout(set = 0, binding = 3) uniform sampler LutSampler;
+layout(set = 1, binding = 0) uniform Params {
+float Exposure; float IsMainPass; float TonemapperMode; float BloomIntensity;
+float GainR; float GainG; float GainB; float Saturation;
+float Contrast; float LutIntensity; float LutSize; float VignetteIntensity;
+float VignetteSmoothness; float GrainIntensity; float GrainTime; float ChromaAberration;
+};
 vec3 tonemap_reinhard(vec3 color) {
 return color / (color + vec3(1.0));
 }
-void main() {
-vec3 color = texture(sampler2D(SourceTexture, SourceSampler), fsin_TexCoord).rgb;
-if (IsMainPass > 0.5) {
-color *= Exposure;
-color = tonemap_reinhard(color);
+vec3 tonemap_aces(vec3 color) {
+return clamp((color * (2.51 * color + 0.03)) / (color * (2.43 * color + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
+vec3 tonemap_agx(vec3 color) {
+vec3 x = clamp((log2(color + vec3(1e-6)) + 10.0) / 16.4, vec3(0.0), vec3(1.0));
+return x * x * x * (x * (x * 6.0 - 15.0) + 10.0);
+}
+vec3 tonemap(vec3 color) {
+if (TonemapperMode > 0.5 && TonemapperMode < 1.5) return tonemap_aces(color);
+if (TonemapperMode > 1.5 && TonemapperMode < 2.5) return tonemap_agx(color);
+if (TonemapperMode > 2.5) return clamp(color, vec3(0.0), vec3(1.0));
+return tonemap_reinhard(color);
+}
+vec3 apply_lut(texture2D lutTex, sampler lutSamp, vec3 color, float size) {
+vec3 c = clamp(color, vec3(0.0), vec3(1.0));
+float maxCoord = size - 1.0;
+float b = c.b * maxCoord;
+float b0 = floor(b);
+float b1 = min(b0 + 1.0, maxCoord);
+float f = b - b0;
+float denom = size * size;
+vec2 uv0 = vec2((b0 + 0.5 + c.r * maxCoord) / denom, (c.g * maxCoord + 0.5) / size);
+vec2 uv1 = vec2((b1 + 0.5 + c.r * maxCoord) / denom, (c.g * maxCoord + 0.5) / size);
+return mix(texture(sampler2D(lutTex, lutSamp), uv0).rgb, texture(sampler2D(lutTex, lutSamp), uv1).rgb, f);
+}
+float hash12(vec2 p) {
+vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+p3 += dot(p3, p3.yzx + 33.33);
+return fract((p3.x + p3.y) * p3.z);
+}
+void main() {
+vec2 uv = fsin_TexCoord;
+vec3 color;
+if (IsMainPass < 0.5) {
+color = texture(sampler2D(SourceTexture, SourceSampler), uv).rgb * BloomIntensity;
+fsout_Color = vec4(color, 1.0);
+return;
+}
+if (ChromaAberration > 0.0) {
+vec2 offset = (uv - vec2(0.5)) * ChromaAberration;
+color.r = texture(sampler2D(SourceTexture, SourceSampler), uv + offset).r;
+color.g = texture(sampler2D(SourceTexture, SourceSampler), uv).g;
+color.b = texture(sampler2D(SourceTexture, SourceSampler), uv - offset).b;
+} else {
+color = texture(sampler2D(SourceTexture, SourceSampler), uv).rgb;
+}
+color *= Exposure;
+color = tonemap(color);
+float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+color = mix(vec3(luma), color, Saturation);
+color = (color - vec3(0.5)) * Contrast + vec3(0.5);
+color *= vec3(GainR, GainG, GainB);
+if (LutIntensity > 0.0) {
+color = mix(color, apply_lut(LutTexture, LutSampler, color, LutSize), LutIntensity);
+}
+if (VignetteIntensity > 0.0) {
+float dist = length(uv - vec2(0.5)) * 1.4142135;
+float start = 1.0 - VignetteSmoothness * 0.6;
+float v = smoothstep(start, 1.0, dist);
+color *= 1.0 - VignetteIntensity * v;
+}
+if (GrainIntensity > 0.0) {
+float n = hash12(uv * vec2(1920.0, 1080.0) + vec2(GrainTime * 61.7));
+color += (n - 0.5) * GrainIntensity;
+}
+color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
 fsout_Color = vec4(color, 1.0);
 }";
         Shader[] shaders = factory.CreateFromSpirv(

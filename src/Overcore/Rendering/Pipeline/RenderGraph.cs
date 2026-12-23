@@ -471,6 +471,13 @@ public sealed class FrameContext
     /// <summary>Exposure for the composite pass.</summary>
     public float Exposure { get; init; } = 1f;
 
+    /// <summary>
+    /// The frame's resolved uber settings (the driver's Volume stack evaluated for this frame; the default
+    /// reproduces today's finish exactly — §4.5's compatibility pin). Handlers read this rather than
+    /// <see cref="Exposure"/>, which remains the fallback the stack was evaluated against.
+    /// </summary>
+    public UberSettings Uber { get; init; } = UberSettings.Default();
+
     /// <summary>Whether this frame presents to the window (runtime) rather than to a host-sampled texture (editor).</summary>
     public bool RuntimeMode { get; init; }
 }

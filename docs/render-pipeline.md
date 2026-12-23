@@ -24,7 +24,12 @@
 > height from the culler's FOV, one claimed level per group per frame) and per-material constant batching
 > (OpenGL: `MaterialConstantCache`, once per material per program per frame; Veldrid: a property-block memo per
 > slot — cross-renderer slot *sharing* on Veldrid is deferred, and LOD still changes only the colour list, the
-> shadow level pick belonging to §4.8). The rest of increment 3 and increments 5–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
+> shadow level pick belonging to §4.8). Increment 5's volume half is in: `Volume` (`Rendering/Volume.cs`) with
+> the pure `VolumeStack` blending maths §4.5 keeps testable, resolved first-enabled-wins at scene scope like
+> `SceneFog`/`Shadows`; both composites are the uber pass (exposure → Reinhard|Aces|AgX|None → strip LUT +
+> saturation/contrast/gain → vignette/grain/CA → encode) and both bright passes take their threshold from the
+> settings, so a scene without a Volume reproduces today's frame exactly. GTAO/DOF (§4.5) still wait on the §4.4
+> prepass. The rest of increment 3 and increments 6–7 are not built; increment 4's remaining step is handlers adopting pooled targets from their current owners. This code was written without a compiler
 > available (§10's table pins the list, the ladder, the assignment, the graph rules and the upload decisions in `RenderListTests`, `LodGroupTests`,
 > `ForwardPlusTests`, `RenderGraphTests` and `MaterialBatchingTests`; the GPU draws — including the gated twelve-lamp test in
 > `GpuRenderTests` — are unverified until a build runs). This is the next layer after
