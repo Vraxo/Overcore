@@ -22,7 +22,7 @@ public sealed class InterpolationClock(int tickRate, int delayTicks = 6)
         // Too far out to ease into: the first snapshot, or the first after a long gap.
         if (first || Math.Abs(serverTick - delayTicks - Tick) > tickRate / 2.0)
         {
-            Tick = Math.Max(0.0, (double)serverTick - delayTicks);
+            Tick = (double)serverTick - delayTicks;
         }
     }
 
