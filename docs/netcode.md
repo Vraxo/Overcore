@@ -1,7 +1,8 @@
 # Netcode: a server-authoritative simulation
 
-> **Status: steps 1 to 6 of 7 are in.** Clients join a dedicated server over UDP, move without waiting for it, take
-> its corrections, see each other move smoothly and shoot each other. There is no interest management yet.
+> **Status: all 7 steps are in.** Up to 100 clients join a dedicated server over UDP, move without waiting for it,
+> take its corrections, see the players near them move smoothly and shoot each other. It has been run with scripted
+> clients on one machine, not yet by people over the internet.
 
 ## Goal
 
@@ -20,7 +21,7 @@ movement responds instantly, shots land where aimed, walls block them, and a spe
 | 4 | UDP transport, join/leave, spawning, state snapshots | in |
 | 5 | Client prediction and reconciliation; interpolation of other players | in |
 | 6 | Lag-compensated shooting against rewound hitboxes | in |
-| 7 | Interest management (send each client only what is near), for 100 players | next |
+| 7 | Interest management (send each client only what is near), for 100 players | in |
 
 ## What is in
 
@@ -51,7 +52,7 @@ client                                  server
                               <──       Welcome (player id, tick rate, spawn)
   Commands (last 8), 60 Hz    ──>
                               <──       Snapshot (tick, your last command, how many wait,
-                                        every player, what only you may know), 30 Hz
+                                        players near you, what only you may know), 30 Hz
   Disconnect                  <─>
 ```
 
@@ -99,6 +100,21 @@ corrected fewer than 10 times and ends within 3 cm of the server. A client movin
 The price of compensating lag is that someone who has just run behind cover can still be hit, for as long as the
 shooter's view lags. A client can also lie about what it was drawing, within the 0.5 s.
 
+## Interest management
+
+A snapshot is one datagram of at most 1200 bytes, different for each client:
+
+| Distance from your player | Sent |
+| :--- | :--- |
+| up to 40 m | every snapshot (30 Hz) |
+| 40 to 90 m | every other one (15 Hz) |
+| farther | not at all |
+
+The 90 m reaches past the rifle's 67 m. Players are listed nearest first, so in a crowd that does not fit it is the
+farthest who are left out; about 70 fit. Each takes 16 bytes: position to the centimetre, where they look, pose,
+weapon and a shot counter. Only your own player is sent in full (`WriteOwnerState`), which is what prediction resumes
+from. A client drops an avatar it has not heard of for half a second.
+
 ## Running it
 
 ```bash
@@ -118,9 +134,15 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
   Online there are no feed messages for reloads or pickups either.
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
-- **At most 22 players**, all sent to everyone in one datagram. IPv4 only.
-- **Movement cost.** In CI, 16 bots average 3 to 4.5 ms of a 16.7 ms tick, roughly 0.2 ms per player. That is fine for
-  16 players and too slow for 100, which would need a real broadphase for character queries.
+- **At most 100 players**, over IPv4.
+- **Cost at 100 players.** In CI, 100 bots average 8.5 ms of a 16.7 ms tick (16 bots: 1.8 ms). The slowest single
+  tick of a run is far over budget (over 100 ms); no run has dropped ticks over it, and its cause is not yet known.
+- **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
+  and 3.5 MB/s up for the server.
+- **Everyone spawns within a few metres of the centre**, which suits 16 players and not 100.
+- **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still be hit.
+- **Stationary colliders** (`Collider.IsStationary`) keep their bounds, which is what made movement affordable. One
+  that is moved anyway is missed by character controllers where it now is.
 - **The third-person camera does not collide**, so it can clip into mountains and rocks.
 - **Tree canopies are not solid**, to movement or to shots.
 - **Determinism is only claimed for the same build on the same machine.** Prediction will not depend on more than
