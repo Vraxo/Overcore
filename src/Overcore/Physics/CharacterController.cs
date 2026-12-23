@@ -77,6 +77,9 @@ public sealed class CharacterController : Collider
     private bool _detectCollisions = true;
     private Collider? _supportCollider;
     private Vector3 _supportLocalPosition;
+    private Vector3 _supportedAt;
+    // What the current move can reach, so that its many queries do not each search the whole world.
+    private readonly List<Collider> _nearby = [];
     private readonly HashSet<Collider> _activeTriggers = [];
     private readonly Queue<(Collider Trigger, TriggerPhase Phase)> _pendingTriggerEvents = [];
     private bool _dispatchingTriggerEvents;
@@ -146,7 +149,7 @@ public sealed class CharacterController : Collider
     {
         Vector3 frameStart = Transform.WorldPosition;
         Vector3 requestedMotion = motion.Length() < MinMoveDistance ? Vector3.Zero : motion;
-        Vector3 supportMotion = GetSupportMotion(frameStart);
+        Vector3 supportMotion = GetSupportMotion();
         motion = requestedMotion + supportMotion;
 
         List<ControllerColliderHit> contacts = [];
@@ -154,6 +157,7 @@ public sealed class CharacterController : Collider
         Vector3 triggerStartPosition = frameStart;
         _supportCollider = null;
 
+        CollectNearby(motion.Length());
         if (EnableOverlapRecovery) RecoverOverlaps(movementPath);
         Vector3 movementStart = Transform.WorldPosition;
         int recoveryPathCount = movementPath.Count;
@@ -370,6 +374,15 @@ public sealed class CharacterController : Collider
         return true;
     }
 
+    private void CollectNearby(float motionLength)
+    {
+        GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
+        // The motion itself, a step up and back down, overlap recovery (0.5) and the ground probe.
+        Vector3 reach = new(radius + motionLength + StepOffset + 0.5f + SkinWidth + 0.03f);
+        Physics.CollectCollidersForController(
+            Vector3.Min(lower, upper) - reach, Vector3.Max(lower, upper) + reach, _nearby);
+    }
+
     private static void AddMotionSegment(List<MotionSegment> path, Vector3 start, Vector3 end)
     {
         if (Vector3.DistanceSquared(start, end) > 1e-12f) path.Add(new MotionSegment(start, end));
@@ -379,7 +392,7 @@ public sealed class CharacterController : Collider
     {
         GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
         if (Physics.CapsuleCastForController(
-            lower, upper, radius, motion, GameObject!, out RaycastHit result))
+            lower, upper, radius, motion, GameObject!, out RaycastHit result, _nearby))
         {
             hit = new SweepHit(result.Collider, result.Collider as CharacterController,
                 result.Distance, result.Point, result.Normal);
@@ -591,7 +604,11 @@ public sealed class CharacterController : Collider
         }
     }
 
-    private Vector3 GetSupportMotion(Vector3 controllerPosition)
+    /// <summary>
+    /// How far the support has carried the controller since the last move. Measured from where the controller stood
+    /// then, not where it is now, so that setting the transform in between moves the controller for good.
+    /// </summary>
+    private Vector3 GetSupportMotion()
     {
         Collider? support = _supportCollider;
         if (support is null || !support.IsActive || support.IsDestroyed || support.GameObject is not { ActiveInHierarchy: true })
@@ -604,7 +621,7 @@ public sealed class CharacterController : Collider
         Vector3 carriedOffset = Vector3.Transform(
             _supportLocalPosition * supportTransform.LossyScale,
             supportTransform.WorldRotation);
-        return supportTransform.WorldPosition + carriedOffset - controllerPosition;
+        return supportTransform.WorldPosition + carriedOffset - _supportedAt;
     }
 
     private void UpdateSupportPose()
@@ -617,6 +634,7 @@ public sealed class CharacterController : Collider
             return;
         }
 
+        _supportedAt = Transform.WorldPosition;
         Transform supportTransform = support.Transform;
         Vector3 localOffset = Vector3.Transform(
             Transform.WorldPosition - supportTransform.WorldPosition,
@@ -640,7 +658,7 @@ public sealed class CharacterController : Collider
         {
             GetCapsule(out Vector3 lower, out Vector3 upper, out float radius);
             if (!Physics.TryGetCapsulePenetration(lower, upper, radius, GameObject!,
-                out Vector3 correction, out _)) return;
+                out Vector3 correction, out _, _nearby)) return;
 
             float correctionLength = correction.Length();
             if (correctionLength < 1e-5f) return;

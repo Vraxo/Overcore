@@ -10,9 +10,8 @@ namespace Overcore.Networking;
 /// and ocean, cone mountains (the snowy Frosty Peaks included), deterministic tree/rock
 /// scatter, the three Lootopia pickups, the storm wall, match fog, a sun, and the full HUD
 /// (bars, ammo, feed, hitmarker, prompt, storm warning, minimap) — then wires the player:
-/// capsule body, <see cref="LootopiaSession"/> + <see cref="LootopiaMatch"/> +
-/// <see cref="LootopiaEffects"/>, a <see cref="NetworkManager"/> pointed at the Lootopia
-/// server, an inactive remote-avatar template, and three practice-target dummies for
+/// capsule body, <see cref="LootopiaMatch"/> +
+/// <see cref="LootopiaEffects"/>, an inactive remote-avatar template, and three practice-target dummies for
 /// offline fire. Everything is built in <see cref="Start"/> from code, so the template scene
 /// is just the player object carrying this builder and the
 /// <see cref="LootopiaPlayerController"/>. Distances and colours follow Lootopia's island
@@ -21,11 +20,11 @@ namespace Overcore.Networking;
 /// </summary>
 public class LootopiaIslandBuilder : Script
 {
-    public string ServerUrl { get; set; } = "ws://127.0.0.1:4173/play";
-
-    public string PlayerName { get; set; } = "PLAYER";
-
-    public string Playlist { get; set; } = "solo";
+    /// <summary>
+    /// The "host:port" of an OvercoreServer to join. Empty uses the OVERCORE_SERVER environment variable, and
+    /// with neither the match is offline.
+    /// </summary>
+    public string GameServerAddress { get; set; } = string.Empty;
 
     /// <summary>Seed for the deterministic tree/rock scatter (same island every run).</summary>
     public int Seed { get; set; } = 4173;
@@ -69,56 +68,13 @@ public class LootopiaIslandBuilder : Script
         Scene? scene = GameObject!.scene;
         var random = new Random(Seed);
 
-        // --- player kit ------------------------------------------------------
-        GameObject body = Child("Body", GameObject);
-        body.Transform.Position = new Vector3(0f, 0.85f, 0f);
-        body.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.25f, 0.45f, 0.9f)),
-        });
-
-        GameObject gun = Child("Gun", GameObject);
-        gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
-        gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
-        gun.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCube(),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
-        });
-
-        LootopiaSession session = GameObject.AddComponent(new LootopiaSession());
-        LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
-        LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
-        match.Session = session;
-        effects.Session = session;
-        effects.Match = match;
-
-        GameObject networkObject = Root(scene, "Network");
-        networkObject.AddComponent(new NetworkManager
-        {
-            Url = ServerUrl,
-            PlayerName = PlayerName,
-            Playlist = Playlist,
-            AutoJoin = true,
-        });
-
-        GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
-        GameObject avatarBody = Child("Body", avatarTemplate);
-        avatarBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
-        avatarBody.AddComponent(new MeshRenderer
-        {
-            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
-            MeshName = string.Empty,
-            Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
-        });
-        avatarTemplate.SetActive(false);
-        session.RemoteAvatarTemplate = avatarTemplate;
+        // A dedicated server builds the world only: no local player, network client, HUD or meadow.
+        LootopiaMatch? match = RuntimeRole.IsDedicatedServer ? null : BuildPlayerKit(scene);
 
         // --- island dressing ---------------------------------------------------
-        GameObject island = Root(scene, "Island");
+        // Added to the scene once it is complete: a running scene wakes an object's children only as they arrive
+        // with it, and a collider that never wakes is not in the physics world.
+        GameObject island = new("Island");
         MeshActor(island, "Ground", Mesh.CreateCylinder(88f, 4f, radialSegments: 48),
             Solid(new Vector3(0.36f, 0.55f, 0.25f)), new Vector3(0f, -2f, 0f));
         MeshActor(island, "Ocean", Mesh.CreatePlane(500f),
@@ -128,6 +84,13 @@ public class LootopiaIslandBuilder : Script
                 AlphaMode = MaterialAlphaMode.Blend,
             },
             new Vector3(0f, -0.6f, 0f));
+
+        // The walkable top of the island disc, as a box: flat, and past the movement bound on every side.
+        Child("GroundCollider", island).AddComponent(
+            new BoxCollider
+            {
+                Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f), IsStationary = true,
+            });
 
         Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f,
             Solid(new Vector3(0.93f, 0.96f, 0.99f)));
@@ -152,7 +115,10 @@ public class LootopiaIslandBuilder : Script
             GameObject tree = Child("Tree", island);
             tree.Transform.Position = spot;
             tree.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
-            MeshActor(tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
+            GameObject trunkObject = MeshActor(
+                tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
+            // Only the trunk is solid; the canopy hangs low enough that colliding with it would snag heads.
+            trunkObject.AddComponent(new CapsuleCollider { Radius = 0.18f, Height = 2f, IsStationary = true });
             if (random.NextDouble() < 0.35)
             {
                 MeshActor(tree, "Canopy", Mesh.CreateCone(1.2f, 2.6f, radialSegments: 10), leafDark, new Vector3(0f, 2.6f, 0f));
@@ -177,9 +143,15 @@ public class LootopiaIslandBuilder : Script
                 rock, spot + new Vector3(0f, scale * 0.3f, 0f));
             rockObject.Transform.Scale = new Vector3(scale, scale * 0.62f, scale * (0.8f + random.NextSingle() * 0.4f));
             rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+            AddMeshCollider(rockObject);
         }
 
-        BuildMeadow();
+        AddToScene(scene, island);
+
+        if (match is not null)
+        {
+            BuildMeadow();
+        }
 
         // --- gameplay objects ----------------------------------------------------
         foreach ((PickupKind kind, Vector3 spot) in new[]
@@ -192,7 +164,7 @@ public class LootopiaIslandBuilder : Script
             GameObject pickupObject = Root(scene, "Pickup");
             pickupObject.Transform.Position = spot;
             Pickup pickup = pickupObject.AddComponent(new Pickup { Kind = kind });
-            match.Pickups.Add(pickup);
+            match?.Pickups.Add(pickup);
         }
 
         GameObject stormWallObject = Root(scene, "StormWall");
@@ -243,8 +215,59 @@ public class LootopiaIslandBuilder : Script
             });
         }
 
-        BuildHud(scene, match);
-        match.StartMatch();
+        if (match is not null)
+        {
+            BuildHud(scene, match);
+            match.StartMatch();
+        }
+    }
+
+    /// <summary>The local player's body, match components, network client and remote-avatar template.</summary>
+    private LootopiaMatch BuildPlayerKit(Scene? scene)
+    {
+        GameObject body = Child("Body", GameObject!);
+        body.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        body.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.25f, 0.45f, 0.9f)),
+        });
+
+        GameObject gun = Child("Gun", GameObject!);
+        gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
+        gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
+        gun.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
+        });
+
+        LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
+        LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
+        effects.Match = match;
+
+        GameObject avatarTemplate = Root(scene, "RemoteAvatarTemplate");
+        GameObject avatarBody = Child("Body", avatarTemplate);
+        avatarBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
+        avatarBody.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
+        });
+        avatarTemplate.SetActive(false);
+
+        string address = string.IsNullOrWhiteSpace(GameServerAddress)
+            ? Environment.GetEnvironmentVariable("OVERCORE_SERVER") ?? string.Empty
+            : GameServerAddress;
+        if (!string.IsNullOrWhiteSpace(address))
+        {
+            GameObject.AddComponent(new LootopiaOnline { Address = address.Trim(), AvatarTemplate = avatarTemplate });
+        }
+
+        return match;
     }
 
     private void BuildMeadow()
@@ -298,6 +321,10 @@ public class LootopiaIslandBuilder : Script
             Alpha = 0f,
             RaycastTarget = false,
         });
+
+        GameObject crosshair = Ui(hud, "Crosshair", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(4f, 4f));
+        crosshair.AddComponent(new Image { Color = Vector3.One, Alpha = 0.8f, RaycastTarget = false });
 
         GameObject hitmarker = Ui(hud, "Hitmarker", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
             new Vector2(0.5f, 0.5f), Vector2.Zero, new Vector2(10f, 10f));
@@ -376,8 +403,15 @@ public class LootopiaIslandBuilder : Script
     {
         GameObject mountain = MeshActor(parent, name, Mesh.CreateCone(radius, height, radialSegments: 24),
             material, position + new Vector3(0f, height / 2f - 1f, 0f));
+        AddMeshCollider(mountain);
         return mountain;
     }
+
+    private static void AddMeshCollider(GameObject solid) =>
+        solid.AddComponent(new MeshCollider
+        {
+            SharedMesh = solid.GetComponent<MeshRenderer>()!.Mesh, Convex = true, IsStationary = true,
+        });
 
     private static bool NearMountain(Vector3 spot) =>
         Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(36f, 0f, -32f)) < 15f
@@ -420,6 +454,12 @@ public class LootopiaIslandBuilder : Script
     private GameObject Root(Scene? scene, string name)
     {
         GameObject go = new(name);
+        AddToScene(scene, go);
+        return go;
+    }
+
+    private void AddToScene(Scene? scene, GameObject go)
+    {
         if (scene is not null)
         {
             scene.AddGameObject(go);
@@ -428,7 +468,5 @@ public class LootopiaIslandBuilder : Script
         {
             go.Transform.Parent = GameObject!.Transform;
         }
-
-        return go;
     }
 }

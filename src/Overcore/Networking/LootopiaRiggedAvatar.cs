@@ -14,8 +14,8 @@ namespace Overcore.Networking;
 /// Lootopia's <c>aim.ts</c> (docs/rigging.md §5), and drives both from whatever actor driver
 /// shares the object — a <see cref="LootopiaPlayerController"/> (velocity/sector/aim
 /// readouts + camera aim direction), a <see cref="LootopiaBotController"/> (its sector,
-/// speed and blackboard aim angles), or neither, in which case a
-/// <see cref="LootopiaRemoteAvatar"/> owns the Animator parameters and this rig only poses
+/// speed and blackboard aim angles), or neither, in which case
+/// something else owns the Animator parameters and this rig only poses
 /// the aim floor ahead of facing. On a successful import the builder's capsule
 /// <c>Body</c>/<c>Gun</c> children are hidden; if the model cannot be imported they stay —
 /// the capsule remains the honest fallback body.
@@ -27,7 +27,7 @@ namespace Overcore.Networking;
 /// below); docs/rigging.md §5 is the recipe this component implements once, so every avatar
 /// (player, bot, remote template) can share it instead of re-deriving it per template.
 /// </remarks>
-public sealed class LootopiaRiggedAvatar : Script
+public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
 {
     /// <summary>Model to import in <see cref="Start"/>, relative to the project root (or absolute).</summary>
     public string ModelPath { get; set; } = "Assets/ual-mannequin.glb";
@@ -204,7 +204,7 @@ public sealed class LootopiaRiggedAvatar : Script
                     MathF.Cos(yaw) * cosPitch);
             }
         }
-        // No local driver: a LootopiaRemoteAvatar owns the Animator parameters; the rig
+        // No local driver: something else owns the Animator parameters; the rig
         // below still poses the hip-fire floor ahead of facing.
 
         // --- aim: full aim while aiming, hip play keeps the partial floor (aim.ts) ---
@@ -280,8 +280,7 @@ public sealed class LootopiaRiggedAvatar : Script
 
     /// <summary>
     /// The locomotion controller as data: two float parameters, the four pose-flag bools, and one state whose motion is a
-    /// freeform-directional 2D blend tree over the UAL walk ring (docs/animation.md §4.3 — the
-    /// same ring <see cref="LootopiaRemoteAvatar"/> drives for peers). Clips absent from the
+    /// freeform-directional 2D blend tree over the UAL walk ring (docs/animation.md §4.3). Clips absent from the
     /// import are skipped rather than fatal.
     /// </summary>
     private void BuildLocomotion(ImportedModel model)
@@ -290,7 +289,7 @@ public sealed class LootopiaRiggedAvatar : Script
         AnimatorParameter moveX = controller.AddParameter("MoveX", AnimatorParameterType.Float);
         AnimatorParameter moveY = controller.AddParameter("MoveY", AnimatorParameterType.Float);
         // The pose flags the drivers publish (see Update): declared so transitions can
-        // consume them, matching what LootopiaRemoteAvatar writes for peers.
+        // consume them.
         controller.AddParameter("Aiming", AnimatorParameterType.Bool);
         controller.AddParameter("Crouched", AnimatorParameterType.Bool);
         controller.AddParameter("Sliding", AnimatorParameterType.Bool);

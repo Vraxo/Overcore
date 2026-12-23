@@ -187,7 +187,8 @@ internal static class PhysicsCast
         int layerMask,
         QueryTriggerInteraction queryTriggerInteraction,
         GameObject? ignoredObject,
-        bool respectCharacterControllerSettings = false)
+        bool respectCharacterControllerSettings = false,
+        IReadOnlyList<Collider>? candidates = null)
     {
         hit = default;
         if (radius <= 0f || direction.LengthSquared() < 1e-12f || float.IsNaN(maxDistance) || maxDistance <= 0f ||
@@ -211,7 +212,7 @@ internal static class PhysicsCast
         bool hitAnything = false;
         float closest = distanceLimit;
 
-        foreach (Collider collider in world.Colliders)
+        foreach (Collider collider in candidates ?? world.Colliders)
         {
             GameObject? gameObject = collider.GameObject;
             if (collider.IsDestroyed || !collider.IsActive || gameObject is null || !gameObject.ActiveInHierarchy ||

@@ -3,14 +3,13 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
 using System.Numerics;
-using System.Text.Json;
 using Xunit;
 
 namespace Overcore.Tests.Networking;
 
 /// <summary>
 /// Lootopia's client gameplay rules: cadence/ammo/reload, potions, the storm clock,
-/// offline prediction, pickup collection, and online mirroring off the session — replayed
+/// offline prediction and pickup collection — replayed
 /// against the numbers and message texts of combat.ts/storm.ts/matchFlow.ts.
 /// </summary>
 public class LootopiaMatchTests
@@ -259,38 +258,6 @@ public class LootopiaMatchTests
         shield1.Available.Should().BeTrue();
         match.ShotgunReserve.Should().Be(24);
         _ = player;
-    }
-
-    [Fact]
-    public void OnlineDamage_MirrorsServerVitalsAndEliminationEndsMatch()
-    {
-        GameObject player = new("Player");
-        LootopiaSession session = player.AddComponent(new LootopiaSession());
-        session.Start();
-        LootopiaMatch match = player.AddComponent(new LootopiaMatch());
-        match.Session = session;
-        match.StartMatch();
-
-        LootopiaDamage? seen = null;
-        match.Damaged += d => seen = d;
-        bool? won = null;
-        match.MatchFinished += w => won = w;
-
-        static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement.Clone();
-
-        session.ReceiveMessage(Json(
-            """{"type":"damage","self":"me","target":"me","amount":26,"health":74,"shield":24,"eliminated":false,"attacker":"p2"}"""));
-        match.Health.Should().Be(74f);
-        match.Shield.Should().Be(24f);
-        seen.Should().NotBeNull();
-        seen!.Amount.Should().Be(26f);
-        match.Finished.Should().BeFalse();
-
-        session.ReceiveMessage(Json(
-            """{"type":"damage","self":"me","target":"me","amount":5,"health":0,"shield":0,"eliminated":true,"source":"storm"}"""));
-        match.Health.Should().Be(0f);
-        match.Finished.Should().BeTrue();
-        won.Should().BeFalse();
     }
 
     private static Pickup PlacePickup(PickupKind kind, Vector3 position)

@@ -292,8 +292,13 @@ public static class Physics
     // ---- Character controller helpers -------------------------------------------------------------------------
 
     internal static bool CapsuleCastForController(
-        Vector3 point1, Vector3 point2, float radius, Vector3 displacement, GameObject owner, out RaycastHit hit) =>
-        CharacterControllerPhysics.CapsuleCastForController(point1, point2, radius, displacement, owner, out hit);
+        Vector3 point1, Vector3 point2, float radius, Vector3 displacement, GameObject owner, out RaycastHit hit,
+        IReadOnlyList<Collider>? candidates = null) =>
+        CharacterControllerPhysics.CapsuleCastForController(
+            point1, point2, radius, displacement, owner, out hit, candidates);
+
+    internal static void CollectCollidersForController(Vector3 min, Vector3 max, List<Collider> results) =>
+        CharacterControllerPhysics.CollectColliders(min, max, results);
 
     internal static Collider[] ControllerTriggerColliders(GameObject owner) =>
         CharacterControllerPhysics.ControllerTriggerColliders(owner);
@@ -312,8 +317,10 @@ public static class Physics
         CharacterControllerPhysics.OverlapTriggersForController(point1, point2, radius, owner);
 
     internal static bool TryGetCapsulePenetration(
-        Vector3 point1, Vector3 point2, float radius, GameObject owner, out Vector3 correction, out float depth) =>
-        CharacterControllerPhysics.TryGetCapsulePenetration(point1, point2, radius, owner, out correction, out depth);
+        Vector3 point1, Vector3 point2, float radius, GameObject owner, out Vector3 correction, out float depth,
+        IReadOnlyList<Collider>? candidates = null) =>
+        CharacterControllerPhysics.TryGetCapsulePenetration(
+            point1, point2, radius, owner, out correction, out depth, candidates);
 
     // ---- Layers -----------------------------------------------------------------------------------------------
 

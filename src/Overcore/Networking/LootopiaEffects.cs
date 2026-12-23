@@ -6,13 +6,9 @@ using System.Numerics;
 namespace Overcore.Networking;
 
 /// <summary>
-/// Combat visuals from the wire and the local trigger: remote shots (<c>player-shot</c>)
-/// and local fires (<see cref="LootopiaMatch.Fired"/>) become Lootopia's 70 ms muzzle flash
-/// (a small warm sphere) plus tracer ribbon (0xffd868 at half opacity). Remote tracers start
-/// where Lootopia synthesises them when no rig muzzle is handy — shooter position raised to
-/// eye height, pushed 0.7 m along the shot — and run the full 12 m, since the server tells
-/// onlookers nothing about the hit. Attach next to the <see cref="LootopiaSession"/> and
-/// <see cref="LootopiaMatch"/> for the player; both links wire in code (setters subscribe).
+/// Combat visuals: the player's own fire (<see cref="LootopiaMatch.Fired"/>) and other players' shots become
+/// Lootopia's 70 ms muzzle flash (a small warm sphere) plus tracer ribbon (0xffd868 at half opacity). Other
+/// players' tracers run the full 12 m, since a snapshot does not say what they hit.
 /// </summary>
 public class LootopiaEffects : Script
 {
@@ -50,29 +46,9 @@ public class LootopiaEffects : Script
 
     private static readonly Vector4 s_tracerColor = new(1f, 0xD8 / 255f, 0x68 / 255f, 0.5f);
 
-    private LootopiaSession? _session;
     private LootopiaMatch? _match;
     private readonly List<float> _expiries = [];
     private float _clock;
-
-    /// <summary>The session whose remote shots to draw. Setting subscribes immediately.</summary>
-    public LootopiaSession? Session
-    {
-        get => _session;
-        set
-        {
-            if (_session is not null)
-            {
-                _session.RemoteShotReceived -= OnRemoteShot;
-            }
-
-            _session = value;
-            if (_session is not null)
-            {
-                _session.RemoteShotReceived += OnRemoteShot;
-            }
-        }
-    }
 
     /// <summary>The match whose local shots to draw. Setting subscribes immediately.</summary>
     public LootopiaMatch? Match
@@ -95,7 +71,6 @@ public class LootopiaEffects : Script
 
     public override void OnDestroy()
     {
-        Session = null;
         Match = null;
         base.OnDestroy();
     }
@@ -106,30 +81,9 @@ public class LootopiaEffects : Script
         _expiries.RemoveAll(expiry => expiry <= _clock);
     }
 
-    /// <summary>
-    /// The world direction of a Lootopia shot from its yaw/pitch fields. Both engines share
-    /// world axes (X right, Y up, Z toward the default camera), so the components carry over
-    /// unchanged — only character facing needed the session's +π conversion.
-    /// </summary>
-    public static Vector3 ShotDirection(float yaw, float pitch)
-    {
-        float cosPitch = MathF.Cos(pitch);
-        return Vector3.Normalize(new Vector3(
-            MathF.Sin(yaw) * cosPitch,
-            MathF.Sin(pitch),
-            MathF.Cos(yaw) * cosPitch));
-    }
-
-    /// <summary>The remote-shot muzzle origin Lootopia synthesises without a rig: raised, pushed out.</summary>
-    public static Vector3 RemoteMuzzleOrigin(LootopiaPlayerShot shot, Vector3 direction) =>
-        new Vector3(shot.X, 1.3f, shot.Z) + (direction * 0.7f);
-
-    private void OnRemoteShot(LootopiaPlayerShot shot)
-    {
-        Vector3 direction = ShotDirection(shot.Yaw, shot.Pitch);
-        Vector3 origin = RemoteMuzzleOrigin(shot, direction);
-        Spawn(origin, direction, 12f, shot.Weapon);
-    }
+    /// <summary>Draws another player's shot.</summary>
+    public void ShowRemoteShot(Vector3 origin, Vector3 direction, int weapon) =>
+        Spawn(origin, direction, 12f, weapon);
 
     private void OnLocalShot(LootopiaShotInfo info) =>
         Spawn(info.MuzzlePosition, info.Direction, info.BeamLength, info.Weapon);

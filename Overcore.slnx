@@ -12,6 +12,7 @@
   <Project Path="src/OvercoreEditor/OvercoreEditor.csproj" />
   <Project Path="tests/OvercoreEditor.Tests/OvercoreEditor.Tests.csproj" />
   <Project Path="src/OvercoreRuntime/OvercoreRuntime.csproj" />
+  <Project Path="src/OvercoreServer/OvercoreServer.csproj" />
   <Project Path="src/OvercoreEditorSession/OvercoreEditorSession.csproj" />
   <Project Path="tools/OvercoreFrameViewer/OvercoreFrameViewer.csproj" />
   <Project Path="src/OvercoreEditorPhotino/OvercoreEditorPhotino.csproj" />

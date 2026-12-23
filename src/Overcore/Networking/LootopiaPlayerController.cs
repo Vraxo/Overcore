@@ -1,6 +1,7 @@
 using Overcore.Attributes;
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Netcode;
 using System.Numerics;
 
 namespace Overcore.Networking;
@@ -13,29 +14,32 @@ namespace Overcore.Networking;
 /// the minimap/storm wall from match state, and fires through <see cref="LootopiaMatch"/>
 /// along the camera direction. Lives on the player object beside the match/session the
 /// <see cref="LootopiaIslandBuilder"/> wires up; everything is resolved lazily so start
-/// order does not matter. Movement assumes the flat island top at y=0 (the builder's world).
+/// order does not matter. Movement collides with the builder's world through a <see cref="CharacterController"/>.
 /// </summary>
-public class LootopiaPlayerController : Script
+public class LootopiaPlayerController : Script, IClientOnly
 {
-    public const float WalkSpeed = 8f;
-    public const float SprintSpeed = 12.5f;
-    public const float AimSpeed = 4.2f;
-    public const float CrouchSpeed = 3.8f;
-    public const float SlideSpeed = 14.5f;
-    public const float SlideDuration = 0.72f;
-    public const float Gravity = 22f;
-    public const float JumpVelocity = 8.8f;
-    public const float IslandBound = 78f;
+    public const float WalkSpeed = LootopiaMovement.WalkSpeed;
+    public const float SprintSpeed = LootopiaMovement.SprintSpeed;
+    public const float AimSpeed = LootopiaMovement.AimSpeed;
+    public const float CrouchSpeed = LootopiaMovement.CrouchSpeed;
+    public const float SlideSpeed = LootopiaMovement.SlideSpeed;
+    public const float SlideDuration = LootopiaMovement.SlideDuration;
+    public const float Gravity = LootopiaMovement.Gravity;
+    public const float JumpVelocity = LootopiaMovement.JumpVelocity;
+    public const float IslandBound = LootopiaMovement.IslandBound;
     public const float EyeHeight = 1.08f;
+
+    /// <summary>Movement ticks per second; the server must run at the same rate.</summary>
+    public const int TickRate = 60;
 
     [Range(0.0005f, 0.02f, 0.0001f)]
     public float MouseSensitivity { get; set; } = 0.0022f;
 
-    public float HipCameraDistance { get; set; } = 4.4f;
+    public float HipCameraDistance { get; set; } = LootopiaWeapons.HipCameraDistance;
 
-    public float AimCameraDistance { get; set; } = 2.0f;
+    public float AimCameraDistance { get; set; } = LootopiaWeapons.AimCameraDistance;
 
-    public float CameraHeight { get; set; } = 1.7f;
+    public float CameraHeight { get; set; } = LootopiaWeapons.CameraHeight;
 
     /// <summary>World velocity after the last <see cref="Update"/> (movement tiers + jump arc). Read by rigs/avatars posing the body.</summary>
     public Vector3 CurrentVelocity { get; private set; }
@@ -55,8 +59,77 @@ public class LootopiaPlayerController : Script
     /// <summary>True after the last <see cref="Update"/> while off the ground (jumping/falling).</summary>
     public bool IsAirborneNow { get; private set; }
 
+    /// <summary>
+    /// Set while playing on a server: weapons follow the prediction and combat is the server's to judge.
+    /// </summary>
+    public bool ServerOwned { get; set; }
+
+    /// <summary>
+    /// The player being watched after elimination: the camera circles them, not us. Null to watch ourselves.
+    /// </summary>
+    public GameObject? Spectating { get; set; }
+
+    /// <summary>The server tick other players are being drawn at, sent with each command for lag compensation.</summary>
+    public double ViewTick { get; set; }
+
+    /// <summary>Raised with each command after it has been simulated here, one per movement tick.</summary>
+    public event Action<PlayerCommand>? CommandSimulated;
+
+    /// <summary>Puts the player somewhere else, at rest.</summary>
+    public void Respawn(Vector3 position)
+    {
+        _state = LootopiaMovementState.At(position);
+        _previousPosition = position;
+        _lastDrawn = position;
+        Transform.WorldPosition = position;
+        _prediction.Clear();
+        _correction = Vector3.Zero;
+    }
+
+    /// <summary>Multiplies the time fed to the movement clock, to stay in step with a server.</summary>
+    public float TickScale { get; set; } = 1f;
+
+    /// <summary>How many times a server has overruled where this player is.</summary>
+    public int Corrections => _prediction.Corrections;
+
+    /// <summary>
+    /// Takes the server's state for this player as of one of its commands, replaying the newer ones if it was not
+    /// what was predicted. A small correction is blended in over a few frames.
+    /// </summary>
+    public void Reconcile(uint acknowledged, in LootopiaMovementState server)
+    {
+        CharacterController body = LootopiaMovement.Body(GameObject!);
+        float interval = (float)_clock.Interval;
+        // Replaying moves the body, which is this object, so put it back where it was drawn afterwards.
+        Vector3 drawn = Transform.WorldPosition;
+        Vector3 before = _state.Position;
+        if (_prediction.Reconcile(
+            acknowledged, server, ref _state, (state, command) => LootopiaSimulation.Step(state, command, interval, body, out _)))
+        {
+            Vector3 moved = _state.Position - before;
+            _previousPosition += moved;
+            _correction = moved.Length() > SnapDistance ? Vector3.Zero : _correction - moved;
+        }
+
+        Transform.WorldPosition = drawn;
+    }
+
+    // The tracer of a predicted shot, drawn at once. Whether it hit is for the server to say.
+    private void ShowShot(in PlayerCommand command)
+    {
+        (_, Vector3 direction) = LootopiaWeapons.Ray(_state.Position, command.Yaw, command.Pitch, _state.Aiming);
+        Vector3 muzzle = _state.Position + new Vector3(0f, 1.35f, 0f) + (direction * 0.9f);
+        _match!.ShowShot(new LootopiaShotInfo(_state.Arsenal.Weapon, muzzle, direction, 12f, false, null));
+    }
+
+    // Beyond this a correction is a teleport, not something to glide through.
+    private const float SnapDistance = 3f;
+
+    private readonly LootopiaPrediction _prediction = new();
+    // Where the player is drawn relative to where they are, fading to nothing after a correction.
+    private Vector3 _correction;
+
     private LootopiaMatch? _match;
-    private LootopiaSession? _session;
     private GameObject? _cameraObject;
     private Minimap? _minimap;
     private LootopiaStormWall? _stormWall;
@@ -65,12 +138,12 @@ public class LootopiaPlayerController : Script
 
     private float _yaw;
     private float _pitch = -0.08f;
-    private Vector2 _velocity;
-    private float _velocityY;
-    private bool _grounded = true;
-    private bool _crouchToggled;
-    private float _slideTimer;
-    private Vector2 _slideDirection;
+    private readonly FixedTickClock _clock = new(TickRate);
+    private LootopiaMovementState _state = new() { Grounded = true };
+    private Vector3 _previousPosition;
+    private Vector3? _lastDrawn;
+    private PlayerButtons _presses;
+    private uint _commandTick;
     private bool _started;
     private bool _mapOpen = true;
 
@@ -94,96 +167,37 @@ public class LootopiaPlayerController : Script
         // --- look (Lootopia convention: yaw from +Z, pitch up positive) ---
         Vector2 mouse = Input.MouseDelta;
         _yaw -= mouse.X * MouseSensitivity;
-        _pitch = Math.Clamp(_pitch - mouse.Y * MouseSensitivity, -1.35f, 1.35f);
+        _pitch = Math.Clamp(_pitch - mouse.Y * MouseSensitivity, -PlayerCommand.MaxPitch, PlayerCommand.MaxPitch);
 
         float cosPitch = MathF.Cos(_pitch);
         var forward3 = new Vector3(MathF.Sin(_yaw) * cosPitch, MathF.Sin(_pitch), MathF.Cos(_yaw) * cosPitch);
-        var forwardFlat = new Vector2(MathF.Sin(_yaw), MathF.Cos(_yaw));
         var rightFlat = new Vector2(-MathF.Cos(_yaw), MathF.Sin(_yaw));
-
-        // --- movement tiers ---
-        float inputX = (Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f);
-        float inputZ = (Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f);
-        bool shift = Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight);
         bool aiming = Input.IsMouseButtonDown(MouseButton.Right);
-        bool sliding = _slideTimer > 0f;
-        bool crouched = _crouchToggled || sliding;
-        bool sprinting = shift && (inputX != 0f || inputZ != 0f) && !crouched && !aiming;
-        if (sliding)
-        {
-            aiming = false;
-        }
 
-        if ((Input.WasKeyPressed(Key.ControlLeft) || Input.WasKeyPressed(Key.ControlRight)) && _match.Active)
-        {
-            if (shift && _grounded && !sliding)
-            {
-                _slideTimer = SlideDuration;
-                _slideDirection = forwardFlat;
-            }
-            else
-            {
-                _crouchToggled = !_crouchToggled;
-            }
-        }
-
-        if (_slideTimer > 0f)
-        {
-            _slideTimer = Math.Max(0f, _slideTimer - deltaTime);
-            sliding = _slideTimer > 0f;
-            crouched = _crouchToggled || sliding;
-        }
-
-        Vector2 moveDir = Vector2.Zero;
-        if (inputX != 0f || inputZ != 0f)
-        {
-            Vector2 input = Vector2.Normalize(new Vector2(inputX, inputZ));
-            moveDir = (rightFlat * input.X) + (forwardFlat * input.Y);
-        }
-
-        float speed = MoveSpeed(sliding, crouched, sprinting, aiming);
-        Vector2 desired = sliding ? _slideDirection * SlideSpeed : moveDir * speed;
-        _velocity = Accelerate(_velocity, desired, deltaTime, sliding);
-        if (inputX == 0f && inputZ == 0f && !sliding && _velocity.Length() < 0.35f)
-        {
-            _velocity = Vector2.Zero;
-        }
-
-        Vector3 position = Transform.WorldPosition;
-        position.X += _velocity.X * deltaTime;
-        position.Z += _velocity.Y * deltaTime;
-
-        if (Input.WasKeyPressed(Key.Space) && _grounded && _match.Active)
-        {
-            _velocityY = JumpVelocity;
-            _grounded = false;
-        }
-
-        (position.Y, _velocityY, _grounded) = IntegrateVertical(position.Y, _velocityY, deltaTime, _grounded);
-
-        float radius = MathF.Sqrt(position.X * position.X + position.Z * position.Z);
-        if (radius > IslandBound)
-        {
-            float scale = IslandBound / radius;
-            position.X *= scale;
-            position.Z *= scale;
-        }
-
+        // --- movement: input becomes commands, simulated at the fixed tick ---
+        Vector3 position = SimulateMovement(deltaTime, aiming);
+        aiming = aiming && !_state.Sliding;
         Transform.WorldPosition = position;
+        _lastDrawn = Transform.WorldPosition;
         Transform.WorldRotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, _yaw + MathF.PI);
 
         // --- camera rig ---
         if (_cameraObject is not null)
         {
             float distance = aiming ? AimCameraDistance : HipCameraDistance;
-            Vector3 camPos = position + new Vector3(0f, CameraHeight, 0f) - (forward3 * distance);
+            Vector3 focus = Spectating?.Transform.WorldPosition ?? position;
+            Vector3 camPos = focus + new Vector3(0f, CameraHeight, 0f) - (forward3 * distance);
             camPos.Y = Math.Max(camPos.Y, 0.4f);
             _cameraObject.Transform.WorldPosition = camPos;
             _cameraObject.Transform.WorldRotation = LookRotation(forward3);
         }
 
         // --- actions + session feed ---
-        if (_match.Active)
+        if (ServerOwned)
+        {
+            _match.ShowArsenal(_state.Arsenal);
+        }
+        else if (_match.Active)
         {
             if (Input.WasKeyPressed(Key.Number1)) _match.SelectWeapon(0);
             if (Input.WasKeyPressed(Key.Number2)) _match.SelectWeapon(1);
@@ -207,22 +221,15 @@ public class LootopiaPlayerController : Script
             }
         }
 
-        // Readouts for rigs/avatars posing this body (the same values fed to the session below).
-        CurrentVelocity = new Vector3(_velocity.X, _velocityY, _velocity.Y);
+        // Readouts for rigs/avatars posing this body (velocity, aim and pose).
+        bool crouched = _state.Crouched;
+        bool sliding = _state.Sliding;
+        CurrentVelocity = new Vector3(_state.Velocity.X, _state.VerticalVelocity, _state.Velocity.Y);
         CurrentAimDirection = forward3;
         IsAimingNow = aiming;
         IsCrouchedNow = crouched;
         IsSlidingNow = sliding;
-        IsAirborneNow = !_grounded;
-
-        if (_session is not null)
-        {
-            _session.AimDirection = forward3;
-            _session.LocalCrouched = crouched;
-            _session.LocalSliding = sliding;
-            _session.LocalAiming = aiming;
-            _session.LocalAirborne = !_grounded;
-        }
+        IsAirborneNow = !_state.Grounded;
 
         if (Input.WasKeyPressed(Key.M) && _minimap?.GameObject is not null)
         {
@@ -237,33 +244,70 @@ public class LootopiaPlayerController : Script
         }
     }
 
-    /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
-    public static float MoveSpeed(bool sliding, bool crouched, bool sprinting, bool aiming) =>
-        sliding ? SlideSpeed
-        : crouched ? CrouchSpeed
-        : sprinting ? SprintSpeed
-        : aiming ? AimSpeed
-        : WalkSpeed;
-
-    /// <summary>Exponential velocity approach (rate 9/s, 14/s while sliding), as in movePlayer.</summary>
-    public static Vector2 Accelerate(Vector2 current, Vector2 desired, float deltaTime, bool sliding)
+    /// <summary>
+    /// Samples the keyboard into one <see cref="PlayerCommand"/> per tick and runs the shared movement rules on
+    /// it. Returns where to draw the player: between the last two ticks, so motion stays smooth at any frame rate.
+    /// </summary>
+    private Vector3 SimulateMovement(float deltaTime, bool aiming)
     {
-        float blend = 1f - MathF.Exp(-(sliding ? 14f : 9f) * deltaTime);
-        return current + ((desired - current) * blend);
-    }
-
-    /// <summary>Gravity integration with the flat-island ground plane at y=0.</summary>
-    public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded)
-    {
-        if (grounded && velocityY <= 0f && y <= 0f)
+        Vector3 current = Transform.WorldPosition;
+        if (_lastDrawn != current)
         {
-            return (0f, 0f, true);
+            // First frame, or something else moved the player (a spawn or teleport): carry on from there.
+            _state.Position = current;
+            _previousPosition = current;
         }
 
-        velocityY -= Gravity * deltaTime;
-        y += velocityY * deltaTime;
-        return y <= 0f ? (0f, 0f, true) : (y, velocityY, false);
+        // A press can fall between two ticks, so it is held until a tick takes it.
+        if (_match!.Active)
+        {
+            if (Input.WasKeyPressed(Key.Space)) _presses |= PlayerButtons.Jump;
+            if (Input.WasKeyPressed(Key.ControlLeft) || Input.WasKeyPressed(Key.ControlRight)) _presses |= PlayerButtons.Crouch;
+            if (Input.WasKeyPressed(Key.R)) _presses |= PlayerButtons.Reload;
+            if (Input.WasKeyPressed(Key.E)) _presses |= PlayerButtons.Use;
+            if (Input.WasKeyPressed(Key.Number1)) _presses |= PlayerButtons.Weapon1;
+            if (Input.WasKeyPressed(Key.Number2)) _presses |= PlayerButtons.Weapon2;
+            if (Input.WasKeyPressed(Key.Number3)) _presses |= PlayerButtons.Weapon3;
+        }
+
+        PlayerButtons held = PlayerButtons.None;
+        if (Input.IsKeyDown(Key.ShiftLeft) || Input.IsKeyDown(Key.ShiftRight)) held |= PlayerButtons.Sprint;
+        if (aiming) held |= PlayerButtons.Aim;
+        if (Input.IsMouseButtonDown(MouseButton.Left)) held |= PlayerButtons.Fire;
+
+        sbyte moveX = PlayerCommand.Axis((Input.IsKeyDown(Key.D) ? 1f : 0f) - (Input.IsKeyDown(Key.A) ? 1f : 0f));
+        sbyte moveY = PlayerCommand.Axis((Input.IsKeyDown(Key.W) ? 1f : 0f) - (Input.IsKeyDown(Key.S) ? 1f : 0f));
+
+        CharacterController body = LootopiaMovement.Body(GameObject!);
+        for (int ticks = _clock.Advance(deltaTime * TickScale); ticks > 0; ticks--)
+        {
+            double view = Math.Max(0.0, ViewTick);
+            var command = new PlayerCommand(
+                ++_commandTick, moveX, moveY, _yaw, _pitch, held | _presses,
+                (uint)view, (byte)((view - Math.Floor(view)) * 256.0));
+            _presses = PlayerButtons.None;
+            _previousPosition = _state.Position;
+            _state = LootopiaSimulation.Step(_state, command, (float)_clock.Interval, body, out bool fired);
+            if (fired && ServerOwned) ShowShot(command);
+            _prediction.Record(command, _state);
+            CommandSimulated?.Invoke(command);
+        }
+
+        _correction *= MathF.Exp(-12f * deltaTime);
+        return Vector3.Lerp(_previousPosition, _state.Position, Math.Clamp(_clock.Alpha, 0f, 1f)) + _correction;
     }
+
+    /// <summary>Lootopia's movement-tier expression, in its own priority order.</summary>
+    public static float MoveSpeed(bool sliding, bool crouched, bool sprinting, bool aiming) =>
+        LootopiaMovement.MoveSpeed(sliding, crouched, sprinting, aiming);
+
+    /// <summary>Exponential velocity approach (rate 9/s, 14/s while sliding), as in movePlayer.</summary>
+    public static Vector2 Accelerate(Vector2 current, Vector2 desired, float deltaTime, bool sliding) =>
+        LootopiaMovement.Accelerate(current, desired, deltaTime, sliding);
+
+    /// <summary>Gravity integration with the flat-island ground plane at y=0.</summary>
+    public static (float Y, float VelocityY, bool Grounded) IntegrateVertical(float y, float velocityY, float deltaTime, bool grounded) =>
+        LootopiaMovement.IntegrateVertical(y, velocityY, deltaTime, grounded);
 
     /// <summary>World rotation looking along <paramref name="forward"/> with world-up held.</summary>
     public static Quaternion LookRotation(Vector3 forward)
@@ -297,17 +341,14 @@ public class LootopiaPlayerController : Script
         _minimap.StormCenter = LootopiaMatch.StormCenter;
         _minimap.StormRadius = _match.StormRadius;
 
-        if (_session is null)
-        {
-            return;
-        }
-
         var current = new HashSet<string>();
-        foreach ((string id, LootopiaPeerReplica replica) in _session.Peers)
+        foreach ((int id, GameObject avatar) in GameObject!.GetComponent<LootopiaOnline>()?.Others
+            ?? new Dictionary<int, GameObject>())
         {
-            current.Add(id);
-            Vector3 color = replica.Latest.Alive ? new Vector3(0.35f, 1f, 0.45f) : new Vector3(0.45f, 0.45f, 0.45f);
-            _minimap.SetMarker(id, replica.TargetPosition, color);
+            string marker = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            current.Add(marker);
+            Vector3 color = avatar.ActiveSelf ? new Vector3(0.35f, 1f, 0.45f) : new Vector3(0.45f, 0.45f, 0.45f);
+            _minimap.SetMarker(marker, avatar.Transform.WorldPosition, color);
         }
 
         foreach (string stale in _markerIds)
@@ -325,7 +366,6 @@ public class LootopiaPlayerController : Script
     private void ResolveReferences()
     {
         _match ??= GameObject?.GetComponent<LootopiaMatch>();
-        _session ??= GameObject?.GetComponent<LootopiaSession>() ?? LootopiaSession.Instance;
         if (_cameraObject is null)
         {
             _cameraObject = FindSceneObject<Camera>("Camera")?.GameObject;

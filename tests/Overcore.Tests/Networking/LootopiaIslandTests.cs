@@ -24,17 +24,12 @@ public class LootopiaIslandTests
 
         builder.Start();
 
-        LootopiaSession? session = player.GetComponent<LootopiaSession>();
         LootopiaMatch? match = player.GetComponent<LootopiaMatch>();
         LootopiaEffects? effects = player.GetComponent<LootopiaEffects>();
-        session.Should().NotBeNull();
         match.Should().NotBeNull();
         effects.Should().NotBeNull();
-        match!.Session.Should().BeSameAs(session);
-        effects!.Session.Should().BeSameAs(session);
-        effects.Match.Should().BeSameAs(match);
-        session!.RemoteAvatarTemplate.Should().NotBeNull();
-        session.RemoteAvatarTemplate!.ActiveSelf.Should().BeFalse();
+        effects!.Match.Should().BeSameAs(match);
+        FindRoot(scene, "RemoteAvatarTemplate")!.ActiveSelf.Should().BeFalse();
 
         // Match is live with Lootopia's three pickups registered.
         match.Active.Should().BeTrue();
@@ -47,10 +42,6 @@ public class LootopiaIslandTests
         FindRoot(scene, "Fog")!.GetComponent<SceneFog>().Should().NotBeNull();
         FindRoot(scene, "Sun")!.GetComponent<Light>().Should().NotBeNull();
         FindRoot(scene, "Camera")!.GetComponent<Camera>().Should().NotBeNull();
-
-        NetworkManager network = FindRoot(scene, "Network")!.GetComponent<NetworkManager>()!;
-        network.Url.Should().Be("ws://127.0.0.1:4173/play");
-        network.AutoJoin.Should().BeTrue();
 
         // Three practice dummies for offline fire.
         scene.GameObjects.Where(go => go.Name == "Dummy")
@@ -184,6 +175,48 @@ public class LootopiaIslandTests
 
         GameObject camera = FindRoot(scene, "Camera")!;
         camera.Transform.WorldPosition.Should().NotBe(new Vector3(0f, 2f, -5f));
+    }
+
+    [Fact]
+    public void Online_StandsAnAvatarForEveryOtherPlayerInASnapshot()
+    {
+        GameObject player = new("Player");
+        LootopiaOnline online = player.AddComponent(new LootopiaOnline());
+        _ = new Scene("Test.scene", [player]);
+        byte[] state = new byte[LootopiaStateCodec.Size];
+        LootopiaStateCodec.Write(LootopiaMovementState.At(new Vector3(3f, 0f, 4f)), 0f, state);
+
+        online.Apply(new Overcore.Netcode.ServerSnapshot(1, 0, 0, [new(1, state), new(2, state)]), ownId: 1);
+
+        online.Others.Keys.Should().Equal(2);
+        online.Others[2].Transform.WorldPosition.Should().Be(new Vector3(3f, 0f, 4f));
+
+        // Missing from one snapshot is not gone: distant players are not in every one.
+        online.Apply(new Overcore.Netcode.ServerSnapshot(3, 0, 0, [new(1, state)]), ownId: 1);
+        online.Others.Should().ContainKey(2);
+
+        online.Apply(new Overcore.Netcode.ServerSnapshot(100, 0, 0, [new(1, state)]), ownId: 1);
+        online.Others.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Controller_GlidesToWhereTheServerSaysItIs()
+    {
+        GameObject player = new("Player");
+        LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder());
+        LootopiaPlayerController controller = player.AddComponent(new LootopiaPlayerController());
+        _ = new Scene("Test.scene", [player]);
+        builder.Start();
+        controller.Update(1f / 60f);
+        Vector3 drawn = player.Transform.WorldPosition;
+
+        controller.Reconcile(1, LootopiaMovementState.At(drawn + Vector3.UnitX));
+
+        // Not at once, which would be a visible jump.
+        controller.Corrections.Should().Be(1);
+        player.Transform.WorldPosition.Should().Be(drawn);
+        for (int frame = 0; frame < 60; frame++) controller.Update(1f / 60f);
+        Vector3.Distance(player.Transform.WorldPosition, drawn + Vector3.UnitX).Should().BeLessThan(0.01f);
     }
 
     [Fact]

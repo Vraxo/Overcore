@@ -92,6 +92,16 @@ public abstract class Collider : Component
     /// <summary>The smallest upright box, in world space, that holds the shape — Unity's <c>Collider.bounds</c>.</summary>
     public BoundingBox Bounds => ColliderGeometry.Bounds(ColliderGeometry.From(this));
 
+    /// <summary>
+    /// A promise that the collider will not move, turn or scale while it is in the world, so that character
+    /// controllers may keep its bounds instead of working them out again on every move.
+    /// </summary>
+    public bool IsStationary { get; set; }
+
+    private BoundingBox? _stationaryBounds;
+
+    internal BoundingBox QueryBounds => IsStationary ? _stationaryBounds ??= Bounds : Bounds;
+
     /// <summary>Where the shape's centre is in the world.</summary>
     public Vector3 WorldCenter
     {
@@ -243,6 +253,7 @@ public abstract class Collider : Component
     /// </summary>
     internal void UnregisterFromWorld()
     {
+        _stationaryBounds = null;
         PhysicsSystem? world = RegisteredWorld;
         if (world is null && IsRegistered)
         {
@@ -266,6 +277,7 @@ public abstract class Collider : Component
     /// </summary>
     internal void RefreshShape()
     {
+        _stationaryBounds = null;
         if (!IsRegistered)
         {
             return;
