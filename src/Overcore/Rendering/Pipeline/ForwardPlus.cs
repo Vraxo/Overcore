@@ -158,7 +158,7 @@ public static class ForwardPlus
     /// </summary>
     public static CameraBasis FromViewProjection(Matrix4x4 view, Matrix4x4 projection, float nearPlane, float farPlane)
     {
-        Matrix4x4 inverse = Matrix4x4.Invert(view);
+        Matrix4x4.Invert(view, out Matrix4x4 inverse);
         var right = Vector3.Normalize(new Vector3(inverse.M11, inverse.M12, inverse.M13));
         var up = Vector3.Normalize(new Vector3(inverse.M21, inverse.M22, inverse.M23));
         var forward = Vector3.Normalize(new Vector3(-inverse.M31, -inverse.M32, -inverse.M33));

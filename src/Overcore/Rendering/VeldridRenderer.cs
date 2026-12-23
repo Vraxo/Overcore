@@ -443,8 +443,8 @@ public partial class VeldridRenderer : IRenderer
     /// on the asset), and the framebuffer wrapping the resolved texture for the resolve pass.</summary>
     private sealed class ExtraRenderTextureTarget : IDisposable
     {
-        private readonly Texture _drawableColor;
-        private readonly Texture _drawableDepth;
+        private readonly Veldrid.Texture _drawableColor;
+        private readonly Veldrid.Texture _drawableDepth;
 
         public ExtraRenderTextureTarget(
             GraphicsDevice graphicsDevice,
@@ -458,8 +458,8 @@ public partial class VeldridRenderer : IRenderer
 
             // Clone the main MSAA target's signature so the scene/skybox pipelines built for it bind here
             // unchanged (pipelines match framebuffers by attachment formats + sample count, not identity).
-            Texture mainColor = mainMsaaFramebuffer.ColorTargets[0];
-            Texture mainDepth = mainMsaaFramebuffer.DepthTarget
+            Veldrid.Texture mainColor = mainMsaaFramebuffer.ColorTargets[0].Target;
+            Veldrid.Texture mainDepth = mainMsaaFramebuffer.DepthTarget?.Target
                 ?? throw new InvalidOperationException("The main MSAA target has no depth attachment; extra cameras need one to clone.");
 
             _drawableColor = factory.CreateTexture(TextureDescription.Texture2D(
@@ -478,7 +478,7 @@ public partial class VeldridRenderer : IRenderer
             PixelFormat resolvedFormat = descriptor.Color == TargetColorFormat.Rgba16Float
                 ? mainColor.Format
                 : PixelFormat.R8_G8_B8_A8_UNorm;
-            Texture resolvedColor = factory.CreateTexture(TextureDescription.Texture2D(
+            Veldrid.Texture resolvedColor = factory.CreateTexture(TextureDescription.Texture2D(
                 (uint)descriptor.Width, (uint)descriptor.Height, 1, 1,
                 resolvedFormat, TextureUsage.RenderTarget | TextureUsage.Sampled));
             TextureView resolvedView = factory.CreateTextureView(resolvedColor);

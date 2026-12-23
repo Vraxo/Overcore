@@ -459,7 +459,7 @@ internal sealed class SceneRendererRenderPass
 
         if (assignment.DroppedByBudget > 0)
         {
-            Overcore.Logging.Logger.Warning(
+            Overcore.Core.Logging.Logger.Warning(
                 $"[Forward+] {assignment.DroppedByBudget} local light(s) dropped by the {ForwardPlus.DefaultLightBudget}-light budget this frame.");
         }
 
@@ -534,7 +534,7 @@ internal sealed class SceneRendererRenderPass
         }
 
         _warnedTiledTruncation = true;
-        Overcore.Logging.Logger.Warning(
+        Overcore.Core.Logging.Logger.Warning(
             "[Forward+] Tiled light data exceeds the structured-buffer capacity; some tiles will miss local lights this frame.");
     }
 
