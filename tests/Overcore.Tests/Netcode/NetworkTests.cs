@@ -117,9 +117,10 @@ public sealed class NetworkTests : IDisposable
     [Fact]
     public void Snapshots_LeaveOutTheFarAndSendTheMiddleDistanceLessOften()
     {
-        // Player 1 stands at the origin, 2 beside it, 3 in the middle distance and 4 out of range.
-        float[] distances = [0f, 5f, 60f, 120f];
-        Server(spawn: id => new Vector3(distances[id - 1], 0f, 0f));
+        // Player 1 watches, 2 is beside it, 3 in the middle distance and 4 out of range. The island ends at 78 m
+        // from its centre, so 4 is put across it.
+        float[] places = [-60f, -55f, 0f, 60f];
+        Server(spawn: id => new Vector3(places[id - 1], 0f, 0f));
         GameClient viewer = Client();
         Run(10);
         for (int i = 0; i < 3; i++)
