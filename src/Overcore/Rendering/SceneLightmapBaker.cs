@@ -14,11 +14,62 @@ public sealed record SceneLightmapBakeResult(IReadOnlyList<SceneLightmapBakeEntr
     public int GeneratedUvLayouts => Entries.Count(entry => entry.GeneratedUv);
 }
 
-/// <summary>Extracts marked static renderers and supported lights from a scene, bakes them, writes PNG assets, and binds them.</summary>
+/// <summary>
+/// Extracts marked static renderers and supported lights from a scene and bakes them — into <c>.lightmap</c> PNG
+/// assets beside the project (<see cref="BakeAndSave"/>, the editor's bake) or into the renderers themselves
+/// (<see cref="BakeInMemory"/>, for a world built in code that has no asset to name).
+/// </summary>
 public static class SceneLightmapBaker
 {
     private sealed record BakeTarget(GameObject GameObject, MeshRenderer Renderer, Mesh BakeMesh,
         Vector2[]? GeneratedUv, string EncodedUv);
+
+    /// <summary>
+    /// Bakes every enabled <see cref="MeshRenderer.LightmapStatic"/> renderer in <paramref name="scene"/> and attaches
+    /// the result to the renderer as encoded PNG bytes, writing nothing.
+    /// </summary>
+    /// <remarks>
+    /// The path for a world that is built in code — the Lootopia template's island only exists once it has been
+    /// built, so there is no edit-time scene for the editor's bake to see, and no project root to write into. With
+    /// <see cref="MeshRenderer.LightmapRealtime"/> set, the baked ambient and the realtime sun meet without
+    /// double-counting: the shader skips the ambient term a lightmap replaces and keeps the direct one.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">No static renderer, a transparent one, or an empty chart.</exception>
+    public static SceneLightmapBakeResult BakeInMemory(Scene scene, LightmapBakeSettings? settings = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        LightmapBakeSettings bakeSettings = settings ?? new LightmapBakeSettings();
+        bakeSettings.Validate();
+
+        (GameObject GameObject, MeshRenderer Renderer)[] renderers = StaticRenderers(scene);
+        (BakeTarget[] targets, IReadOnlyList<BakedLightmap> baked) =
+            BakeTargets(scene, renderers, bakeSettings, cancellationToken);
+
+        List<SceneLightmapBakeEntry> entries = new(renderers.Length);
+        for (int index = 0; index < renderers.Length; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            BakedLightmap map = baked[index];
+            RequireCharts(renderers[index].GameObject, map);
+
+            // Bound as bytes rather than as a file: the renderer's texture path accepts either, and prefers bytes,
+            // so a code-built world needs no project root and leaves no asset behind.
+            BakeTarget target = targets[index];
+            target.Renderer.LightmapTextureData = map.EncodePng();
+            if (target.GeneratedUv is { } uv)
+            {
+                target.Renderer.LightmapUvData = target.EncodedUv;
+                target.Renderer.Mesh = LightmapUvLayout.Expand(target.Renderer.Mesh, uv);
+            }
+
+            entries.Add(new SceneLightmapBakeEntry(renderers[index].GameObject, string.Empty,
+                map.CoveredTexels, map.OverlappedTexels, target.GeneratedUv is not null));
+        }
+
+        scene.IsDirty = true;
+        return new SceneLightmapBakeResult(entries);
+    }
 
     public static SceneLightmapBakeResult BakeAndSave(Scene scene, string projectRoot,
         LightmapBakeSettings? settings = null, CancellationToken cancellationToken = default)
@@ -29,49 +80,9 @@ public static class SceneLightmapBaker
         bakeSettings.Validate();
         string root = Path.GetFullPath(projectRoot);
 
-        var renderers = scene.GameObjects
-            .Where(go => go.ActiveInHierarchy)
-            .Select(go => (GameObject: go, Renderer: go.GetComponent<MeshRenderer>()))
-            .Where(item => item.Renderer is { Enabled: true, LightmapStatic: true } &&
-                           item.GameObject.GetComponent<SkinnedMesh>() is null)
-            .Select(item => (item.GameObject, Renderer: item.Renderer!))
-            .ToArray();
-        if (renderers.Length == 0)
-            throw new InvalidOperationException("No enabled, active MeshRenderers are marked Lightmap Static.");
-        foreach (var item in renderers)
-        {
-            if (item.Renderer.Mesh.Submeshes.Any(submesh => item.Renderer.GetMaterial(submesh.MaterialIndex).AlphaMode == MaterialAlphaMode.Blend))
-                throw new InvalidOperationException($"'{item.GameObject.Name}' has a transparent material and cannot contribute to this lightmap pass.");
-        }
-
-        BakeTarget[] targets = renderers.Select(item => PrepareTarget(item.GameObject, item.Renderer, bakeSettings)).ToArray();
-        LightmapBakeMesh[] meshes = targets.Select(target => new LightmapBakeMesh(
-            target.GameObject.Name, target.BakeMesh.Vertices, target.BakeMesh.Indices,
-            target.GameObject.Transform.GetModelMatrix(), target.GameObject.Layer,
-            BuildAlbedoByIndex(target.BakeMesh, target.Renderer))).ToArray();
-        BakedLight[] lights = scene.GameObjects
-            .Where(go => go.ActiveInHierarchy)
-            .SelectMany(go => go.GetComponents<Light>().Where(light => light.Enabled && light.ContributeToLightmap)
-                .Select(light => (GameObject: go, Light: light)))
-            .Where(item => item.Light.Type is LightType.Directional or LightType.Point or LightType.Spot)
-            .Select(item => new BakedLight(
-                item.Light.Type switch
-                {
-                    LightType.Directional => LightmapLightType.Directional,
-                    LightType.Point => LightmapLightType.Point,
-                    _ => LightmapLightType.Spot
-                },
-                item.GameObject.Transform.WorldPosition,
-                item.GameObject.Transform.Forward,
-                item.Light.Color,
-                item.Light.Intensity,
-                item.Light.Range,
-                item.Light.CullingMask.Value,
-                item.Light.InnerConeAngle,
-                item.Light.OuterConeAngle))
-            .ToArray();
-
-        IReadOnlyList<BakedLightmap> baked = LightmapBaker.Bake(meshes, lights, bakeSettings, cancellationToken);
+        (GameObject GameObject, MeshRenderer Renderer)[] renderers = StaticRenderers(scene);
+        (BakeTarget[] targets, IReadOnlyList<BakedLightmap> baked) =
+            BakeTargets(scene, renderers, bakeSettings, cancellationToken);
         string assetDirectory = Path.Combine(root, "Assets", "Lightmaps");
         Directory.CreateDirectory(assetDirectory);
         var pending = new List<(MeshRenderer Renderer, string AbsolutePath, string RelativePath, byte[] Png, BakeTarget Target)>();
@@ -79,8 +90,7 @@ public static class SceneLightmapBaker
         {
             cancellationToken.ThrowIfCancellationRequested();
             BakedLightmap map = baked[index];
-            if (map.CoveredTexels == 0)
-                throw new InvalidOperationException($"'{renderers[index].GameObject.Name}' has no rasterized UV1 charts. Increase the resolution or check its mesh triangles.");
+            RequireCharts(renderers[index].GameObject, map);
             byte[] png = map.EncodePng();
             string hash = Convert.ToHexString(SHA256.HashData(png).AsSpan(0, 6)).ToLowerInvariant();
             string fileName = $"{renderers[index].GameObject.Id:N}_{hash}.png";
@@ -131,6 +141,87 @@ public static class SceneLightmapBaker
         return new SceneLightmapBakeResult(pending.Select((item, index) => new SceneLightmapBakeEntry(
             renderers[index].GameObject, item.RelativePath, baked[index].CoveredTexels,
             baked[index].OverlappedTexels, item.Target.GeneratedUv is not null)).ToArray());
+    }
+
+    /// <summary>
+    /// The scene's enabled, active renderers marked <see cref="MeshRenderer.LightmapStatic"/>, with a skinned mesh's
+    /// dynamic geometry excluded. Refuses a transparent one: it has no place in a baked pass.
+    /// </summary>
+    private static (GameObject GameObject, MeshRenderer Renderer)[] StaticRenderers(Scene scene)
+    {
+        var renderers = scene.GameObjects
+            .Where(go => go.ActiveInHierarchy)
+            .Select(go => (GameObject: go, Renderer: go.GetComponent<MeshRenderer>()))
+            .Where(item => item.Renderer is { Enabled: true, LightmapStatic: true } &&
+                           item.GameObject.GetComponent<SkinnedMesh>() is null)
+            .Select(item => (item.GameObject, Renderer: item.Renderer!))
+            .ToArray();
+        if (renderers.Length == 0)
+        {
+            throw new InvalidOperationException("No enabled, active MeshRenderers are marked Lightmap Static.");
+        }
+
+        foreach (var item in renderers)
+        {
+            if (item.Renderer.Mesh.Submeshes.Any(submesh =>
+                    item.Renderer.GetMaterial(submesh.MaterialIndex).AlphaMode == MaterialAlphaMode.Blend))
+            {
+                throw new InvalidOperationException(
+                    $"'{item.GameObject.Name}' has a transparent material and cannot contribute to this lightmap pass.");
+            }
+        }
+
+        return renderers;
+    }
+
+    /// <summary>
+    /// Prepares each target's charts, gathers the scene's bake-contributing lights and runs the bake — the half both
+    /// entry points share, so a runtime bake and a file bake see the same world.
+    /// </summary>
+    private static (BakeTarget[] Targets, IReadOnlyList<BakedLightmap> Baked) BakeTargets(
+        Scene scene,
+        (GameObject GameObject, MeshRenderer Renderer)[] renderers,
+        LightmapBakeSettings settings,
+        CancellationToken cancellationToken)
+    {
+        BakeTarget[] targets = renderers.Select(item => PrepareTarget(item.GameObject, item.Renderer, settings)).ToArray();
+        LightmapBakeMesh[] meshes = targets.Select(target => new LightmapBakeMesh(
+            target.GameObject.Name, target.BakeMesh.Vertices, target.BakeMesh.Indices,
+            target.GameObject.Transform.GetModelMatrix(), target.GameObject.Layer,
+            BuildAlbedoByIndex(target.BakeMesh, target.Renderer))).ToArray();
+        BakedLight[] lights = scene.GameObjects
+            .Where(go => go.ActiveInHierarchy)
+            .SelectMany(go => go.GetComponents<Light>().Where(light => light.Enabled && light.ContributeToLightmap)
+                .Select(light => (GameObject: go, Light: light)))
+            .Where(item => item.Light.Type is LightType.Directional or LightType.Point or LightType.Spot)
+            .Select(item => new BakedLight(
+                item.Light.Type switch
+                {
+                    LightType.Directional => LightmapLightType.Directional,
+                    LightType.Point => LightmapLightType.Point,
+                    _ => LightmapLightType.Spot
+                },
+                item.GameObject.Transform.WorldPosition,
+                item.GameObject.Transform.Forward,
+                item.Light.Color,
+                item.Light.Intensity,
+                item.Light.Range,
+                item.Light.CullingMask.Value,
+                item.Light.InnerConeAngle,
+                item.Light.OuterConeAngle))
+            .ToArray();
+
+        return (targets, LightmapBaker.Bake(meshes, lights, settings, cancellationToken));
+    }
+
+    /// <summary>Refuses a renderer whose charts covered no texel: a bake that silently skipped it would look lit.</summary>
+    private static void RequireCharts(GameObject gameObject, BakedLightmap map)
+    {
+        if (map.CoveredTexels == 0)
+        {
+            throw new InvalidOperationException(
+                $"'{gameObject.Name}' has no rasterized UV1 charts. Increase the resolution or check its mesh triangles.");
+        }
     }
 
     /// <summary>

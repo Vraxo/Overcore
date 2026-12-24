@@ -386,6 +386,14 @@ public class MeshRenderer : Component, IDisposable
     [DragDropTarget("ASSET_PATH_TEXTURE")]
     public string LightmapTextureName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// This renderer's baked linear-RGB lightmap as encoded PNG bytes, for a world that builds itself in code and has
+    /// no asset file to name (<see cref="SceneLightmapBaker.BakeInMemory"/>). Preferred over
+    /// <see cref="LightmapTextureName"/> when both are set.
+    /// </summary>
+    [HideInInspector]
+    public byte[]? LightmapTextureData { get; set; }
+
     /// <summary>Serialized per-index UV seams generated for this renderer when the source mesh lacks UV1.</summary>
     [HideInInspector]
     public string LightmapUvData { get; set; } = string.Empty;

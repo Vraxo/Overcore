@@ -786,9 +786,14 @@ internal sealed class OpenGLSceneRendererRenderPass
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
             if (ReferenceEquals(passProgram, _renderer._static))
             {
-                bool hasLightmap = !string.IsNullOrWhiteSpace(renderer.LightmapTextureName) && resourceManager is not null;
+                // A bake that ran in memory carries its bytes on the renderer; a bake that ran in the editor carries a
+                // path. Both are linear, and either way the program only needs to know that a map exists.
+                bool hasLightmap = resourceManager is not null &&
+                    (renderer.LightmapTextureData is { Length: > 0 } || !string.IsNullOrWhiteSpace(renderer.LightmapTextureName));
                 ITexture? lightmap = hasLightmap
-                    ? resourceManager!.GetTexture(renderer.LightmapTextureName, TextureColorSpace.Linear)
+                    ? renderer.LightmapTextureData is { Length: > 0 } data
+                        ? resourceManager!.GetTexture(data, TextureColorSpace.Linear)
+                        : resourceManager!.GetTexture(renderer.LightmapTextureName, TextureColorSpace.Linear)
                     : null;
                 OpenGLSceneRendererMaterialBinding.BindMaterialTexture(lightmap, TextureUnit.Texture1);
                 program.UploadLightmap(!hasLightmap ? 0 : renderer.LightmapRealtime ? 2 : 1);

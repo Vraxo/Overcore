@@ -187,6 +187,11 @@ public class LootopiaIslandBuilder : Script
             Color = new Vector3(1f, 0.95f, 0.85f),
             Intensity = 2.2f,
             AmbientStrength = 0.45f,
+
+            // The sun stays realtime, so every object — including the player, which no lightmap can follow — keeps
+            // its direct light and its shadow. What the static bake adds is the ambient it occludes, which the shader
+            // gives up in mixed mode and never counts twice (docs/lightmapping.md).
+            ContributeToLightmap = false,
         });
         _grass?.SetShaderParameter("sunDirection", -sunObject.Transform.Forward);
 

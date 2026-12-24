@@ -347,6 +347,7 @@ public sealed class RenderList
                     && material.EnableInstancing
                     && string.IsNullOrEmpty(material.ShaderName)
                     && string.IsNullOrEmpty(renderer.LightmapTextureName)
+                    && renderer.LightmapTextureData is null
                     && renderer.Mesh.MorphTargets.Count == 0
                     && skinnedMesh is not { BlendShapeCount: > 0 };
 

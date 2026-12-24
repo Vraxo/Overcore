@@ -28,6 +28,12 @@ calls and triangles, and the benchmark reports avg/min/p99/worst over five secon
 (`docs/render-diagnostics.md`). The rebuild composes the same frame without touching the shader — that is the
 point of the views being the engine's.
 
+The island is **not** lightmapped, and that is a recorded decision rather than an omission: its receivers are
+lathe primitives whose parametric UVs collapse at the caps and poles, and the per-triangle fallback is coarser than
+the occlusion at island scale (a 48-segment ground triangle spans ~11.5 m). The runtime bake path it would need
+exists — `SceneLightmapBaker.BakeInMemory` — but a quality chart unwrap is the missing half
+(`docs/lightmapping.md`).
+
 The island bakes its own light probes at start — a 4×3×4 grid over the play space, against the geometry the
 builder just made (`docs/light-probes.md`). That is what gives the moving player the light the static island
 cannot: darker under a canopy, warm where the meadow bounces sun. A project with an authored level would bake
