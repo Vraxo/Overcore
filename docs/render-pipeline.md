@@ -504,7 +504,7 @@ not this scene's claim (§1, status note).
   the published answer and is behind the same interface, not built until a scene measures the need.
 - **Not dynamic GI.** Light probes for moving characters and any Lumen/Enlighten analogue are untouched: interiors
   still lean on the CPU lightmap bake (`docs/lightmapping.md` — single diffuse bounce, no probes, no emissive GI)
-  and IBL. A `LightProbeGroup` is its own layer, in the avatar.md spirit of "the honest next document".
+  and IBL. A `LightProbeGroup` was its own layer, in the avatar.md spirit of "the honest next document"; it has since landed — see [Light Probes](light-probes.md), whose §7 contracts the renderer side of it.
 - **No texture streaming.** Bundles materialise whole entries (`docs/addressables.md` §8); mip-tail residency for
   an 8 km island is real future work and §4.7's cells stream *geometry scenes*, not texture tails.
 - **Transparent objects stay centre-sorted.** Intersecting transparency is unsolved in both backends today

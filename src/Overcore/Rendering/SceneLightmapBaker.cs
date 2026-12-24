@@ -133,7 +133,11 @@ public static class SceneLightmapBaker
             baked[index].OverlappedTexels, item.Target.GeneratedUv is not null)).ToArray());
     }
 
-    private static Vector3[] BuildAlbedoByIndex(Mesh mesh, MeshRenderer renderer)
+    /// <summary>
+    /// One albedo per index: the vertex colour times the material's base-colour factor. Shared with
+    /// <see cref="Lighting.SceneLightProbeBaker"/> so a probe bounces exactly the colour a texel bakes.
+    /// </summary>
+    internal static Vector3[] BuildAlbedoByIndex(Mesh mesh, MeshRenderer renderer)
     {
         var albedo = new Vector3[mesh.Indices.Length];
         foreach (MeshSubmesh submesh in mesh.Submeshes)
