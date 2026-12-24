@@ -68,11 +68,14 @@ public class LootopiaIslandTests
         GameObject hud = FindRoot(scene, "HUD")!;
         hud.GetComponent<Canvas>().Should().NotBeNull();
         hud.GetComponent<LootopiaHud>().Should().NotBeNull();
+
+        // F2 benchmarks and F3 cycles the debug view; the readout is the Text it binds.
+        hud.GetComponent<LootopiaDiagnostics>().Should().NotBeNull();
         foreach (string name in new[]
         {
             "DamageFlash", "FeedLabel", "FeedText", "StormWarning", "Hitmarker",
             "HealthBarFill", "ShieldBarFill", "AmmoText", "ReserveText", "PromptText",
-            "Minimap", "Storm Ring",
+            "Minimap", "Storm Ring", "DiagnosticsText",
         })
         {
             FindDescendant(hud, name).Should().NotBeNull($"the HUD carries a '{name}' graphic");

@@ -95,8 +95,16 @@ internal sealed class OpenGLSceneRendererRenderPass
             Time.ElapsedTime,
             tiledHeader);
 
+        // The counters describe this pass, so they start where it does.
+        _renderer.Counters = FrameCounters.Empty;
+
+        // One screen has one view: it is resolved once here rather than per draw, so every program in the pass —
+        // including a custom-shader variant, which reads it in PrepareVariant — draws the same channel.
+        DebugView debugView = RenderDiagnostics.View;
+
         _renderer._static.Use();
         _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._static.UploadDebugView(debugView);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
         _renderer._static.UploadTiledLights(tiledHeader);
         _renderer._static.UploadLocalShadowData(shadows);
@@ -105,15 +113,26 @@ internal sealed class OpenGLSceneRendererRenderPass
         // program's uniforms belong to it, and a run must never find another program's matrices in its slots.
         _renderer._staticInstanced.Use();
         _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._staticInstanced.UploadDebugView(debugView);
         _renderer._staticInstanced.UploadLights(lit, encodeBakeFlags: true);
         _renderer._staticInstanced.UploadTiledLights(tiledHeader);
         _renderer._staticInstanced.UploadLocalShadowData(shadows);
+
+        // Wireframe is a rasteriser state, not a shader one: the channels above are drawn by the fragment stage, this
+        // one by the polygon mode. It is set here and cleared below rather than per draw, because it costs a state
+        // change and nothing between these two lines draws anything but scene geometry.
+        bool wireframe = debugView == DebugView.Wireframe;
+        if (wireframe)
+        {
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
+        }
 
         DrawObjects(list, shadows, shadowTexture, cameraForward, resourceManager);
         DrawScriptRuns(list, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
         _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._skinned.UploadDebugView(debugView);
         _renderer._skinned.UploadLights(lit);
         _renderer._skinned.UploadTiledLights(tiledHeader);
         _renderer._skinned.UploadLocalShadowData(shadows);
@@ -123,6 +142,15 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         DrawSkinnedObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
         DrawTransparentObjects(objects, view, shadows, shadowTexture, cameraForward, resourceManager);
+
+        if (wireframe)
+        {
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
+        }
+
+        // The frame is counted: a benchmark reads it from RenderDiagnostics, which is how a script with no handle on
+        // the renderer can say what a frame cost.
+        RenderDiagnostics.LastFrame = _renderer.Counters;
 
         // Nothing is left bound to the receiver's unit, so the next frame's first draw cannot sample a stale map.
         GL.ActiveTexture(OpenGLSceneRenderer.ShadowMapTextureUnit);
@@ -264,6 +292,7 @@ internal sealed class OpenGLSceneRendererRenderPass
                 GL.BindVertexArray(instancedData.VaoHandle);
                 IntPtr instancedIndexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
                 GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, instancedIndexOffset, run.Instances.Count);
+                _renderer.CountDraw(run.Submesh.IndexCount, run.Instances.Count);
                 GL.BindVertexArray(0);
                 continue;
             }
@@ -285,6 +314,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             GL.BindVertexArray(data.VaoHandle);
             IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            _renderer.CountDraw(run.Submesh.IndexCount);
             GL.BindVertexArray(0);
         }
 
@@ -308,6 +338,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             MeshSubmesh submesh = run.Mesh.Submeshes[0];
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+            _renderer.CountDraw(submesh.IndexCount, run.Instances.Count);
             GL.BindVertexArray(0);
         }
 
@@ -352,6 +383,7 @@ internal sealed class OpenGLSceneRendererRenderPass
                     SetPrepassCull(material.DoubleSided);
                     IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
                     GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+                    _renderer.CountDraw(submesh.IndexCount);
                 }
 
                 GL.BindVertexArray(0);
@@ -423,6 +455,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.BindVertexArray(data.VaoHandle);
         IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
         GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        _renderer.CountDraw(run.Submesh.IndexCount, run.Instances.Count);
         GL.BindVertexArray(0);
 
         // DrawBound leaves the cull state at the static default; an instanced run must leave it there too, or the
@@ -496,6 +529,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         MeshSubmesh submesh = run.Mesh.Submeshes[0];
         IntPtr indexOffset = (int)(submesh.IndexStart * sizeof(uint));
         GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        _renderer.CountDraw(submesh.IndexCount, run.Instances.Count);
         GL.BindVertexArray(0);
 
         GL.Enable(EnableCap.CullFace);
@@ -675,6 +709,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         variant.Program.UploadLights(frame.Lights, encodeBakeFlags: !skinned);
         variant.Program.UploadTiledLights(frame.TiledLightHeader);
         variant.Program.UploadLocalShadowData(frame.Shadows);
+        variant.Program.UploadDebugView(RenderDiagnostics.View);
         if (skinned)
         {
             GL.Uniform1(variant.BoneTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
@@ -770,6 +805,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            _renderer.CountDraw(submesh.IndexCount);
         }
         if (!ReferenceEquals(current, passProgram))
         {

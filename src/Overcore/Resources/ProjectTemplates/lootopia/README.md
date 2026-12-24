@@ -16,6 +16,12 @@ locomotion blend tree + aim rig on the same Player object. Both pieces are engin
 now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI layer
 (`AIController` + `LootopiaBotController` posts the sector/aim the rig reads).
 
+Press **F3** to cycle the debug view (albedo, normals, roughness, metallic, occlusion, shadow, emission, the
+probe field, wireframe) and **F2** to benchmark the frame: the readout in the top-left shows frame time, draw
+calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards
+(`docs/render-diagnostics.md`). The rebuild composes the same frame without touching the shader — that is the
+point of the views being the engine's.
+
 The island bakes its own light probes at start — a 4×3×4 grid over the play space, against the geometry the
 builder just made (`docs/light-probes.md`). That is what gives the moving player the light the static island
 cannot: darker under a canopy, warm where the meadow bounces sun. A project with an authored level would bake

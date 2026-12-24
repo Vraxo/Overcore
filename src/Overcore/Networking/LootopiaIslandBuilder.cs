@@ -394,6 +394,26 @@ public class LootopiaIslandBuilder : Script
             new Vector2(0.5f, 1f), new Vector2(0f, -96f), new Vector2(340f, 24f));
         prompt.AddComponent(new Text { Content = string.Empty, FontSize = 20f, RaycastTarget = false });
 
+        // Diagnostics (top-left): frame time, what the colour pass drew, and the active debug view, with F2 running
+        // a benchmark and F3 cycling the view. This is the native equivalent of a browser build's /?benchmark and
+        // &view= channels, and the readout a graphics comparison is actually made with.
+        GameObject diagnostics = Ui(hud, "DiagnosticsText", new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(0f, 1f), new Vector2(16f, -16f), new Vector2(560f, 92f));
+        diagnostics.AddComponent(new Text
+        {
+            Content = string.Empty,
+            FontSize = 14f,
+            Color = new Vector3(0.75f, 0.85f, 0.95f),
+            HorizontalAlignment = HorizontalTextAlignment.Start,
+            VerticalAlignment = VerticalTextAlignment.Top,
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        // Added after the Text exists, though the script also binds lazily: a component whose Start has already run
+        // by the time its sibling is added would otherwise have nowhere to write.
+        hud.AddComponent(new LootopiaDiagnostics());
+
         // Minimap (top-right; the storm ring is an authored square border — no ring texture
         // ships with the template, and the minimap scales whatever graphic it finds).
         GameObject minimapObject = Ui(hud, "Minimap", new Vector2(1f, 0f), new Vector2(1f, 0f),

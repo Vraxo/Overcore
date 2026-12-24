@@ -178,6 +178,10 @@ uniform bool uHasDirLight;
 uniform int uProbeLighting;
 uniform vec3 uProbeSH[9];
 
+// The debug channel, by value from Overcore.Rendering.DebugView. One uniform compare per fragment when off; when
+// on, the input it names is written straight out before fog, because a fogged albedo view is a lie about albedo.
+uniform int uDebugView;
+
 // The Lambertian response per unit albedo, band-convolved: the shader mirror of
 // SphericalHarmonicsL2.Evaluate. k = (1, 2/3, 1/4) is applied per band as the coefficients are read, and the
 // clamp is the same one a bake applies before it stores a field — a ringing reconstruction can go negative.
@@ -797,5 +801,21 @@ void main()
 
     result += s.emission;
     result += bakedContribution;
-    FragColor = vec4(ApplyFog(result), base.a);
+    // The debug channels replace the final colour rather than tinting it: a lighting bug is found by looking at the
+    // input that is wrong, so each view is that input undiluted, and fog is skipped so that the view is of the
+    // surface rather than of the distance. The numbers are DebugView's (§ RenderDiagnostics), and 9 is the wireframe
+    // view, which the renderer draws by switching the polygon mode — the shading here is left alone for it.
+    if (uDebugView != 0)
+    {
+        if (uDebugView == 1) result = albedo;
+        else if (uDebugView == 2) result = norm * 0.5 + 0.5;
+        else if (uDebugView == 3) result = vec3(roughness);
+        else if (uDebugView == 4) result = vec3(metallic);
+        else if (uDebugView == 5) result = vec3(ao);
+        else if (uDebugView == 6) result = vec3(shadow);
+        else if (uDebugView == 7) result = s.emission;
+        else if (uDebugView == 8) result = uProbeLighting != 0 ? ProbeIrradiance(norm) : vec3(0.0);
+    }
+
+    FragColor = vec4(uDebugView != 0 ? result : ApplyFog(result), base.a);
 }
