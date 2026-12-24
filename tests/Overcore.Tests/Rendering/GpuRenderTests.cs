@@ -211,6 +211,7 @@ public class GpuRenderTests
         scenes.Start();
         session.Lights.Clear();
         session.Lights.AddRange(scene.Lights);
+        session.Fog = scene.Fog;
         GameObject eye = View(new Vector3(0f, 3f, 7f), pitchDegrees: -18f);
 
         session.Render(eye, [.. scenes.GameObjects]);
@@ -666,6 +667,8 @@ public class GpuRenderTests
 
         public OpenTKResourceManager Resources => _resources;
 
+        public SceneFog? Fog { get; set; }
+
         /// <summary>The lights the next frames are drawn with: the sun, unless a test changes them.</summary>
         public List<Light> Lights { get; }
 
@@ -689,7 +692,7 @@ public class GpuRenderTests
             try
             {
 #pragma warning disable CS0612 // The renderer's frame entry point is marked obsolete and is what every host calls.
-                _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, null, objects, Lights, null!, Width, Height, 1f);
+                _renderer.RenderFrame(eye.GetComponent<Camera>()!, null!, Fog, objects, Lights, null!, Width, Height, 1f);
 #pragma warning restore CS0612
             }
             finally

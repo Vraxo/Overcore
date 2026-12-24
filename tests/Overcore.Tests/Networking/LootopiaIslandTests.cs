@@ -43,6 +43,10 @@ public class LootopiaIslandTests
         FindRoot(scene, "Sun")!.GetComponent<Light>().Should().NotBeNull();
         FindRoot(scene, "Camera")!.GetComponent<Camera>().Should().NotBeNull();
 
+        // The sun and the fog are made after the scene first looked for them.
+        scene.Lights.Should().ContainSingle(light => light.Type == LightType.Directional);
+        scene.Fog.Should().NotBeNull();
+
         // Three practice dummies for offline fire.
         scene.GameObjects.Where(go => go.Name == "Dummy")
             .Should().HaveCount(3);
