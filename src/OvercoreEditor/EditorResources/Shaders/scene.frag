@@ -171,6 +171,30 @@ uniform int uDoubleSided;
 uniform DirLight uDirLight;
 uniform bool uHasDirLight;
 
+// Light probes (docs/light-probes.md): the indirect light at this object, as order-2 spherical harmonics in
+// Unity's coefficient order, interpolated on the CPU at the object's centre and uploaded per draw. uProbeLighting
+// is 0 unless the scene has probe coverage, and then the flat ambient term is used instead — a scene without
+// probes draws exactly what it drew before this layer existed.
+uniform int uProbeLighting;
+uniform vec3 uProbeSH[9];
+
+// The Lambertian response per unit albedo, band-convolved: the shader mirror of
+// SphericalHarmonicsL2.Evaluate. k = (1, 2/3, 1/4) is applied per band as the coefficients are read, and the
+// clamp is the same one a bake applies before it stores a field — a ringing reconstruction can go negative.
+vec3 ProbeIrradiance(vec3 n)
+{
+    vec3 band0 = uProbeSH[0] * 0.282095;
+    vec3 band1 = uProbeSH[1] * (0.488603 * n.y)
+               + uProbeSH[2] * (0.488603 * n.z)
+               + uProbeSH[3] * (0.488603 * n.x);
+    vec3 band2 = uProbeSH[4] * (1.092548 * n.x * n.y)
+               + uProbeSH[5] * (1.092548 * n.y * n.z)
+               + uProbeSH[6] * (0.315392 * (3.0 * n.z * n.z - 1.0))
+               + uProbeSH[7] * (1.092548 * n.x * n.z)
+               + uProbeSH[8] * (0.546274 * (n.x * n.x - n.y * n.y));
+    return max(band0 + band1 * (2.0 / 3.0) + band2 * 0.25, vec3(0.0));
+}
+
 // Forward+ locals (docs/render-pipeline.md §4.3): one packed texture holds the light table, a per-tile
 // (offset, count) table and the flattened tile lists; uTiledLights is (tile cols, tile rows, table texels).
 // The fetch width is OpenGLTiledLightTexture.Width's — the two must agree. The sampler is declared only where
@@ -695,9 +719,14 @@ void main()
 
     if (uHasDirLight)
     {
+        // The probe field replaces the flat ambient term rather than adding to it: it was baked against this same
+        // scene ambient, so the two agree where geometry gives the probe nothing to say. With no coverage the
+        // expression is the original one, evaluated in the original order.
         if (uHasEnvironment == 0 && !mixedLightmap)
-            result += uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity * albedo
-                    * (1.0 - metallic) * ao;
+            result += (uProbeLighting != 0
+                       ? ProbeIrradiance(norm)
+                       : uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity)
+                    * albedo * (1.0 - metallic) * ao;
         if (!mixedLightmap || uDirectionalBaked == 0)
         {
             vec3 l = normalize(uDirLight.direction);

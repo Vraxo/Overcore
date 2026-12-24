@@ -18,8 +18,9 @@ public sealed record SceneLightProbeBakeResult(IReadOnlyList<SceneLightProbeBake
 }
 
 /// <summary>
-/// Extracts a scene's probe groups, meshes and lights, bakes every group's cloud, writes each to a
-/// <c>.lightprobes</c> asset, and attaches the result to the group — the editor's **File → Bake Light Probes**.
+/// Extracts a scene's probe groups, meshes and lights and bakes every group's cloud — either into the scene
+/// (<see cref="BakeInMemory"/>, which is what a project that builds its world in code needs) or into
+/// <c>.lightprobes</c> assets beside it (<see cref="BakeAndSave"/>, the editor's **File → Bake Light Probes**).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -43,19 +44,18 @@ public static class SceneLightProbeBaker
     public const string AssetFolder = "Assets/LightProbes";
 
     /// <summary>
-    /// Bakes every enabled probe group in <paramref name="scene"/>, writes one asset per group, and attaches
-    /// the built volume to the component.
+    /// Bakes every enabled probe group in <paramref name="scene"/> and attaches each cloud to its component,
+    /// writing nothing. This is the path for a project whose world is built in code — the Lootopia template's
+    /// island exists only once the scene has started, so there is no edit-time scene for a file bake to see.
     /// </summary>
     /// <exception cref="InvalidOperationException">The scene has no enabled group with at least one probe.</exception>
-    public static SceneLightProbeBakeResult BakeAndSave(Scene scene, string projectRoot,
-        LightProbeBakeSettings? settings = null, CancellationToken cancellationToken = default)
+    public static SceneLightProbeBakeResult BakeInMemory(Scene scene, LightProbeBakeSettings? settings = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(scene);
-        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
 
         LightProbeBakeSettings bakeSettings = settings ?? new LightProbeBakeSettings();
         bakeSettings.Validate();
-        string root = Path.GetFullPath(projectRoot);
 
         List<(GameObject GameObject, LightProbeGroup Group)> groups = [];
         foreach (GameObject gameObject in scene.GameObjects)
@@ -86,9 +86,6 @@ public static class SceneLightProbeBaker
             bakeSettings = bakeSettings with { AmbientColor = SceneAmbient(scene) ?? bakeSettings.AmbientColor };
         }
 
-        string assetDirectory = Path.Combine(root, AssetFolder);
-        Directory.CreateDirectory(assetDirectory);
-
         List<SceneLightProbeBakeEntry> entries = new(groups.Count);
         foreach ((GameObject gameObject, LightProbeGroup group) in groups)
         {
@@ -105,18 +102,49 @@ public static class SceneLightProbeBaker
                 LightProbeBaker.Bake(worldPositions, meshes, lights, bakeSettings, cancellationToken);
             LightProbeVolume volume = LightProbeVolume.Build(worldPositions, fields);
 
-            string fileName = $"{gameObject.Id:N}.lightprobes";
+            group.SetBakedVolume(volume);
+            entries.Add(new SceneLightProbeBakeEntry(gameObject, group, string.Empty, volume.ProbeCount));
+        }
+
+        return new SceneLightProbeBakeResult(entries);
+    }
+
+    /// <summary>
+    /// Bakes every enabled probe group in <paramref name="scene"/> and writes one <c>.lightprobes</c> asset per
+    /// group, naming it from the group's component so a rebake overwrites rather than accumulating.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The scene has no enabled group with at least one probe.</exception>
+    public static SceneLightProbeBakeResult BakeAndSave(Scene scene, string projectRoot,
+        LightProbeBakeSettings? settings = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(scene);
+        ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
+
+        SceneLightProbeBakeResult baked = BakeInMemory(scene, settings, cancellationToken);
+        string root = Path.GetFullPath(projectRoot);
+        string assetDirectory = Path.Combine(root, AssetFolder);
+        Directory.CreateDirectory(assetDirectory);
+
+        List<SceneLightProbeBakeEntry> saved = new(baked.Groups.Count);
+        foreach (SceneLightProbeBakeEntry entry in baked.Groups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (entry.Group.Volume is not { } volume)
+            {
+                continue;
+            }
+
+            string fileName = $"{entry.GameObject.Id:N}.lightprobes";
             string absolutePath = Path.Combine(assetDirectory, fileName);
             string relativePath = Path.GetRelativePath(root, absolutePath).Replace('\\', '/');
             LightProbeAsset.Save(absolutePath, volume);
 
-            group.BakedProbes = relativePath;
-            group.SetBakedVolume(volume);
-            entries.Add(new SceneLightProbeBakeEntry(gameObject, group, relativePath, volume.ProbeCount));
+            entry.Group.BakedProbes = relativePath;
+            saved.Add(entry with { AssetPath = relativePath });
         }
 
         scene.IsDirty = true;
-        return new SceneLightProbeBakeResult(entries);
+        return new SceneLightProbeBakeResult(saved);
     }
 
     /// <summary>

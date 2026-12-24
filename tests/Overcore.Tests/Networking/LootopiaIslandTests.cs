@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Utils;
 using System.Numerics;
@@ -46,6 +47,16 @@ public class LootopiaIslandTests
         // The sun and the fog are made after the scene first looked for them.
         scene.Lights.Should().ContainSingle(light => light.Type == LightType.Directional);
         scene.Fog.Should().NotBeNull();
+
+        // The island bakes a probe grid as it is built: the world only exists once this builder has run, so the
+        // bake happens here rather than from File > Bake Light Probes (docs/light-probes.md).
+        GameObject probeRoot = FindRoot(scene, "LightProbes")!;
+        LightProbeGroup group = probeRoot.GetComponent<LightProbeGroup>()!;
+        group.ProbeCount.Should().BeGreaterThan(0);
+        group.Volume.Should().NotBeNull();
+        LightProbes.HasCoverage(scene).Should().BeTrue("the island bakes its probes at start");
+        LightProbes.TrySample(scene, new Vector3(0f, 3f, 0f), out _)
+            .Should().BeTrue("the grid covers the middle of the island");
 
         // Three practice dummies for offline fire.
         scene.GameObjects.Where(go => go.Name == "Dummy")

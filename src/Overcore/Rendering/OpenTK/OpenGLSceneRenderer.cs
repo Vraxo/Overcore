@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
 using OpenTK.Graphics.OpenGL4;
@@ -59,6 +60,13 @@ internal class OpenGLSceneRenderer : IDisposable
     internal readonly OpenGLTiledLightTexture _tiledLightTexture;
     internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     internal List<GameObject> _frameObjects = [];
+
+    /// <summary>
+    /// The scene's probe clouds, snapshotted per frame and memoised per object (docs/light-probes.md). Owned by
+    /// the renderer because it lives as long as the frame does: the pass asks it at every draw, and a scene with
+    /// no probes makes it answer null, which leaves every shader on the flat ambient path.
+    /// </summary>
+    internal SceneProbeSampler Probes { get; } = new();
     internal ViewCuller _culler = ViewCuller.Everything;
     internal ITexture? _globalEnvironment;
 
