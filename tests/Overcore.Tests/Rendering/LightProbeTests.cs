@@ -165,9 +165,10 @@ public class LightProbeTests
         ProbeTetrahedralizer.Tetrahedralize([]).Should().BeEmpty();
         ProbeTetrahedralizer.Tetrahedralize([Vector3.Zero, Vector3.UnitX, Vector3.UnitY]).Should().BeEmpty();
 
-        // Four coplanar probes: there is no volume to interpolate in.
+        // Four coplanar probes: there is no volume to interpolate in. (Written out rather than as Vector3.One:
+        // (1,1,1) is not on the z = 0 plane, and that would be an ordinary tetrahedron, not a degenerate one.)
         ProbeTetrahedralizer.Tetrahedralize(
-            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, Vector3.One]).Should().BeEmpty();
+            [Vector3.Zero, Vector3.UnitX, Vector3.UnitY, new Vector3(1f, 1f, 0f)]).Should().BeEmpty();
     }
 
     [Fact]
