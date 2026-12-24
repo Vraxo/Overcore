@@ -16,6 +16,30 @@ locomotion blend tree + aim rig on the same Player object. Both pieces are engin
 now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI layer
 (`AIController` + `LootopiaBotController` posts the sector/aim the rig reads).
 
+The island's surfaces are generated at start rather than shipped: `ProceduralTextures` turns a recipe and a seed
+into a tileable albedo, normal and ORM set for the ground, rock, snow, bark and foliage, and `Material.TextureData`
+takes the PNG bytes the same way it would take a file from disk (`docs/procedural-textures.md`). Four generated
+sets, no assets in the repository, the same island on every run — the gap the flat-coloured version had against a
+textured comparison target.
+
+Press **F3** to cycle the debug view (albedo, normals, roughness, metallic, occlusion, shadow, emission, the
+probe field, wireframe) and **F2** to benchmark the frame: the readout in the top-left shows frame time, draw
+calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards
+(`docs/render-diagnostics.md`). The rebuild composes the same frame without touching the shader — that is the
+point of the views being the engine's.
+
+The island is **not** lightmapped, and that is a recorded decision rather than an omission: its receivers are
+lathe primitives whose parametric UVs collapse at the caps and poles, and the per-triangle fallback is coarser than
+the occlusion at island scale (a 48-segment ground triangle spans ~11.5 m). The runtime bake path it would need
+exists — `SceneLightmapBaker.BakeInMemory` — but a quality chart unwrap is the missing half
+(`docs/lightmapping.md`).
+
+The island bakes its own light probes at start — a 4×3×4 grid over the play space, against the geometry the
+builder just made (`docs/light-probes.md`). That is what gives the moving player the light the static island
+cannot: darker under a canopy, warm where the meadow bounces sun. A project with an authored level would bake
+from **File > Bake Light Probes** instead and ship the `.lightprobes` asset; this template's world only exists
+once it has been built, so its bake runs there.
+
 The meadow is drawn by `Shaders/grass.glsl`, a custom shader (docs/shaders.md): edit it while the
 game runs to change how the grass sways, parts around you and shades. Delete the file and the island
 has no grass.

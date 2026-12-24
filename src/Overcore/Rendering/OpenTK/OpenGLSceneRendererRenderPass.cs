@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
@@ -34,6 +35,10 @@ internal sealed class OpenGLSceneRendererRenderPass
         // have added to _renderer frame.
         List<GameObject> objects = [.. gameObjects];
         _renderer._frameObjects = objects;
+
+        // Probe coverage is scene state, so it is snapshotted once per frame here rather than per draw; the sampler
+        // then answers from that snapshot for every object the passes below draw (docs/light-probes.md).
+        _renderer.Probes.BeginFrame(Scene.Active);
         _renderer._culler = culler ?? ViewCuller.Everything;
         List<Light> lit = [.. lights];
 
@@ -90,8 +95,16 @@ internal sealed class OpenGLSceneRendererRenderPass
             Time.ElapsedTime,
             tiledHeader);
 
+        // The counters describe this pass, so they start where it does.
+        _renderer.Counters = FrameCounters.Empty;
+
+        // One screen has one view: it is resolved once here rather than per draw, so every program in the pass —
+        // including a custom-shader variant, which reads it in PrepareVariant — draws the same channel.
+        DebugView debugView = RenderDiagnostics.View;
+
         _renderer._static.Use();
         _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._static.UploadDebugView(debugView);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
         _renderer._static.UploadTiledLights(tiledHeader);
         _renderer._static.UploadLocalShadowData(shadows);
@@ -100,15 +113,26 @@ internal sealed class OpenGLSceneRendererRenderPass
         // program's uniforms belong to it, and a run must never find another program's matrices in its slots.
         _renderer._staticInstanced.Use();
         _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._staticInstanced.UploadDebugView(debugView);
         _renderer._staticInstanced.UploadLights(lit, encodeBakeFlags: true);
         _renderer._staticInstanced.UploadTiledLights(tiledHeader);
         _renderer._staticInstanced.UploadLocalShadowData(shadows);
+
+        // Wireframe is a rasteriser state, not a shader one: the channels above are drawn by the fragment stage, this
+        // one by the polygon mode. It is set here and cleared below rather than per draw, because it costs a state
+        // change and nothing between these two lines draws anything but scene geometry.
+        bool wireframe = debugView == DebugView.Wireframe;
+        if (wireframe)
+        {
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Line);
+        }
 
         DrawObjects(list, shadows, shadowTexture, cameraForward, resourceManager);
         DrawScriptRuns(list, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
         _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._skinned.UploadDebugView(debugView);
         _renderer._skinned.UploadLights(lit);
         _renderer._skinned.UploadTiledLights(tiledHeader);
         _renderer._skinned.UploadLocalShadowData(shadows);
@@ -118,6 +142,15 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         DrawSkinnedObjects(objects, shadows, shadowTexture, cameraForward, resourceManager);
         DrawTransparentObjects(objects, view, shadows, shadowTexture, cameraForward, resourceManager);
+
+        if (wireframe)
+        {
+            GL.PolygonMode(MaterialFace.FrontAndBack, PolygonMode.Fill);
+        }
+
+        // The frame is counted: a benchmark reads it from RenderDiagnostics, which is how a script with no handle on
+        // the renderer can say what a frame cost.
+        RenderDiagnostics.LastFrame = _renderer.Counters;
 
         // Nothing is left bound to the receiver's unit, so the next frame's first draw cannot sample a stale map.
         GL.ActiveTexture(OpenGLSceneRenderer.ShadowMapTextureUnit);
@@ -259,6 +292,7 @@ internal sealed class OpenGLSceneRendererRenderPass
                 GL.BindVertexArray(instancedData.VaoHandle);
                 IntPtr instancedIndexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
                 GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, instancedIndexOffset, run.Instances.Count);
+                _renderer.CountDraw(run.Submesh.IndexCount, run.Instances.Count);
                 GL.BindVertexArray(0);
                 continue;
             }
@@ -280,6 +314,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             GL.BindVertexArray(data.VaoHandle);
             IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            _renderer.CountDraw(run.Submesh.IndexCount);
             GL.BindVertexArray(0);
         }
 
@@ -303,6 +338,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             MeshSubmesh submesh = run.Mesh.Submeshes[0];
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+            _renderer.CountDraw(submesh.IndexCount, run.Instances.Count);
             GL.BindVertexArray(0);
         }
 
@@ -347,6 +383,7 @@ internal sealed class OpenGLSceneRendererRenderPass
                     SetPrepassCull(material.DoubleSided);
                     IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
                     GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+                    _renderer.CountDraw(submesh.IndexCount);
                 }
 
                 GL.BindVertexArray(0);
@@ -407,6 +444,10 @@ internal sealed class OpenGLSceneRendererRenderPass
         program.UploadMaterial(material, Matrix4.Identity);
         program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, run.First.WorldCenter, _renderer._globalEnvironment, resourceManager));
         program.UploadShadows(shadows, shadowTexture, cameraForward, run.ReceiveShadows);
+        // One instance run shares a field: the run was built from one mesh and material, and its instances are close
+        // enough together that the cell they fall in is the same one. Per-instance probes would want the instanced
+        // stage to read a per-instance block, which is the skinned-instancing increment's problem, not this one's.
+        program.UploadProbeLighting(_renderer.Probes.Sample(null, run.First.WorldCenter));
 
         OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
         data.UploadInstances(run.Instances);
@@ -414,6 +455,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         GL.BindVertexArray(data.VaoHandle);
         IntPtr indexOffset = (IntPtr)(run.Submesh.IndexStart * sizeof(uint));
         GL.DrawElementsInstanced(PrimitiveType.Triangles, run.Submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        _renderer.CountDraw(run.Submesh.IndexCount, run.Instances.Count);
         GL.BindVertexArray(0);
 
         // DrawBound leaves the cull state at the static default; an instanced run must leave it there too, or the
@@ -478,6 +520,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         System.Numerics.Vector3 firstCenter = new(first.Model.M41, first.Model.M42, first.Model.M43);
         program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, firstCenter, _renderer._globalEnvironment, resourceManager));
         program.UploadShadows(shadows, shadowTexture, cameraForward, true);
+        program.UploadProbeLighting(_renderer.Probes.Sample(null, firstCenter));
 
         OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
         data.UploadInstances(run.Instances);
@@ -486,6 +529,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         MeshSubmesh submesh = run.Mesh.Submeshes[0];
         IntPtr indexOffset = (int)(submesh.IndexStart * sizeof(uint));
         GL.DrawElementsInstanced(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset, run.Instances.Count);
+        _renderer.CountDraw(submesh.IndexCount, run.Instances.Count);
         GL.BindVertexArray(0);
 
         GL.Enable(EnableCap.CullFace);
@@ -665,6 +709,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         variant.Program.UploadLights(frame.Lights, encodeBakeFlags: !skinned);
         variant.Program.UploadTiledLights(frame.TiledLightHeader);
         variant.Program.UploadLocalShadowData(frame.Shadows);
+        variant.Program.UploadDebugView(RenderDiagnostics.View);
         if (skinned)
         {
             GL.Uniform1(variant.BoneTexture, OpenGLSceneRenderer.SamplerIndex(OpenGLSceneRenderer.BoneTextureUnit));
@@ -741,9 +786,14 @@ internal sealed class OpenGLSceneRendererRenderPass
             OpenGLSceneRendererMaterialBinding.BindMaterialTexture(material.EmissiveTexture, TextureUnit.Texture7);
             if (ReferenceEquals(passProgram, _renderer._static))
             {
-                bool hasLightmap = !string.IsNullOrWhiteSpace(renderer.LightmapTextureName) && resourceManager is not null;
+                // A bake that ran in memory carries its bytes on the renderer; a bake that ran in the editor carries a
+                // path. Both are linear, and either way the program only needs to know that a map exists.
+                bool hasLightmap = resourceManager is not null &&
+                    (renderer.LightmapTextureData is { Length: > 0 } || !string.IsNullOrWhiteSpace(renderer.LightmapTextureName));
                 ITexture? lightmap = hasLightmap
-                    ? resourceManager!.GetTexture(renderer.LightmapTextureName, TextureColorSpace.Linear)
+                    ? renderer.LightmapTextureData is { Length: > 0 } data
+                        ? resourceManager!.GetTexture(data, TextureColorSpace.Linear)
+                        : resourceManager!.GetTexture(renderer.LightmapTextureName, TextureColorSpace.Linear)
                     : null;
                 OpenGLSceneRendererMaterialBinding.BindMaterialTexture(lightmap, TextureUnit.Texture1);
                 program.UploadLightmap(!hasLightmap ? 0 : renderer.LightmapRealtime ? 2 : 1);
@@ -756,9 +806,11 @@ internal sealed class OpenGLSceneRendererRenderPass
             System.Numerics.Vector3 worldCenter = System.Numerics.Vector3.Transform(localCenter, go.Transform.GetModelMatrix());
             program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, worldCenter, _renderer._globalEnvironment, resourceManager));
             program.UploadShadows(shadows, shadowTexture, cameraForward, renderer.ReceiveShadows);
+            program.UploadProbeLighting(_renderer.Probes.Sample(go, worldCenter));
 
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);
+            _renderer.CountDraw(submesh.IndexCount);
         }
         if (!ReferenceEquals(current, passProgram))
         {

@@ -2,6 +2,8 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
+using Overcore.Rendering;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Utils;
 using System.Numerics;
@@ -47,6 +49,16 @@ public class LootopiaIslandTests
         scene.Lights.Should().ContainSingle(light => light.Type == LightType.Directional);
         scene.Fog.Should().NotBeNull();
 
+        // The island bakes a probe grid as it is built: the world only exists once this builder has run, so the
+        // bake happens here rather than from File > Bake Light Probes (docs/light-probes.md).
+        GameObject probeRoot = FindRoot(scene, "LightProbes")!;
+        LightProbeGroup group = probeRoot.GetComponent<LightProbeGroup>()!;
+        group.ProbeCount.Should().BeGreaterThan(0);
+        group.Volume.Should().NotBeNull();
+        LightProbes.HasCoverage(scene).Should().BeTrue("the island bakes its probes at start");
+        LightProbes.TrySample(scene, new Vector3(0f, 3f, 0f), out _)
+            .Should().BeTrue("the grid covers the middle of the island");
+
         // Three practice dummies for offline fire.
         scene.GameObjects.Where(go => go.Name == "Dummy")
             .Should().HaveCount(3);
@@ -57,17 +69,29 @@ public class LootopiaIslandTests
         GameObject hud = FindRoot(scene, "HUD")!;
         hud.GetComponent<Canvas>().Should().NotBeNull();
         hud.GetComponent<LootopiaHud>().Should().NotBeNull();
+
+        // F2 benchmarks and F3 cycles the debug view; the readout is the Text it binds.
+        hud.GetComponent<LootopiaDiagnostics>().Should().NotBeNull();
         foreach (string name in new[]
         {
             "DamageFlash", "FeedLabel", "FeedText", "StormWarning", "Hitmarker",
             "HealthBarFill", "ShieldBarFill", "AmmoText", "ReserveText", "PromptText",
-            "Minimap", "Storm Ring",
+            "Minimap", "Storm Ring", "DiagnosticsText",
         })
         {
             FindDescendant(hud, name).Should().NotBeNull($"the HUD carries a '{name}' graphic");
         }
 
         FindDescendant(hud, "Minimap")!.GetComponent<Minimap>().Should().NotBeNull();
+
+        // The island's surfaces are generated, not flat: the ground carries an albedo, a normal and an ORM map
+        // (docs/procedural-textures.md), which is the gap the textured comparison target had over this template.
+        GameObject islandRoot = FindRoot(scene, "Island")!;
+        Material groundMaterial = FindDescendant(islandRoot, "Ground")!.GetComponent<MeshRenderer>()!.Material;
+        groundMaterial.TextureData.Should().NotBeNull();
+        groundMaterial.NormalTextureData.Should().NotBeNull();
+        groundMaterial.MetallicRoughnessTextureData.Should().NotBeNull();
+        groundMaterial.TextureTiling.Should().NotBe(Vector2.One, "a 553 m disc needs a tiled tile");
     }
 
     [Fact]

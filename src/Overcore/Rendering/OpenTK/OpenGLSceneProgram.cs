@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
 using Overcore.Utils;
@@ -101,6 +102,16 @@ internal sealed class OpenGLSceneProgram : IDisposable
     private readonly MaterialUniforms _material;
     private readonly MaterialConstantCache _materialConstants = new();
     private readonly DirLightUniforms _dirLight;
+
+    /// <summary>
+    /// The probe uniforms: one flag and the nine coefficients, uploaded per object rather than per frame — two
+    /// objects a street apart are lit by different probes, which is the whole point of the layer.
+    /// </summary>
+    private readonly int _probeLighting;
+    private readonly int[] _probeSH = new int[SphericalHarmonicsL2.CoefficientCount];
+
+    /// <summary>The debug channel uniform; -1 in a program whose source has no channels, which uploads ignore.</summary>
+    private readonly int _debugView;
 
     /// <summary>The Forward+ light table's sampler and header uniforms (tile grid, table size — see
     /// <see cref="OpenGLTiledLightTexture"/>). Locations, fetched once like every other uniform here; a custom
@@ -282,6 +293,16 @@ internal sealed class OpenGLSceneProgram : IDisposable
             Intensity = Location("uDirLight.intensity"),
             Ambient = Location("uDirLight.ambientStrength")
         };
+
+        _debugView = Location("uDebugView");
+        _probeLighting = Location("uProbeLighting");
+        for (int coefficient = 0; coefficient < _probeSH.Length; coefficient++)
+        {
+            // One location per array element: glUniform3fv with a count would work too, but asking for each
+            // element's location is what an implementation guarantees for an array of non-array uniforms, and a
+            // uniform a program dropped reads back as -1, which every upload below then ignores.
+            _probeSH[coefficient] = Location($"uProbeSH[{coefficient}]");
+        }
 
         _tiledLightTexture = Location("uTiledLightTexture");
         _tiledLightHeader = Location("uTiledLights");
@@ -656,6 +677,41 @@ internal sealed class OpenGLSceneProgram : IDisposable
         GL.Uniform4(_tiledLightHeader, header.X, header.Y, header.Z, header.W);
     }
 
+
+    /// <summary>
+    /// Uploads one object's probe lighting, or turns it off for that object.
+    /// </summary>
+    /// <param name="field">
+    /// The field interpolated at the object's centre, or null where no probe cloud covers it — the fragment stage
+    /// then keeps the flat ambient term, exactly as a scene with no probes draws.
+    /// </param>
+    /// <remarks>
+    /// The nine coefficients are uploaded one element at a time. They are the same nine
+    /// <see cref="SphericalHarmonicsL2.Evaluate"/> reconstructs on the CPU, and the shader's
+    /// <c>ProbeIrradiance</c> is the mirror of that method, so an object's lit colour can be compared between the
+    /// two without a tolerance that hides a band weighting.
+    /// </remarks>
+    public void UploadProbeLighting(SphericalHarmonicsL2? field)
+    {
+        if (field is not { } harmonics)
+        {
+            GL.Uniform1(_probeLighting, 0);
+            return;
+        }
+
+        GL.Uniform1(_probeLighting, 1);
+        for (int coefficient = 0; coefficient < _probeSH.Length; coefficient++)
+        {
+            System.Numerics.Vector3 value = harmonics[coefficient];
+            GL.Uniform3(_probeSH[coefficient], value.X, value.Y, value.Z);
+        }
+    }
+
+    /// <summary>
+    /// Selects the channel this program draws: the lit frame, or one of its inputs
+    /// (<see cref="DebugView"/>). Uploaded once per frame per program, because one screen has one view.
+    /// </summary>
+    public void UploadDebugView(DebugView view) => GL.Uniform1(_debugView, (int)view);
 
     /// <summary>
     /// Uploads everything the fragment stage needs to sample the depth map, for one frame.

@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
 using OpenTK.Graphics.OpenGL4;
@@ -59,6 +60,26 @@ internal class OpenGLSceneRenderer : IDisposable
     internal readonly OpenGLTiledLightTexture _tiledLightTexture;
     internal readonly float[] _localShadowMatrixData = new float[LocalShadowMatrixData.FloatCount];
     internal List<GameObject> _frameObjects = [];
+
+    /// <summary>
+    /// The colour pass's draw counts, accumulated as it draws and published to
+    /// <see cref="RenderDiagnostics.LastFrame"/> when it finishes. Reset at the top of the pass, so a frame that
+    /// throws publishes the previous frame's counts rather than a half-counted one.
+    /// </summary>
+    internal FrameCounters Counters;
+
+    /// <summary>
+    /// Counts one draw of <paramref name="indexCount"/> indices over <paramref name="instances"/> instances.
+    /// </summary>
+    internal void CountDraw(int indexCount, int instances = 1) =>
+        Counters = Counters.Plus(Math.Max(indexCount, 0) / 3, instances);
+
+    /// <summary>
+    /// The scene's probe clouds, snapshotted per frame and memoised per object (docs/light-probes.md). Owned by
+    /// the renderer because it lives as long as the frame does: the pass asks it at every draw, and a scene with
+    /// no probes makes it answer null, which leaves every shader on the flat ambient path.
+    /// </summary>
+    internal SceneProbeSampler Probes { get; } = new();
     internal ViewCuller _culler = ViewCuller.Everything;
     internal ITexture? _globalEnvironment;
 

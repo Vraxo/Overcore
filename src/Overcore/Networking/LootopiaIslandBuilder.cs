@@ -1,5 +1,7 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering;
+using Overcore.Rendering.Lighting;
 using Overcore.Utils;
 using System.Numerics;
 
@@ -75,8 +77,13 @@ public class LootopiaIslandBuilder : Script
         // Added to the scene once it is complete: a running scene wakes an object's children only as they arrive
         // with it, and a collider that never wakes is not in the physics world.
         GameObject island = new("Island");
+
+        // Surfaces before geometry: four generated tileable PBR sets on a client, flat colours on a dedicated
+        // server, which draws nothing and would pay ~a quarter second to generate textures it never samples.
+        IslandSurfaces surfaces = BuildSurfaces(textured: !RuntimeRole.IsDedicatedServer);
+
         MeshActor(island, "Ground", Mesh.CreateCylinder(88f, 4f, radialSegments: 48),
-            Solid(new Vector3(0.36f, 0.55f, 0.25f)), new Vector3(0f, -2f, 0f));
+            surfaces.Ground, new Vector3(0f, -2f, 0f));
         MeshActor(island, "Ocean", Mesh.CreatePlane(500f),
             new Material(null, string.Empty)
             {
@@ -92,17 +99,14 @@ public class LootopiaIslandBuilder : Script
                 Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f), IsStationary = true,
             });
 
-        Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f,
-            Solid(new Vector3(0.93f, 0.96f, 0.99f)));
-        Mountain(island, "WestPeak", new Vector3(-40f, 0f, -18f), radius: 15f, height: 17f,
-            Solid(new Vector3(0.42f, 0.4f, 0.36f)));
-        Mountain(island, "SouthPeak", new Vector3(-14f, 0f, 42f), radius: 11f, height: 12f,
-            Solid(new Vector3(0.45f, 0.42f, 0.37f)));
+        Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f, surfaces.Snow);
+        Mountain(island, "WestPeak", new Vector3(-40f, 0f, -18f), radius: 15f, height: 17f, surfaces.Rock);
+        Mountain(island, "SouthPeak", new Vector3(-14f, 0f, 42f), radius: 11f, height: 12f, surfaces.Rock);
 
-        Material trunk = Solid(new Vector3(0.35f, 0.22f, 0.12f));
-        Material leaf = Solid(new Vector3(0.2f, 0.45f, 0.18f));
-        Material leafDark = Solid(new Vector3(0.16f, 0.36f, 0.15f));
-        Material rock = Solid(new Vector3(0.48f, 0.45f, 0.4f));
+        Material trunk = surfaces.Trunk;
+        Material leaf = surfaces.Foliage;
+        Material leafDark = surfaces.FoliageDark;
+        Material rock = surfaces.Rock;
 
         for (int i = 0; i < 44; i++)
         {
@@ -183,6 +187,11 @@ public class LootopiaIslandBuilder : Script
             Color = new Vector3(1f, 0.95f, 0.85f),
             Intensity = 2.2f,
             AmbientStrength = 0.45f,
+
+            // The sun stays realtime, so every object — including the player, which no lightmap can follow — keeps
+            // its direct light and its shadow. What the static bake adds is the ambient it occludes, which the shader
+            // gives up in mixed mode and never counts twice (docs/lightmapping.md).
+            ContributeToLightmap = false,
         });
         _grass?.SetShaderParameter("sunDirection", -sunObject.Transform.Forward);
 
@@ -217,6 +226,14 @@ public class LootopiaIslandBuilder : Script
 
         // The scene noted its lights and fog before these existed, so it has to look again.
         scene?.FindMainComponents();
+
+        // Probes go last, once the island, the sun and the dummies are all in the scene: the bake reads the sun
+        // for its sky and every mesh for occlusion and bounce, so a bake any earlier would light the island
+        // against half of itself.
+        if (match is not null)
+        {
+            BuildLightProbes(scene);
+        }
 
         if (match is not null)
         {
@@ -271,6 +288,42 @@ public class LootopiaIslandBuilder : Script
         }
 
         return match;
+    }
+
+    /// <summary>
+    /// A probe grid over the island, baked the moment the island exists.
+    /// </summary>
+    /// <remarks>
+    /// The template builds its world in code, so there is no edit-time scene for **File &gt; Bake Light Probes** to
+    /// see — the bake has to happen here, against the geometry <see cref="Build"/> has just made. It is one pass
+    /// of a few thousand rays at start (docs/light-probes.md §4); a project with an authored level bakes to an
+    /// asset instead and never pays it. A failure is logged and skipped: the island stays playable without probe
+    /// light, which is exactly the light it had before this layer existed.
+    /// </remarks>
+    private void BuildLightProbes(Scene? scene)
+    {
+        if (scene is null)
+        {
+            return;
+        }
+
+        try
+        {
+            GameObject probeObject = Root(scene, "LightProbes");
+            // The disc is 88 m across, the probe block 120; the three heights sit above the ground rather than on
+            // it, because a probe resting on a surface sees only that surface from below.
+            probeObject.Transform.Position = new Vector3(0f, 4f, 0f);
+            LightProbeGroup group = probeObject.AddComponent(new LightProbeGroup());
+            group.GenerateGrid(4, 3, 4, new Vector3(40f, 3f, 40f));
+
+            SceneLightProbeBakeResult result =
+                SceneLightProbeBaker.BakeInMemory(scene, new LightProbeBakeSettings { DirectionCount = 64 });
+            Log($"Baked {result.ProbeCount} light probes over {result.GroupCount} group(s).");
+        }
+        catch (Exception exception)
+        {
+            Log($"Light probe bake skipped: {exception.Message}");
+        }
     }
 
     private void BuildMeadow()
@@ -349,6 +402,26 @@ public class LootopiaIslandBuilder : Script
             new Vector2(0.5f, 1f), new Vector2(0f, -96f), new Vector2(340f, 24f));
         prompt.AddComponent(new Text { Content = string.Empty, FontSize = 20f, RaycastTarget = false });
 
+        // Diagnostics (top-left): frame time, what the colour pass drew, and the active debug view, with F2 running
+        // a benchmark and F3 cycling the view. This is the native equivalent of a browser build's /?benchmark and
+        // &view= channels, and the readout a graphics comparison is actually made with.
+        GameObject diagnostics = Ui(hud, "DiagnosticsText", new Vector2(0f, 1f), new Vector2(0f, 1f),
+            new Vector2(0f, 1f), new Vector2(16f, -16f), new Vector2(560f, 92f));
+        diagnostics.AddComponent(new Text
+        {
+            Content = string.Empty,
+            FontSize = 14f,
+            Color = new Vector3(0.75f, 0.85f, 0.95f),
+            HorizontalAlignment = HorizontalTextAlignment.Start,
+            VerticalAlignment = VerticalTextAlignment.Top,
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        // Added after the Text exists, though the script also binds lazily: a component whose Start has already run
+        // by the time its sibling is added would otherwise have nowhere to write.
+        hud.AddComponent(new LootopiaDiagnostics());
+
         // Minimap (top-right; the storm ring is an authored square border — no ring texture
         // ships with the template, and the minimap scales whatever graphic it finds).
         GameObject minimapObject = Ui(hud, "Minimap", new Vector2(1f, 0f), new Vector2(1f, 0f),
@@ -426,6 +499,54 @@ public class LootopiaIslandBuilder : Script
         float angle = random.NextSingle() * MathF.Tau;
         float radius = 10f + random.NextSingle() * 68f;
         return new Vector3(MathF.Sin(angle) * radius, 0f, MathF.Cos(angle) * radius);
+    }
+
+    /// <summary>The island's materials, so a call site names a surface rather than a colour.</summary>
+    private sealed record IslandSurfaces(
+        Material Ground, Material Rock, Material Snow, Material Trunk, Material Foliage, Material FoliageDark);
+
+    /// <summary>
+    /// The island's materials: generated tileable PBR sets on a client, flat colours on a dedicated server.
+    /// </summary>
+    /// <remarks>
+    /// One height field per surface, at 256², generated deterministically at start (docs/procedural-textures.md):
+    /// the template ships no textures and the comparison target is textured, so the tile is derived rather than
+    /// loaded. A failure is logged and falls back to the flat colours the island had before — decoration must never
+    /// be the reason a world does not build.
+    /// </remarks>
+    private IslandSurfaces BuildSurfaces(bool textured)
+    {
+        if (!textured)
+        {
+            return new IslandSurfaces(
+                Ground: Solid(new Vector3(0.36f, 0.55f, 0.25f)),
+                Rock: Solid(new Vector3(0.48f, 0.45f, 0.4f)),
+                Snow: Solid(new Vector3(0.93f, 0.96f, 0.99f)),
+                Trunk: Solid(new Vector3(0.35f, 0.22f, 0.12f)),
+                Foliage: Solid(new Vector3(0.2f, 0.45f, 0.18f)),
+                FoliageDark: Solid(new Vector3(0.16f, 0.36f, 0.15f)));
+        }
+
+        try
+        {
+            // The ground is a 553 m circumference on a 0..1 UV, so its tiling is what makes a tile about 9 m across.
+            SurfaceTextureSet foliage = ProceduralTextures.Build(SurfaceRecipe.Foliage);
+            Material foliageDark = foliage.ToMaterial(new Vector2(4f, 4f));
+            foliageDark.BaseColorFactor = new Vector4(0.72f, 0.78f, 0.70f, 1f);
+
+            return new IslandSurfaces(
+                Ground: ProceduralTextures.Build(SurfaceRecipe.Grass).ToMaterial(new Vector2(48f, 48f)),
+                Rock: ProceduralTextures.Build(SurfaceRecipe.Rock).ToMaterial(new Vector2(3f, 3f)),
+                Snow: ProceduralTextures.Build(SurfaceRecipe.Snow).ToMaterial(new Vector2(4f, 4f)),
+                Trunk: ProceduralTextures.Build(SurfaceRecipe.Wood).ToMaterial(new Vector2(3f, 1f)),
+                Foliage: foliage.ToMaterial(new Vector2(4f, 4f)),
+                FoliageDark: foliageDark);
+        }
+        catch (Exception exception)
+        {
+            Log($"Procedural textures skipped: {exception.Message}");
+            return BuildSurfaces(textured: false);
+        }
     }
 
     private static Material Solid(Vector3 color) => new(null, string.Empty)

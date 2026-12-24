@@ -100,6 +100,7 @@ public static class ComponentCatalog
         new Entry("AI Controller", typeof(AIController)),
         new Entry("AI Perception", typeof(AIPerception)),
         new Entry("AI Aim Target", typeof(AIAimTarget)),
+        new Entry("Light Probe Group", typeof(LightProbeGroup)),
         new Entry("Terrain", typeof(global::Overcore.Terrain.Terrain))
     ];
 
