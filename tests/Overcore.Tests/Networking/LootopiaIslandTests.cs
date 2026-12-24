@@ -48,10 +48,6 @@ public class LootopiaIslandTests
         scene.Lights.Should().ContainSingle(light => light.Type == LightType.Directional);
         scene.Fog.Should().NotBeNull();
 
-        // The HUD carries the diagnostics readout: F2 benchmarks, F3 cycles the debug view.
-        GameObject hud = FindRoot(scene, "HUD")!;
-        hud.GetComponent<LootopiaDiagnostics>().Should().NotBeNull();
-
         // The island bakes a probe grid as it is built: the world only exists once this builder has run, so the
         // bake happens here rather than from File > Bake Light Probes (docs/light-probes.md).
         GameObject probeRoot = FindRoot(scene, "LightProbes")!;
@@ -72,11 +68,14 @@ public class LootopiaIslandTests
         GameObject hud = FindRoot(scene, "HUD")!;
         hud.GetComponent<Canvas>().Should().NotBeNull();
         hud.GetComponent<LootopiaHud>().Should().NotBeNull();
+
+        // F2 benchmarks and F3 cycles the debug view; the readout is the Text it binds.
+        hud.GetComponent<LootopiaDiagnostics>().Should().NotBeNull();
         foreach (string name in new[]
         {
             "DamageFlash", "FeedLabel", "FeedText", "StormWarning", "Hitmarker",
             "HealthBarFill", "ShieldBarFill", "AmmoText", "ReserveText", "PromptText",
-            "Minimap", "Storm Ring",
+            "Minimap", "Storm Ring", "DiagnosticsText",
         })
         {
             FindDescendant(hud, name).Should().NotBeNull($"the HUD carries a '{name}' graphic");
