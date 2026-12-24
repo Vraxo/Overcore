@@ -447,8 +447,18 @@ public class LightProbeTests
             sampler.BeginFrame(scene);
             sampler.HasCoverage.Should().BeTrue();
             sampler.VolumeCount.Should().Be(1);
+            // Asked by position, the sampler answers for the position.
+            sampler.Sample(null, new Vector3(0f, 1f, 0f)).Should().NotBeNull();
+            sampler.Sample(null, new Vector3(400f, 0f, 0f)).Should().BeNull("nothing covers that point");
+
+            // Asked by object it answers once: the second call is the memo, not a second lookup — which is what
+            // makes a dozen submeshes one probe evaluation.
             sampler.Sample(probes, new Vector3(0f, 1f, 0f)).Should().NotBeNull();
-            sampler.Sample(probes, new Vector3(400f, 0f, 0f)).Should().BeNull("nothing covers that point");
+            sampler.Sample(probes, new Vector3(400f, 0f, 0f)).Should().NotBeNull("the object was already resolved");
+
+            // And the next frame forgets, so a bake that lands mid-session takes effect immediately.
+            sampler.BeginFrame(scene);
+            sampler.Sample(probes, new Vector3(400f, 0f, 0f)).Should().BeNull("coverage is re-read every frame");
 
             sampler.BeginFrame(null);
             sampler.HasCoverage.Should().BeFalse();

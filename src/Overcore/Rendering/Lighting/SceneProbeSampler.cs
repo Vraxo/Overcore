@@ -67,6 +67,12 @@ public sealed class SceneProbeSampler
     /// keeps the flat ambient term. Passing the <paramref name="owner"/> enables the per-frame memo; a draw that
     /// has no single owner (an instanced run, a script instance batch) samples once and passes null.
     /// </summary>
+    /// <remarks>
+    /// A second call for the same <paramref name="owner"/> in the same frame returns the first answer, whatever
+    /// position it asks about: the position is read on the first call only. That is the memo's whole contract —
+    /// one object is resolved once however many submeshes and passes it is drawn in — and the reason a caller
+    /// that wants a position answered rather than an object passes null.
+    /// </remarks>
     public SphericalHarmonicsL2? Sample(GameObject? owner, Vector3 worldPosition)
     {
         if (_volumes.Length == 0)
