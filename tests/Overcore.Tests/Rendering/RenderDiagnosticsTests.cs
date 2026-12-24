@@ -46,7 +46,8 @@ public class RenderDiagnosticsTests
             }
 
             seen.Should().BeEquivalentTo(Enum.GetValues<DebugView>());
-            RenderDiagnostics.Cycle().Should().Be(DebugView.Off, "the cycle wraps");
+            seen[^1].Should().Be(DebugView.Off, "the cycle that started at Off comes home");
+            RenderDiagnostics.View.Should().Be(DebugView.Off);
 
             RenderDiagnostics.View = DebugView.Indirect;
             RenderDiagnostics.IsViewActive.Should().BeTrue();
@@ -69,18 +70,19 @@ public class RenderDiagnosticsTests
         empty.Triangles.Should().Be(0);
         empty.Instances.Should().Be(0);
 
-        // A plain draw: 300 indices is 100 triangles and one instance.
-        FrameCounters one = empty.Plus(300);
+        // A plain draw of 100 triangles: one call, one instance. Plus counts triangles — the index-to-triangle
+        // division belongs to the renderer's CountDraw, which knows what it is counting.
+        FrameCounters one = empty.Plus(100);
         one.Should().Be(new FrameCounters(1, 100, 1));
 
-        // An instanced run: one call, the instances counted once each.
+        // An instanced run: one call, and the instances counted once each.
         FrameCounters run = one.Plus(600, 12);
-        run.Should().Be(new FrameCounters(2, 300, 13));
+        run.Should().Be(new FrameCounters(2, 700, 13));
 
         // Frames add to frames, which is what a benchmark's totals do.
-        run.Plus(one).Should().Be(new FrameCounters(3, 400, 14));
+        run.Plus(one).Should().Be(new FrameCounters(3, 800, 14));
 
-        run.ToString().Should().Contain("2 calls").And.Contain("300 tris").And.Contain("13 instances");
+        run.ToString().Should().Contain("2 calls").And.Contain("700 tris").And.Contain("13 instances");
     }
 
     [Fact]
