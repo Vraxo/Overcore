@@ -15,27 +15,27 @@ public class ProceduralTextureTests
     [Fact]
     public void Build_ProducesThreeDecodableMapsAtTheRequestedSize()
     {
-        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 64, seed: 3);
+        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 128, seed: 3);
 
-        set.Size.Should().Be(64);
+        set.Size.Should().Be(128);
         set.EncodedBytes.Should().BeGreaterThan(0);
 
         foreach (byte[] png in new[] { set.Albedo, set.Normal, set.Orm })
         {
             ImageData? decoded = ImageLoader.LoadFromMemory(png, flipVertical: false);
             decoded.Should().NotBeNull("the engine's own decoder has to accept what the encoder wrote");
-            decoded!.Value.Width.Should().Be(64);
-            decoded.Value.Height.Should().Be(64);
-            decoded.Value.Data.Should().HaveCount(64 * 64 * 4);
+            decoded!.Value.Width.Should().Be(128);
+            decoded.Value.Height.Should().Be(128);
+            decoded.Value.Data.Should().HaveCount(128 * 128 * 4);
         }
     }
 
     [Fact]
     public void Build_IsDeterministicForASeedAndDifferentWithout()
     {
-        SurfaceTextureSet first = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 64, seed: 11);
-        SurfaceTextureSet again = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 64, seed: 11);
-        SurfaceTextureSet other = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 64, seed: 12);
+        SurfaceTextureSet first = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 128, seed: 11);
+        SurfaceTextureSet again = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 128, seed: 11);
+        SurfaceTextureSet other = ProceduralTextures.Build(SurfaceRecipe.Grass, size: 128, seed: 12);
 
         again.Albedo.Should().Equal(first.Albedo, "a template build has to look the same twice");
         again.Normal.Should().Equal(first.Normal);
@@ -45,12 +45,12 @@ public class ProceduralTextureTests
     [Fact]
     public void Build_WritesAUnitNormalMap()
     {
-        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 64, seed: 5);
+        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 128, seed: 5);
         ImageData normal = ImageLoader.LoadFromMemory(set.Normal, flipVertical: false)!.Value;
 
         // Every texel is a normal encoded as n * 0.5 + 0.5; decoding must give a vector whose length is one, or the
         // shader's normalize() is correcting a bake that should not need it.
-        for (int i = 0; i < 64 * 64; i++)
+        for (int i = 0; i < 128 * 128; i++)
         {
             float x = (normal.Data[i * 4] / 255f * 2f) - 1f;
             float y = (normal.Data[(i * 4) + 1] / 255f * 2f) - 1f;
@@ -64,10 +64,10 @@ public class ProceduralTextureTests
     public void Build_PacksOcclusionRoughnessAndMetallicTheWayTheShaderReadsThem()
     {
         SurfaceRecipe recipe = SurfaceRecipe.Grass;
-        SurfaceTextureSet set = ProceduralTextures.Build(recipe, size: 64, seed: 9);
+        SurfaceTextureSet set = ProceduralTextures.Build(recipe, size: 128, seed: 9);
         ImageData orm = ImageLoader.LoadFromMemory(set.Orm, flipVertical: false)!.Value;
 
-        for (int i = 0; i < 64 * 64; i++)
+        for (int i = 0; i < 128 * 128; i++)
         {
             // R = occlusion, G = roughness, B = metallic: the glTF packing the built-in stages sample (.r, .g, .b).
             float occlusion = orm.Data[i * 4] / 255f;
@@ -85,9 +85,9 @@ public class ProceduralTextureTests
     {
         // A 256-pixel tile is stretched over metres, so the wrap step has to be an ordinary step. The noise lattice
         // wraps at each octave's frequency, which is what makes that true; this is the check that it stayed true.
-        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 64, seed: 7);
+        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Rock, size: 128, seed: 7);
         ImageData orm = ImageLoader.LoadFromMemory(set.Orm, flipVertical: false)!.Value;
-        const int size = 64;
+        const int size = 128;
 
         float interiorMax = 0f;
         for (int y = 0; y < size; y++)
@@ -124,7 +124,7 @@ public class ProceduralTextureTests
     [Fact]
     public void ToMaterial_BindsEveryMapAndLetsTheTextureDecideTheFactors()
     {
-        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Wood, size: 32, seed: 2);
+        SurfaceTextureSet set = ProceduralTextures.Build(SurfaceRecipe.Wood, size: 128, seed: 2);
         Material material = set.ToMaterial(new Vector2(3f, 1f), normalScale: 1.5f);
 
         material.TextureData.Should().BeSameAs(set.Albedo);
