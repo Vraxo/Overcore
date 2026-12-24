@@ -16,6 +16,12 @@ locomotion blend tree + aim rig on the same Player object. Both pieces are engin
 now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI layer
 (`AIController` + `LootopiaBotController` posts the sector/aim the rig reads).
 
+The island's surfaces are generated at start rather than shipped: `ProceduralTextures` turns a recipe and a seed
+into a tileable albedo, normal and ORM set for the ground, rock, snow, bark and foliage, and `Material.TextureData`
+takes the PNG bytes the same way it would take a file from disk (`docs/procedural-textures.md`). Four generated
+sets, no assets in the repository, the same island on every run — the gap the flat-coloured version had against a
+textured comparison target.
+
 Press **F3** to cycle the debug view (albedo, normals, roughness, metallic, occlusion, shadow, emission, the
 probe field, wireframe) and **F2** to benchmark the frame: the readout in the top-left shows frame time, draw
 calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards

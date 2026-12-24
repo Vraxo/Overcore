@@ -55,61 +55,16 @@ public sealed record BakedLightmap(string Name, int Width, int Height, byte[] Rg
 {
     public ReadOnlyMemory<byte> Pixels => Rgba;
 
-    /// <summary>Encodes this map as a non-interlaced RGBA8 PNG. The stored RGB values remain linear.</summary>
-    public byte[] EncodePng()
-    {
-        if (Width <= 0 || Height <= 0 || Rgba.Length != checked(Width * Height * 4))
-            throw new InvalidDataException("Lightmap dimensions do not match its RGBA pixel buffer.");
-
-        using var png = new MemoryStream();
-        png.Write([137, 80, 78, 71, 13, 10, 26, 10]);
-        Span<byte> header = stackalloc byte[13];
-        BinaryPrimitives.WriteUInt32BigEndian(header, (uint)Width);
-        BinaryPrimitives.WriteUInt32BigEndian(header[4..], (uint)Height);
-        header[8] = 8; // bit depth
-        header[9] = 6; // RGBA
-        header[10] = header[11] = header[12] = 0;
-        WritePngChunk(png, "IHDR", header);
-
-        using var raw = new MemoryStream(checked((Width * 4 + 1) * Height));
-        for (int y = 0; y < Height; y++)
-        {
-            raw.WriteByte(0); // PNG filter: None
-            // The baker's row zero is UV v=0 (bottom). PNG row zero is top, while the engine loader flips on upload.
-            int sourceRow = Height - 1 - y;
-            raw.Write(Rgba, sourceRow * Width * 4, Width * 4);
-        }
-        using var compressed = new MemoryStream();
-        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
-            zlib.Write(raw.ToArray());
-        WritePngChunk(png, "IDAT", compressed.ToArray());
-        WritePngChunk(png, "IEND", ReadOnlySpan<byte>.Empty);
-        return png.ToArray();
-    }
-
-    private static void WritePngChunk(Stream stream, string name, ReadOnlySpan<byte> payload)
-    {
-        Span<byte> length = stackalloc byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(length, (uint)payload.Length);
-        stream.Write(length);
-        Span<byte> type = stackalloc byte[4];
-        System.Text.Encoding.ASCII.GetBytes(name, type);
-        stream.Write(type);
-        stream.Write(payload);
-        uint crc = 0xffffffff;
-        foreach (byte value in type) crc = UpdateCrc(crc, value);
-        foreach (byte value in payload) crc = UpdateCrc(crc, value);
-        BinaryPrimitives.WriteUInt32BigEndian(length, ~crc);
-        stream.Write(length);
-    }
-
-    private static uint UpdateCrc(uint crc, byte value)
-    {
-        crc ^= value;
-        for (int bit = 0; bit < 8; bit++)
-            crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb88320u : crc >> 1;
-        return crc;
-    }
+    /// <summary>
+    /// Encodes this map as a non-interlaced RGBA8 PNG, at the compression a bake can afford. The stored RGB values
+    /// remain linear; the row flip and the engine loader's own flip cancel, so the image arrives as it was baked.
+    /// </summary>
+    public byte[] EncodePng() => PngWriter.EncodeRgba8(
+        Rgba,
+        Width,
+        Height,
+        flipVertically: true,
+        compression: System.IO.Compression.CompressionLevel.Optimal);
 }
 
 /// <summary>

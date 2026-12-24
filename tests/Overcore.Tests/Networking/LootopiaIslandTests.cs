@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Networking;
+using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Utils;
@@ -82,6 +83,15 @@ public class LootopiaIslandTests
         }
 
         FindDescendant(hud, "Minimap")!.GetComponent<Minimap>().Should().NotBeNull();
+
+        // The island's surfaces are generated, not flat: the ground carries an albedo, a normal and an ORM map
+        // (docs/procedural-textures.md), which is the gap the textured comparison target had over this template.
+        GameObject islandRoot = FindRoot(scene, "Island")!;
+        Material groundMaterial = FindDescendant(islandRoot, "Ground")!.GetComponent<MeshRenderer>()!.Material;
+        groundMaterial.TextureData.Should().NotBeNull();
+        groundMaterial.NormalTextureData.Should().NotBeNull();
+        groundMaterial.MetallicRoughnessTextureData.Should().NotBeNull();
+        groundMaterial.TextureTiling.Should().NotBe(Vector2.One, "a 553 m disc needs a tiled tile");
     }
 
     [Fact]
