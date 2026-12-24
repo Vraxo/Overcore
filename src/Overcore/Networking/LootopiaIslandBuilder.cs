@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Rendering.Lighting;
 using Overcore.Utils;
 using System.Numerics;
 
@@ -218,6 +219,14 @@ public class LootopiaIslandBuilder : Script
         // The scene noted its lights and fog before these existed, so it has to look again.
         scene?.FindMainComponents();
 
+        // Probes go last, once the island, the sun and the dummies are all in the scene: the bake reads the sun
+        // for its sky and every mesh for occlusion and bounce, so a bake any earlier would light the island
+        // against half of itself.
+        if (match is not null)
+        {
+            BuildLightProbes(scene);
+        }
+
         if (match is not null)
         {
             BuildHud(scene, match);
@@ -271,6 +280,42 @@ public class LootopiaIslandBuilder : Script
         }
 
         return match;
+    }
+
+    /// <summary>
+    /// A probe grid over the island, baked the moment the island exists.
+    /// </summary>
+    /// <remarks>
+    /// The template builds its world in code, so there is no edit-time scene for **File &gt; Bake Light Probes** to
+    /// see — the bake has to happen here, against the geometry <see cref="Build"/> has just made. It is one pass
+    /// of a few thousand rays at start (docs/light-probes.md §4); a project with an authored level bakes to an
+    /// asset instead and never pays it. A failure is logged and skipped: the island stays playable without probe
+    /// light, which is exactly the light it had before this layer existed.
+    /// </remarks>
+    private void BuildLightProbes(Scene? scene)
+    {
+        if (scene is null)
+        {
+            return;
+        }
+
+        try
+        {
+            GameObject probeObject = Root(scene, "LightProbes");
+            // The disc is 88 m across, the probe block 120; the three heights sit above the ground rather than on
+            // it, because a probe resting on a surface sees only that surface from below.
+            probeObject.Transform.Position = new Vector3(0f, 4f, 0f);
+            LightProbeGroup group = probeObject.AddComponent(new LightProbeGroup());
+            group.GenerateGrid(4, 3, 4, new Vector3(40f, 3f, 40f));
+
+            SceneLightProbeBakeResult result =
+                SceneLightProbeBaker.BakeInMemory(scene, new LightProbeBakeSettings { DirectionCount = 64 });
+            Log($"Baked {result.ProbeCount} light probes over {result.GroupCount} group(s).");
+        }
+        catch (Exception exception)
+        {
+            Log($"Light probe bake skipped: {exception.Message}");
+        }
     }
 
     private void BuildMeadow()

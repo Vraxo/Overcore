@@ -16,6 +16,12 @@ locomotion blend tree + aim rig on the same Player object. Both pieces are engin
 now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI layer
 (`AIController` + `LootopiaBotController` posts the sector/aim the rig reads).
 
+The island bakes its own light probes at start — a 4×3×4 grid over the play space, against the geometry the
+builder just made (`docs/light-probes.md`). That is what gives the moving player the light the static island
+cannot: darker under a canopy, warm where the meadow bounces sun. A project with an authored level would bake
+from **File > Bake Light Probes** instead and ship the `.lightprobes` asset; this template's world only exists
+once it has been built, so its bake runs there.
+
 The meadow is drawn by `Shaders/grass.glsl`, a custom shader (docs/shaders.md): edit it while the
 game runs to change how the grass sways, parts around you and shades. Delete the file and the island
 has no grass.

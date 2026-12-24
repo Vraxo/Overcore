@@ -2,6 +2,7 @@ using Overcore.Animation;
 using Overcore.Components;
 using Overcore.Core;
 using Overcore.Rendering.Culling;
+using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Rendering.Shadows;
 using Overcore.Rendering;
@@ -34,6 +35,10 @@ internal sealed class OpenGLSceneRendererRenderPass
         // have added to _renderer frame.
         List<GameObject> objects = [.. gameObjects];
         _renderer._frameObjects = objects;
+
+        // Probe coverage is scene state, so it is snapshotted once per frame here rather than per draw; the sampler
+        // then answers from that snapshot for every object the passes below draw (docs/light-probes.md).
+        _renderer.Probes.BeginFrame(Scene.Active);
         _renderer._culler = culler ?? ViewCuller.Everything;
         List<Light> lit = [.. lights];
 
@@ -407,6 +412,10 @@ internal sealed class OpenGLSceneRendererRenderPass
         program.UploadMaterial(material, Matrix4.Identity);
         program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, run.First.WorldCenter, _renderer._globalEnvironment, resourceManager));
         program.UploadShadows(shadows, shadowTexture, cameraForward, run.ReceiveShadows);
+        // One instance run shares a field: the run was built from one mesh and material, and its instances are close
+        // enough together that the cell they fall in is the same one. Per-instance probes would want the instanced
+        // stage to read a per-instance block, which is the skinned-instancing increment's problem, not this one's.
+        program.UploadProbeLighting(_renderer.Probes.Sample(null, run.First.WorldCenter));
 
         OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
         data.UploadInstances(run.Instances);
@@ -478,6 +487,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         System.Numerics.Vector3 firstCenter = new(first.Model.M41, first.Model.M42, first.Model.M43);
         program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, firstCenter, _renderer._globalEnvironment, resourceManager));
         program.UploadShadows(shadows, shadowTexture, cameraForward, true);
+        program.UploadProbeLighting(_renderer.Probes.Sample(null, firstCenter));
 
         OpenGLInstancedMeshData data = _renderer.MeshData.GetOrCreateInstancedData(run.Mesh);
         data.UploadInstances(run.Instances);
@@ -756,6 +766,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             System.Numerics.Vector3 worldCenter = System.Numerics.Vector3.Transform(localCenter, go.Transform.GetModelMatrix());
             program.UploadEnvironment(ReflectionProbe.Resolve(_renderer._frameObjects, worldCenter, _renderer._globalEnvironment, resourceManager));
             program.UploadShadows(shadows, shadowTexture, cameraForward, renderer.ReceiveShadows);
+            program.UploadProbeLighting(_renderer.Probes.Sample(go, worldCenter));
 
             IntPtr indexOffset = (IntPtr)(submesh.IndexStart * sizeof(uint));
             GL.DrawElements(PrimitiveType.Triangles, submesh.IndexCount, DrawElementsType.UnsignedInt, indexOffset);

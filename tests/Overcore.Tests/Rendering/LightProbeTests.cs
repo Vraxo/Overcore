@@ -412,6 +412,55 @@ public class LightProbeTests
     }
 
     [Fact]
+    public void SceneBakeInMemory_AttachesTheCloudAndWritesNothing()
+    {
+        // The path a project whose world is built in code takes: the template's island exists only after the
+        // scene starts, so its bake cannot go through a file. Nothing may touch the disk on this route.
+        string directory = Path.Combine(Path.GetTempPath(), "overcore-probes", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            GameObject ground = new("Ground");
+            ground.AddComponent(new MeshRenderer
+            {
+                Mesh = Mesh.CreatePlane(40f),
+                MeshName = string.Empty,
+                Material = new Material(null, string.Empty),
+            });
+
+            GameObject probes = new("Probes");
+            LightProbeGroup group = probes.AddComponent(new LightProbeGroup());
+            group.GenerateGrid(2, 2, 2, new Vector3(4f, 2f, 4f));
+
+            Scene scene = new("Test.scene", [ground, probes]);
+
+            SceneLightProbeBakeResult result = SceneLightProbeBaker.BakeInMemory(scene,
+                new LightProbeBakeSettings { DirectionCount = 16 });
+
+            result.ProbeCount.Should().Be(8);
+            group.Volume.Should().NotBeNull();
+            group.BakedProbes.Should().BeEmpty("an in-memory bake names no asset");
+            Directory.EnumerateFileSystemEntries(directory).Should().BeEmpty();
+
+            // The sampler answers for the scene it was given, once per frame.
+            SceneProbeSampler sampler = new();
+            sampler.BeginFrame(scene);
+            sampler.HasCoverage.Should().BeTrue();
+            sampler.VolumeCount.Should().Be(1);
+            sampler.Sample(probes, new Vector3(0f, 1f, 0f)).Should().NotBeNull();
+            sampler.Sample(probes, new Vector3(400f, 0f, 0f)).Should().BeNull("nothing covers that point");
+
+            sampler.BeginFrame(null);
+            sampler.HasCoverage.Should().BeFalse();
+            sampler.Sample(null, new Vector3(0f, 1f, 0f)).Should().BeNull();
+        }
+        finally
+        {
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void SceneBake_WithoutAProbeGroupSaysSo()
     {
         Scene scene = new("Test.scene", [new GameObject("Empty")]);

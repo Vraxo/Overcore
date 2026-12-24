@@ -3,12 +3,14 @@
 Unity's `LightProbeGroup`, rebuilt — with the bake sharing the lightmapper's own visibility kernel instead of
 being a second, disagreeing pass.
 
-> **Status.** The pure layer is in: `Overcore.Rendering.Lighting` holds the spherical-harmonic field, the
-> Delaunay tetrahedralisation, the volume and its sampling, the CPU bake, the `.lightprobes` asset and the
-> scene baker. `LightProbeGroup` is a component (Inspector → **Add Component → Light Probe Group**) and
-> **File → Bake Light Probes** writes one asset per group. The renderer consumption — the per-object
-> spherical-harmonic upload and the fragment evaluation that replaces the flat ambient term — is the next
-> increment and is contracted in §7 rather than half-landed here.
+> **Status: landed end to end on the OpenGL backend.** `Overcore.Rendering.Lighting` holds the
+> spherical-harmonic field, the Delaunay tetrahedralisation, the volume and its sampling, the CPU bake, the
+> `.lightprobes` asset and the scene baker; `LightProbeGroup` is a component (Inspector → **Add Component →
+> Light Probe Group**) and **File → Bake Light Probes** writes one asset per group. The consumption is in
+> `SceneProbeSampler` (coverage snapshotted per frame, one lookup per object) and `scene.frag`/`skin.frag`
+> (`ProbeIrradiance` replacing the flat ambient term, off unless the scene has coverage) — §7. The Lootopia
+> template bakes its own grid at start, because its island only exists once it has been built. The Veldrid
+> backend and a GPU bake remain §9's gaps.
 
 ## 1. What is missing, and why it is the lighting gap that matters
 
@@ -142,29 +144,36 @@ renderers. Bake after the level is where it belongs.
 The tetrahedralisation is not stored. It is derived on load, so a hand-edited position cannot leave the asset
 describing a cell that no longer exists. Loading is instant at the tens-to-hundreds of probes a scene authors.
 
-## 7. The renderer increment (contracted, not landed)
+## 7. The renderer: one lookup per object, one function per stage
 
-What remains is consumption, and it is small because the CPU side is finished:
+The draw path asks a `SceneProbeSampler`, which snapshots the scene's loaded clouds once per frame
+(`BeginFrame(Scene.Active)`, at the top of `OpenGLSceneRendererRenderPass.Render`) and memoises the answer per
+object for the rest of that frame. A draw then binds the object's nine coefficients and the stage does the rest.
 
-1. **Upload.** `SphericalHarmonicsL2.WriteCoefficients` packs the nine coefficients into the
-   `[r0, g0, b0, r1, …]` order a fragment stage reads. The value uploaded is per *object*, sampled once at its
-   bounds centre (or per submesh for a long object), not per fragment: the interpolation that matters is
-   already done on the CPU.
-2. **Evaluate.** The fragment stage replaces the ambient line
+- **Sample where the object is.** `DrawBound` uses the submesh's world centre keyed by the `GameObject`; an
+  instanced run and a script-instance batch sample once at the run's centre and share the field across
+  instances — per-instance probes want a per-instance block in the instanced stage, which is the
+  skinned-instancing increment's problem, not this one's.
+- **Bind.** `OpenGLSceneProgram.UploadProbeLighting(SphericalHarmonicsL2?)` uploads `uProbeLighting = 1` and the
+  nine coefficients, or just the flag at `0`. A uniform a program dropped reads back as `-1` and the upload is
+  ignored, which is what makes a *custom shader variant* of `scene.frag` work without any extra wiring.
+- **Evaluate.** `ProbeIrradiance(n)` in both fragment stages is the mirror of
+  `SphericalHarmonicsL2.Evaluate`: the same basis constants, the same `k = (1, 2/3, 1/4)` band weights, the same
+  clamp at zero. It replaces the ambient term:
 
-   ```glsl
-   result += uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity * albedo * (1.0 - metallic) * ao;
-   ```
+  ```glsl
+  result += (uProbeLighting != 0
+             ? ProbeIrradiance(norm)
+             : uDirLight.ambientStrength * uDirLight.color * uDirLight.intensity)
+          * albedo * (1.0 - metallic) * ao;
+  ```
 
-   with `Σ_l k_l Σ_m uProbeSH[l,m] Y_lm(n)` times the same `albedo * (1.0 - metallic) * ao`, evaluated in the
-   shader exactly as `SphericalHarmonicsL2.Evaluate` evaluates it on the CPU — the two must agree, which is
-   what the CPU mirror is for.
-3. **Gate.** A flag uniform, default off, keeps a scene with no probes byte-identical; `LightProbes.HasCoverage`
-   decides whether to bind. Both OpenGL stages (`scene.frag`, `skin.frag`) and the Veldrid fragment source
-   share the same snippet.
+  With no coverage the expression is the original one, evaluated in the original order, so a scene without
+  probes draws the frame it drew before this layer existed. That is the compatibility gate, and it is structural
+  rather than a promise: the flag is zero unless a cloud covers the object.
 
-Until that lands, the bake is still worth running: it writes the asset, the sampling API answers correctly,
-and a script can call `LightProbes.Evaluate` to light something by hand.
+`skin.frag` is the stage a skinned character draws through, which is the object probe lighting exists for: the
+mannequin walking past a tree now darkens under it and picks up the meadow's bounce.
 
 ## 8. The tests
 
@@ -189,10 +198,15 @@ and a script can call `LightProbes.Evaluate` to light something by hand.
 | ✔ A probe without nine coefficients is refused | §6 validation |
 | ✔ A scene bake writes the asset, attaches the volume, and reports coverage | §6 end to end |
 | ✔ A scene with no group says so | §6 error path |
+| ✔ An in-memory bake attaches the cloud and writes nothing | §6 template path |
+| ✔ The sampler answers inside coverage, null outside, and forgets between frames | §7 per-frame snapshot |
+| ✔ The Lootopia island has coverage after it is built | §6–§7 end to end |
 
 ## 9. Honest gaps
 
-- **No renderer consumption yet** — §7. The feature is complete on the CPU and inert in the frame.
+- **OpenGL only.** Veldrid's fragment source does not declare the probe uniforms yet, so that backend draws
+  the flat ambient term; it is a smaller edit than this one was (one string constant, one uniform struct, the
+  same three call sites) and it belongs with the Veldrid context validation already owed.
 - **No GPU bake, no progressive refinement.** The bake is one deterministic CPU pass; a 5 000-probe island at
   128 directions is a few million rays and belongs off the main thread (or on the GPU) before it is a
   production tool. `CancellationToken` is honoured per probe for exactly that reason.
