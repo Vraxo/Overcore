@@ -15,7 +15,7 @@ By default, a renderer with a lightmap uses baked-only diffuse lighting: the sam
 ## Current limits and next work
 
 - The automatic fallback is a basic per-triangle grid, not a quality atlas unwrap. Imported meshes with existing non-degenerate UV1 use it as-authored; the importer also uses UV1 for material coordinate selection, so inspect it for lightmap overlaps.
-- Direct Lambert lighting from directional, point, and spot lights plus an optional single sampled diffuse bounce. Visibility uses a CPU triangle BVH, but the per-texel bake is still CPU-bound. Mixed mode only adds explicitly realtime-only direct lights; there is no denoising, emissive GI, light-probe integration, or HDR output.
+- Direct Lambert lighting from directional, point, and spot lights plus an optional single sampled diffuse bounce. Visibility uses a CPU triangle BVH, but the per-texel bake is still CPU-bound. Mixed mode only adds explicitly realtime-only direct lights; there is no denoising, emissive GI or HDR output; dynamic objects are lit by the separate probe layer in [Light Probes](light-probes.md), which bakes on the same kernel.
 - A single map is made per renderer. It is acceptable as a first pass but wastes space and can expose seams; atlas packing and mip-aware chart padding are future work.
 - Transparent materials and skinned renderers are not bake targets. Cutout materials retain their alpha test when rendered, but the CPU visibility pass treats their triangles as solid occluders. Static lightmaps are not expected to remain correct when their renderer or contributing lights move.
 - Old content-hashed bake PNGs are intentionally left in `Assets/Lightmaps/` after rebakes; deleting unreferenced generated assets is a later cleanup step.

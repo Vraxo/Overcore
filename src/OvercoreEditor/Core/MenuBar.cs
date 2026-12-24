@@ -1,6 +1,7 @@
 using Overcore.Core;
 using Overcore.Core.Logging;
 using Overcore.Rendering;
+using Overcore.Rendering.Lighting;
 using Overcore.UI;
 using Overcore.Serialization;
 using OvercoreEditor.Build;
@@ -98,6 +99,22 @@ public class MenuBar
                     catch (Exception exception)
                     {
                         Logger.Error($"[Lightmaps] Bake failed: {exception.Message}");
+                    }
+                }
+
+                if (ImGui.MenuItem("Bake Light Probes", "", false, canBake))
+                {
+                    try
+                    {
+                        SceneLightProbeBakeResult result = SceneLightProbeBaker.BakeAndSave(
+                            activeScene!, _editor.ProjectManager.CurrentProject.RootPath);
+                        Logger.Info($"[LightProbes] Baked {result.ProbeCount} probes across {result.GroupCount} groups into " +
+                            $"{SceneLightProbeBaker.AssetFolder}; they light the objects that move. " +
+                            "Save the scene to keep the bindings.");
+                    }
+                    catch (Exception exception)
+                    {
+                        Logger.Error($"[LightProbes] Bake failed: {exception.Message}");
                     }
                 }
 
