@@ -1,0 +1,280 @@
+using Overcore.Components;
+using Overcore.Core;
+using Overcore.Rendering;
+using System.Globalization;
+using System.Text;
+
+namespace Overcore.Networking;
+
+/// <summary>
+/// The template's readout and benchmark — the Lootopia stand-in for <c>/?benchmark</c> and <c>&amp;view=</c>, which
+/// a browser build gets from the URL and a native one gets from a key.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>F2</b> runs a benchmark: half a second of warm-up that is thrown away (shader compile, first-use allocations,
+/// the frame after the load all land there), then five seconds of frames measured from
+/// <see cref="Time.UnscaledDeltaTime"/> — unscaled, because a benchmark that a hit-stop distorts is a benchmark of
+/// the hit-stop — with the draw counts the renderer published for each of those frames. The summary is one log line
+/// and stays on screen for ten seconds.
+/// </para>
+/// <para>
+/// <b>F3</b> cycles the debug view (<see cref="DebugView"/>): albedo, world normals, roughness, metallic, occlusion,
+/// the directional shadow factor, emission, the probe field, and wireframe. The first eight are drawn by the
+/// fragment stages, the last by the rasteriser; all of them are the engine's, so this script is a key binding and a
+/// readout rather than a renderer.
+/// </para>
+/// <para>
+/// The readout is refreshed four times a second: a Text re-lays out when its content changes, and typing at frame
+/// rate would cost more than the thing being measured. The numbers themselves come from
+/// <see cref="RenderDiagnostics"/>, which the colour pass publishes when it finishes.
+/// </para>
+/// </remarks>
+public class LootopiaDiagnostics : Script
+{
+    /// <summary>The key that runs a benchmark.</summary>
+    public Key BenchmarkKey { get; set; } = Key.F2;
+
+    /// <summary>The key that cycles the debug view.</summary>
+    public Key CycleViewKey { get; set; } = Key.F3;
+
+    /// <summary>How long a benchmark measures for, after its warm-up. Seconds.</summary>
+    public float BenchmarkSeconds { get; set; } = 5f;
+
+    /// <summary>How long the summary stays on screen after a benchmark. Seconds.</summary>
+    public float SummarySeconds { get; set; } = 10f;
+
+    private const float WarmupSeconds = 0.5f;
+    private const float ReadoutInterval = 0.25f;
+
+    private readonly List<float> _frameMs = [];
+    private Text? _text;
+
+    private float _readoutTimer;
+    private float _benchmarkElapsed;
+    private bool _warmedUp;
+    private bool _benchmarking;
+    private string _summary = string.Empty;
+    private float _summaryTimer;
+
+    public override void Start()
+    {
+        _text = FindChild<Text>("DiagnosticsText");
+        ShowReadout();
+    }
+
+    public override void Update(float deltaTime)
+    {
+        if (Input.WasKeyPressed(BenchmarkKey))
+        {
+            BeginBenchmark();
+        }
+
+        if (Input.WasKeyPressed(CycleViewKey))
+        {
+            DebugView view = RenderDiagnostics.Cycle();
+            Log($"Debug view: {RenderDiagnostics.Describe(view)}");
+            _summary = string.Empty;
+            _summaryTimer = 0f;
+            ShowReadout();
+        }
+
+        if (_benchmarking)
+        {
+            StepBenchmark();
+        }
+
+        if (_summaryTimer > 0f)
+        {
+            _summaryTimer -= deltaTime;
+            if (_summaryTimer <= 0f)
+            {
+                _summary = string.Empty;
+            }
+        }
+
+        _readoutTimer -= deltaTime;
+        if (_readoutTimer <= 0f)
+        {
+            _readoutTimer = ReadoutInterval;
+            ShowReadout();
+        }
+    }
+
+    /// <summary>
+    /// Starts a measurement. Public so a button, a console command or a test can run what F2 runs.
+    /// </summary>
+    public void BeginBenchmark()
+    {
+        _benchmarking = true;
+        _warmedUp = false;
+        _benchmarkElapsed = 0f;
+        _frameMs.Clear();
+        _summary = "Benchmarking…";
+        _summaryTimer = 0f;
+        Log($"Benchmark: {BenchmarkSeconds:0.0} s after {WarmupSeconds:0.0} s warm-up.");
+        ShowReadout();
+    }
+
+    private void StepBenchmark()
+    {
+        // Unscaled: a benchmark measures the frame, not the game's opinion of time.
+        float frameMs = Time.UnscaledDeltaTime * 1000f;
+        _benchmarkElapsed += Time.UnscaledDeltaTime;
+
+        if (!_warmedUp)
+        {
+            // The warm-up is discarded rather than averaged in: the first frames of a session are shader compiles
+            // and one-off allocations, and reporting them as the frame cost would be a lie in the other direction
+            // from hiding them.
+            if (_benchmarkElapsed >= WarmupSeconds)
+            {
+                _warmedUp = true;
+                _benchmarkElapsed = 0f;
+            }
+
+            return;
+        }
+
+        if (frameMs > 0f)
+        {
+            _frameMs.Add(frameMs);
+        }
+
+        if (_benchmarkElapsed < BenchmarkSeconds)
+        {
+            return;
+        }
+
+        _benchmarking = false;
+        _summary = Summarize();
+        _summaryTimer = SummarySeconds;
+        Log(_summary);
+        ShowReadout();
+    }
+
+    private string Summarize()
+    {
+        if (_frameMs.Count == 0)
+        {
+            return "Benchmark: no frames measured.";
+        }
+
+        List<float> sorted = [.. _frameMs];
+        sorted.Sort();
+
+        double total = 0;
+        foreach (float frameMs in sorted)
+        {
+            total += frameMs;
+        }
+
+        float average = (float)(total / sorted.Count);
+        float p99 = sorted[Math.Min(sorted.Count - 1, (int)(sorted.Count * 0.99))];
+        FrameCounters counters = RenderDiagnostics.LastFrame;
+
+        return string.Format(CultureInfo.InvariantCulture,
+            "Benchmark: {0} frames over {1:0.0} s — {2:0.0} fps avg, {3:0.00} ms avg / {4:0.00} min / {5:0.00} p99 / "
+            + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10})",
+            sorted.Count,
+            BenchmarkSeconds,
+            1000.0 / Math.Max(average, 0.001),
+            average,
+            sorted[0],
+            p99,
+            sorted[^1],
+            counters.DrawCalls,
+            FormatCount(counters.Triangles),
+            FormatCount(counters.Instances),
+            RenderDiagnostics.Describe(RenderDiagnostics.View));
+    }
+
+    private void ShowReadout()
+    {
+        // Bound on first use as well as in Start, so a HUD that builds its children after this component exists
+        // still gets a readout rather than a script with nowhere to write.
+        _text ??= FindChild<Text>("DiagnosticsText");
+        if (_text is null)
+        {
+            return;
+        }
+
+        FrameCounters counters = RenderDiagnostics.LastFrame;
+        float frameMs = Time.UnscaledDeltaTime * 1000f;
+
+        StringBuilder builder = new();
+        builder.Append(FormattableString.Invariant(
+            $"{(frameMs > 0f ? 1000.0 / frameMs : 0f):0} fps · {frameMs:0.0} ms\n"));
+        builder.Append(FormattableString.Invariant(
+            $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst\n"));
+
+        if (_benchmarking)
+        {
+            builder.Append(_warmedUp
+                ? FormattableString.Invariant($"benchmarking… {BenchmarkSeconds - _benchmarkElapsed:0.0} s\n")
+                : "benchmarking… warm-up\n");
+        }
+        else if (_summary.Length > 0)
+        {
+            builder.Append(_summary).Append('\n');
+        }
+
+        builder.Append(FormattableString.Invariant(
+            $"F2 benchmark · F3 view: {RenderDiagnostics.Describe(RenderDiagnostics.View)}"));
+
+        _text.Content = builder.ToString();
+    }
+
+    /// <summary>
+    /// One decimal place above a thousand, thousands separators below: a triangle count is read as a magnitude, and
+    /// <c>1.24 M</c> is read faster than <c>1234567</c>.
+    /// </summary>
+    private static string FormatCount(long value) => value switch
+    {
+        >= 1_000_000 => (value / 1_000_000.0).ToString("0.00", CultureInfo.InvariantCulture) + " M",
+        >= 10_000 => (value / 1_000.0).ToString("0.0", CultureInfo.InvariantCulture) + " k",
+        _ => value.ToString(CultureInfo.InvariantCulture),
+    };
+
+    private T? FindChild<T>(string name) where T : Component
+    {
+        if (GameObject is null)
+        {
+            return null;
+        }
+
+        foreach (Transform child in GameObject.Transform.Children)
+        {
+            T? found = FindIn<T>(child.GameObject, name);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static T? FindIn<T>(GameObject gameObject, string name) where T : Component
+    {
+        if (gameObject.Name == name)
+        {
+            T? found = gameObject.GetComponent<T>();
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        foreach (Transform child in gameObject.Transform.Children)
+        {
+            T? found = FindIn<T>(child.GameObject, name);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+}

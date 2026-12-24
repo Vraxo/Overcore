@@ -110,6 +110,9 @@ internal sealed class OpenGLSceneProgram : IDisposable
     private readonly int _probeLighting;
     private readonly int[] _probeSH = new int[SphericalHarmonicsL2.CoefficientCount];
 
+    /// <summary>The debug channel uniform; -1 in a program whose source has no channels, which uploads ignore.</summary>
+    private readonly int _debugView;
+
     /// <summary>The Forward+ light table's sampler and header uniforms (tile grid, table size — see
     /// <see cref="OpenGLTiledLightTexture"/>). Locations, fetched once like every other uniform here; a custom
     /// shader's fragment stage has neither, and uniform uploads to location −1 are ignored by GL.</summary>
@@ -291,6 +294,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
             Ambient = Location("uDirLight.ambientStrength")
         };
 
+        _debugView = Location("uDebugView");
         _probeLighting = Location("uProbeLighting");
         for (int coefficient = 0; coefficient < _probeSH.Length; coefficient++)
         {
@@ -702,6 +706,12 @@ internal sealed class OpenGLSceneProgram : IDisposable
             GL.Uniform3(_probeSH[coefficient], value.X, value.Y, value.Z);
         }
     }
+
+    /// <summary>
+    /// Selects the channel this program draws: the lit frame, or one of its inputs
+    /// (<see cref="DebugView"/>). Uploaded once per frame per program, because one screen has one view.
+    /// </summary>
+    public void UploadDebugView(DebugView view) => GL.Uniform1(_debugView, (int)view);
 
     /// <summary>
     /// Uploads everything the fragment stage needs to sample the depth map, for one frame.

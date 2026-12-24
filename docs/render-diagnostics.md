@@ -1,0 +1,117 @@
+# Render Diagnostics
+
+Two things a renderer owes whoever is comparing it to another renderer: **a way to see its inputs** and **a number
+for what a frame cost**. Both are engine state (`Overcore.Rendering.RenderDiagnostics`), consumed by the OpenGL
+backend, and exposed in a template by two keys.
+
+> **Status: landed on the OpenGL backend.** `DebugView` channels are drawn by `scene.frag` and `skin.frag` plus a
+> rasteriser state for wireframe; `FrameCounters` are counted where the draws happen and published when the colour
+> pass finishes; the Lootopia template binds **F2** (benchmark) and **F3** (cycle the view) and shows a readout.
+> §6 lists what this is not.
+
+## 1. Why this is a feature and not a debug leftover
+
+The Lootopia comparison is made side by side with a three.js build that ships `/?benchmark` and
+`&view=albedo|normals|roughness|bakedao|shadow|ao|wireframe`. Two consequences, both of which are about *legibility*
+rather than eye candy:
+
+- **A channel says what is wrong.** "The meadow looks flat" is a taste argument; the roughness view showing every
+  blade at 0.9 is a bug report. A renderer that can only show the composed frame makes every difference in a
+  comparison a matter of opinion.
+- **A number says whether it got better.** Frame time, draw calls and triangles are the terms in which the two
+  builds are actually compared, and a change that improves the picture at 3× the draw calls should be visible as
+  such on the same screen.
+
+The channels are deliberately the *engine's* inputs rather than the template's: albedo, world normal, roughness,
+metallic and occlusion are the surface, shadow is the directional shadow factor, emission is what the surface adds
+on its own, and **indirect is the probe field** — a view only an engine whose probe system is its own can offer, and
+the fastest way to see that a bake landed or that a room is not covered.
+
+## 2. The channels
+
+`DebugView` (`src/Overcore/Rendering/RenderDiagnostics.cs`) is compared by number against `uDebugView` in both lit
+fragment stages. **The numbers are a contract**: a member inserted anywhere but the end silently redefines an
+existing channel, so new views go on the end and `RenderDiagnosticsTests.DebugView_NumbersAreTheShaderContract`
+pins them.
+
+| Value | View | Drawn by | Shows |
+| --- | --- | --- | --- |
+| 0 | `Off` | — | the lit, fogged, tonemapped frame |
+| 1 | `Albedo` | fragment | the base colour, unshaded |
+| 2 | `Normals` | fragment | the world normal, encoded `n · 0.5 + 0.5` |
+| 3 | `Roughness` | fragment | perceptual roughness, as grey |
+| 4 | `Metallic` | fragment | the metallic flag, as grey |
+| 5 | `Occlusion` | fragment | surface occlusion, as grey |
+| 6 | `Shadow` | fragment | the directional shadow factor: white lit, black shadowed |
+| 7 | `Emission` | fragment | what the surface emits on its own |
+| 8 | `Indirect` | fragment | the probe field as irradiance, black where uncovered |
+| 9 | `Wireframe` | rasteriser | the lit frame with faces outlined |
+
+Two decisions worth stating:
+
+- **The channels replace the colour rather than tinting it**, and **fog is skipped** in them. A fogged albedo view is
+  a lie about the albedo, and a view that is 80 % lit frame is not a view of anything.
+- **Wireframe is a polygon mode, not a shader branch.** It is set once around the object passes and cleared before
+  the pass returns, because it is a state change rather than a per-draw decision — and because a wireframe that
+  skipped the fragment work would not tell you what the fragment work costs.
+
+Off costs one uniform compare per fragment, which is why it can stay in the shipped shader rather than being a
+build variant.
+
+## 3. The counters
+
+`FrameCounters(DrawCalls, Triangles, Instances)` is accumulated by `OpenGLSceneRenderer.CountDraw` at the seven
+`GL.DrawElements*` sites in the colour pass and published to `RenderDiagnostics.LastFrame` when the pass finishes.
+Reset at the top of the pass, so a frame that throws publishes the previous frame's counts rather than a
+half-counted one.
+
+- **One call, forty instances** — counted as one call and forty instances, which is the distinction that makes an
+  instancing win legible.
+- **The colour pass only.** Shadow-map draws, GTAO, DOF, bloom, the final pass and the UI are not in the count. That
+  is the same convention the comparison target uses, and it is the count a scene is tuned against; a total of every
+  pass would move with the screen resolution and mean less.
+- **Nothing is a timing.** These are counts, and count-based work is cheap enough to leave on: four increments per
+  draw.
+
+## 4. The benchmark
+
+`LootopiaDiagnostics.BeginBenchmark()` — bound to **F2** — discards half a second of warm-up (shader compiles, first
+frame allocations) and then measures five seconds of frames from `Time.UnscaledDeltaTime`, unscaled because a
+benchmark that a hit-stop distorts is a benchmark of the hit-stop. It reports:
+
+```
+Benchmark: 312 frames over 5.0 s — 61.4 fps avg, 16.28 ms avg / 14.10 min / 24.90 p99 / 31.44 worst
+           — 214 calls, 1.24 M tris, 980 inst (Off)
+```
+
+Average, minimum, 99th percentile and worst frame, plus the counters from the last measured frame. The summary goes
+to the log and stays on screen for ten seconds; a live readout of frame time, counts and the active view refreshes
+four times a second, because a `Text` re-lays out when its content changes and typing at frame rate would cost more
+than the thing being measured.
+
+**p99 matters more than the average here.** A Fortnite-sized frame budget is 16.6 ms, and a build whose average is
+fine but whose p99 is 40 ms stutters — which is exactly the defect an average hides.
+
+## 5. Using it
+
+- **In the template:** run Lootopia, press **F3** until the view you want, press **F2** for a number. The readout is
+  top-left.
+- **In a script:** `RenderDiagnostics.View = DebugView.Indirect;` and read `RenderDiagnostics.LastFrame`. Both are
+  process-wide because the thing they describe is singular — one screen, one view, one last frame — and because a
+  script has no handle on the renderer to ask.
+- **In a custom shader:** `uDebugView` is declared in the built-in stages; a variant that wants to honour the views
+  declares the same uniform and branches on the same numbers, and one that ignores it draws its own frame in every
+  view, which is its own kind of answer.
+
+## 6. Honest gaps
+
+- **Veldrid is not wired.** Its fragment source and its counters are untouched, so that backend draws the lit frame
+  in every view and reports `FrameCounters.Empty`. It is the same shape of edit as the OpenGL one (one uniform, one
+  chain of compares) and it belongs with the Veldrid validation already owed.
+- **No GPU timing.** Frame time is wall-clock, so a frame that waits on the GPU and one that spends it on the CPU are
+  indistinguishable. Real GPU ms wants timer queries (`GL_TIME_ELAPSED`), which is a separate increment and one that
+  wants a driver to validate against.
+- **No capture/compare tooling.** The three.js build also keeps reference captures in `docs/graphics/` for a visual
+  diff. This is the measurement half of that loop, not the diff half.
+- **The channels are per-material-invariant.** There is no per-object debug tint (e.g. "show me which objects are
+  instanced"), which would be a fourth per-draw uniform and a different increment.

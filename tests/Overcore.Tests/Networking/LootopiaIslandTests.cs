@@ -48,6 +48,10 @@ public class LootopiaIslandTests
         scene.Lights.Should().ContainSingle(light => light.Type == LightType.Directional);
         scene.Fog.Should().NotBeNull();
 
+        // The HUD carries the diagnostics readout: F2 benchmarks, F3 cycles the debug view.
+        GameObject hud = FindRoot(scene, "HUD")!;
+        hud.GetComponent<LootopiaDiagnostics>().Should().NotBeNull();
+
         // The island bakes a probe grid as it is built: the world only exists once this builder has run, so the
         // bake happens here rather than from File > Bake Light Probes (docs/light-probes.md).
         GameObject probeRoot = FindRoot(scene, "LightProbes")!;
