@@ -100,6 +100,39 @@ public class LightmapChartUnwrapTests
     }
 
     [Fact]
+    public void AHelicalRampIsSplitUntilNothingOverlaps()
+    {
+        // Two turns of a shallow ribbon: every triangle faces about +Y, so a whole-bucket projection puts turn two
+        // directly on top of turn one — the classic silent overlap, and the one a bake cannot survive.
+        Mesh helix = Helix(turns: 2f, radius: 2f, width: 0.4f, risePerTurn: 0.35f, segments: 64);
+
+        bool unwrapped = LightmapChartUnwrap.TryUnwrap(helix, resolution: 256, padding: 2,
+            out Vector2[] coordinates, out LightmapUnwrapReport report);
+
+        unwrapped.Should().BeTrue();
+        report.Charts.Should().BeGreaterThan(1, "one chart per turn, because a turn covers the one below it");
+        AssertAtlasUvs(coordinates);
+        AssertEveryTriangleHasArea(coordinates);
+        AssertNoTriangleOverlaps(coordinates);
+    }
+
+    [Fact]
+    public void NoTwoTrianglesOverlapInTheAtlas()
+    {
+        // A closed curved surface goes down the projection path for all six normal buckets: the property that must
+        // hold is simply that no two triangles in the finished atlas share area.
+        Mesh sphere = Sphere(segments: 16, rings: 8, radius: 1f);
+
+        LightmapChartUnwrap.TryUnwrap(sphere, resolution: 256, padding: 2, out Vector2[] coordinates,
+            out LightmapUnwrapReport report).Should().BeTrue();
+
+        report.Charts.Should().BeGreaterThan(1);
+        AssertAtlasUvs(coordinates);
+        AssertEveryTriangleHasArea(coordinates);
+        AssertNoTriangleOverlaps(coordinates);
+    }
+
+    [Fact]
     public void AnEmptyOrDegenerateMeshIsRefused()
     {
         LightmapChartUnwrap.TryUnwrap(new Mesh([], []), 64, 2, out _, out _).Should().BeFalse();
@@ -133,6 +166,58 @@ public class LightmapChartUnwrapTests
             TriangleArea(coordinates[i], coordinates[i + 1], coordinates[i + 2])
                 .Should().BeGreaterThan(1e-9f, $"triangle {i / 3} collapsed in the atlas");
         }
+    }
+
+    /// <summary>No two triangles share area — a separating-axis test on every pair, which is cheap at these sizes.</summary>
+    private static void AssertNoTriangleOverlaps(Vector2[] coordinates)
+    {
+        int triangles = coordinates.Length / 3;
+        for (int first = 0; first < triangles; first++)
+        {
+            for (int second = first + 1; second < triangles; second++)
+            {
+                bool overlapping = SeparatedAxisFails(
+                    [coordinates[first * 3], coordinates[first * 3 + 1], coordinates[first * 3 + 2]],
+                    [coordinates[second * 3], coordinates[second * 3 + 1], coordinates[second * 3 + 2]]);
+                overlapping.Should().BeFalse($"triangle {first} and triangle {second} share atlas area");
+            }
+        }
+    }
+
+    /// <summary>True when no edge normal of either triangle separates them — that is, when they overlap in area.</summary>
+    private static bool SeparatedAxisFails(Vector2[] first, Vector2[] second)
+    {
+        for (int shape = 0; shape < 2; shape++)
+        {
+            Vector2[] polygon = shape == 0 ? first : second;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector2 a = polygon[i];
+                Vector2 b = polygon[(i + 1) % 3];
+                Vector2 axis = new(b.Y - a.Y, a.X - b.X);
+                if (axis.LengthSquared() <= 1e-20f)
+                {
+                    continue;
+                }
+
+                (float minA, float maxA) = Span(first, axis);
+                (float minB, float maxB) = Span(second, axis);
+                if (minA >= maxB - 1e-6f || minB >= maxA - 1e-6f)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static (float Min, float Max) Span(Vector2[] corners, Vector2 axis)
+    {
+        float first = Vector2.Dot(corners[0], axis);
+        float second = Vector2.Dot(corners[1], axis);
+        float third = Vector2.Dot(corners[2], axis);
+        return (MathF.Min(first, MathF.Min(second, third)), MathF.Max(first, MathF.Max(second, third)));
     }
 
     private static float TriangleArea(Vector2 a, Vector2 b, Vector2 c) =>
@@ -248,6 +333,99 @@ public class LightmapChartUnwrapTests
             vertices.Add(MakeVertex(c, normal));
             vertices.Add(MakeVertex(d, normal));
             indices.AddRange([start, start + 1u, start + 2u, start, start + 2u, start + 3u]);
+        }
+
+        return new Mesh([.. vertices], [.. indices]);
+    }
+
+    /// <summary>
+    /// A shallow ribbon swept along a helix: two turns, both facing about +Y, one connected surface. Projected onto the
+    /// XZ plane, the second turn lands on the first.
+    /// </summary>
+    private static Mesh Helix(float turns, float radius, float width, float risePerTurn, int segments)
+    {
+        List<Vertex> vertices = [];
+        List<uint> indices = [];
+        int steps = (int)(segments * turns);
+        for (int step = 0; step <= steps; step++)
+        {
+            float angle = MathF.Tau * turns * step / steps;
+            float y = risePerTurn * turns * step / steps;
+            Vector3 radial = new(MathF.Cos(angle), 0f, MathF.Sin(angle));
+            Vector3 center = new(radial.X * radius, y, radial.Z * radius);
+            Vector3 normal = Vector3.Normalize(new Vector3(-0.15f * radial.X, 1f, -0.15f * radial.Z));
+            vertices.Add(MakeVertex(center - radial * (width * 0.5f), normal));
+            vertices.Add(MakeVertex(center + radial * (width * 0.5f), normal));
+        }
+
+        for (int step = 0; step < steps; step++)
+        {
+            uint near = (uint)(step * 2);
+            uint far = near + 2u;
+            indices.AddRange([near, near + 1u, far]);
+            indices.AddRange([near + 1u, far + 1u, far]);
+        }
+
+        return new Mesh([.. vertices], [.. indices]);
+    }
+
+    /// <summary>
+    /// A UV sphere: closed, curved, and so not a ring and not flat — the projection path at its hardest. The poles are
+    /// single vertices rather than a collapsed ring, because a ring of coincident vertices would make zero-area
+    /// triangles that no unwrap can chart and no test should ask for.
+    /// </summary>
+    private static Mesh Sphere(int segments, int rings, float radius)
+    {
+        List<Vertex> vertices = [MakeVertex(new Vector3(0f, radius, 0f), Vector3.UnitY)];
+        for (int ring = 1; ring < rings; ring++)
+        {
+            float polar = MathF.PI * ring / rings;
+            for (int segment = 0; segment < segments; segment++)
+            {
+                float azimuth = MathF.Tau * segment / segments;
+                Vector3 normal = new(
+                    MathF.Sin(polar) * MathF.Cos(azimuth),
+                    MathF.Cos(polar),
+                    MathF.Sin(polar) * MathF.Sin(azimuth));
+                vertices.Add(MakeVertex(normal * radius, normal));
+            }
+        }
+
+        uint southPole = (uint)vertices.Count;
+        vertices.Add(MakeVertex(new Vector3(0f, -radius, 0f), -Vector3.UnitY));
+
+        List<uint> indices = [];
+        // North cap: the pole to the first ring.
+        for (int segment = 0; segment < segments; segment++)
+        {
+            uint current = 1u + (uint)segment;
+            uint next = 1u + (uint)((segment + 1) % segments);
+            indices.AddRange([0u, next, current]);
+        }
+
+        // Bands between rings.
+        for (int ring = 0; ring < rings - 2; ring++)
+        {
+            uint upper = 1u + (uint)(ring * segments);
+            uint lower = upper + (uint)segments;
+            for (int segment = 0; segment < segments; segment++)
+            {
+                uint a = upper + (uint)segment;
+                uint b = upper + (uint)((segment + 1) % segments);
+                uint c = lower + (uint)segment;
+                uint d = lower + (uint)((segment + 1) % segments);
+                indices.AddRange([a, d, c]);
+                indices.AddRange([a, b, d]);
+            }
+        }
+
+        // South cap: the last ring to the pole.
+        uint lastRing = 1u + (uint)((rings - 2) * segments);
+        for (int segment = 0; segment < segments; segment++)
+        {
+            uint current = lastRing + (uint)segment;
+            uint next = lastRing + (uint)((segment + 1) % segments);
+            indices.AddRange([current, next, southPole]);
         }
 
         return new Mesh([.. vertices], [.. indices]);

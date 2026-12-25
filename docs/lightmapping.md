@@ -43,9 +43,17 @@ to numbers rather than to an eye: a grid and a cylinder flatten at unit scale (a
 circumference-to-height aspect), a cube splits into one chart per face, and every coordinate lands in `[0,1]`
 with positive area in every triangle.
 
-Non-ring curved charts are box-projected, which is not conformal: a sphere or a rock gets six projections and a
-seam at every dominant-axis boundary. That is the remaining gap, and least-squares conformal maps or angle-based
-flattening are what would close it.
+Non-ring charts are bucketed by dominant normal axis — normals within about 35°, which bounds the distortion — and
+each bucket is grown into charts whose projections provably do not overlap: a triangle joins one only if its
+projection is clear of everything already in it. That rule earns its place on surfaces that fold over themselves. A
+helical ramp two turns high projects both turns onto the same annulus, so a naive whole-bucket projection puts two
+surfaces on one texel and the bake lies exactly where the ramp folds; growing the charts splits it, and a test asserts
+that no two triangles in the atlas overlap.
+
+It is still not conformal, and the reason is structural rather than a shortage of effort: least-squares conformal maps
+and angle-based flattening need a chart with a boundary to pin, and a closed chart — a sphere, a rock — has none until
+it is **cut**. Cutting a closed surface into disks is the missing piece; conformal flattening is the easy half that
+comes after it.
 
 What the island still does not do is *bake*. The template bakes light **probes** and nothing calls `BakeInMemory`
 for the map: attaching a static map at build time would add seconds to startup, for ambient × occlusion the probe
@@ -53,9 +61,9 @@ layer already delivers to every object in it. The unwrap exists so that decision
 
 ## Current limits and next work
 
-- Automatic charts come from a hard-angle split, exact unrolling for planar-normal charts, box projection for the rest, and shelf packing. Box projection is not conformal, so a smooth curved chart gets seams; a one-triangle-per-chart grid remains only as the last resort when a mesh cannot be packed at all. Imported meshes with existing non-degenerate UV1 use it as-authored; the importer also uses UV1 for material coordinate selection, so inspect it for lightmap overlaps.
+- Automatic charts come from a hard-angle split, exact unrolling for planar-normal charts, overlap-free chart growth for the rest, and shelf packing. Box projection is not conformal, so a smooth curved chart gets seams; a one-triangle-per-chart grid remains only as the last resort when a mesh cannot be packed at all. Imported meshes with existing non-degenerate UV1 use it as-authored; the importer also uses UV1 for material coordinate selection, so inspect it for lightmap overlaps.
 - Direct Lambert lighting from directional, point, and spot lights plus an optional single sampled diffuse bounce. Visibility uses a CPU triangle BVH, but the per-texel bake is still CPU-bound. Mixed mode only adds explicitly realtime-only direct lights; there is no denoising, emissive GI or HDR output; dynamic objects are lit by the separate probe layer in [Light Probes](light-probes.md), which bakes on the same kernel.
-- A single map is made per renderer, shelf-packed with a fixed gutter. Mip-aware chart padding (a gutter that survives a mip chain) and a conformal flattening for non-ring curved charts are future work.
+- A single map is made per renderer, shelf-packed with a fixed gutter. Mip-aware chart padding (a gutter that survives a mip chain), cutting closed charts into disks and conformal flattening for what remains are future work.
 - Transparent materials and skinned renderers are not bake targets. Cutout materials retain their alpha test when rendered, but the CPU visibility pass treats their triangles as solid occluders. Static lightmaps are not expected to remain correct when their renderer or contributing lights move.
 - Old content-hashed bake PNGs are intentionally left in `Assets/Lightmaps/` after rebakes; deleting unreferenced generated assets is a later cleanup step.
 
