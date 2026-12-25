@@ -4,9 +4,10 @@ Two things a renderer owes whoever is comparing it to another renderer: **a way 
 for what a frame cost**. Both are engine state (`Overcore.Rendering.RenderDiagnostics`), consumed by the OpenGL
 backend, and exposed in a template by two keys.
 
-> **Status: landed on the OpenGL backend.** `DebugView` channels are drawn by `scene.frag` and `skin.frag` plus a
-> rasteriser state for wireframe; `FrameCounters` are counted where the draws happen and published when the colour
-> pass finishes; `GL_TIME_ELAPSED` queries publish the GPU's own frame time (§3b). The Lootopia template binds **F2**
+> **Status: landed on both backends.** `DebugView` channels are drawn by the OpenGL `scene.frag` / `skin.frag` plus a
+> rasteriser state for wireframe, and by the Veldrid scene stage through one uniform in its lighting block;
+> `FrameCounters` are counted where the draws happen and published when the colour pass finishes, on either backend;
+> `GL_TIME_ELAPSED` queries publish the GPU's own frame time on OpenGL (§3b). The Lootopia template binds **F2**
 > (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is not.
 
 ## 1. Why this is a feature and not a debug leftover
@@ -29,10 +30,10 @@ the fastest way to see that a bake landed or that a room is not covered.
 
 ## 2. The channels
 
-`DebugView` (`src/Overcore/Rendering/RenderDiagnostics.cs`) is compared by number against `uDebugView` in both lit
-fragment stages. **The numbers are a contract**: a member inserted anywhere but the end silently redefines an
-existing channel, so new views go on the end and `RenderDiagnosticsTests.DebugView_NumbersAreTheShaderContract`
-pins them.
+`DebugView` (`src/Overcore/Rendering/RenderDiagnostics.cs`) is compared by number against `uDebugView` in the OpenGL
+lit stages and against `DebugSettings.x` in the Veldrid scene stage. **The numbers are a contract**: a member inserted
+anywhere but the end silently redefines an existing channel, so new views go on the end and
+`RenderDiagnosticsTests.DebugView_NumbersAreTheShaderContract` pins them.
 
 | Value | View | Drawn by | Shows |
 | --- | --- | --- | --- |
@@ -53,7 +54,12 @@ Two decisions worth stating:
   a lie about the albedo, and a view that is 80 % lit frame is not a view of anything.
 - **Wireframe is a polygon mode, not a shader branch.** It is set once around the object passes and cleared before
   the pass returns, because it is a state change rather than a per-draw decision — and because a wireframe that
-  skipped the fragment work would not tell you what the fragment work costs.
+  skipped the fragment work would not tell you what the fragment work costs. Veldrid has no such switch yet, so its
+  channel 9 draws the lit frame (§6).
+
+The Veldrid stage implements the same table with one difference it states rather than hides: its channel 8 reads the
+global environment probe's irradiance cube, because that backend lights probes from cubes rather than from a
+spherical-harmonic pair. Both answer "is anything bouncing here"; only the OpenGL one is band-convolved.
 
 Off costs one uniform compare per fragment, which is why it can stay in the shipped shader rather than being a
 build variant.
@@ -61,9 +67,10 @@ build variant.
 ## 3. The counters
 
 `FrameCounters(DrawCalls, Triangles, Instances)` is accumulated by `OpenGLSceneRenderer.CountDraw` at the seven
-`GL.DrawElements*` sites in the colour pass and published to `RenderDiagnostics.LastFrame` when the pass finishes.
-Reset at the top of the pass, so a frame that throws publishes the previous frame's counts rather than a
-half-counted one.
+`GL.DrawElements*` sites in the colour pass, and by `SceneRendererRenderPass.CountDraw` at Veldrid's three colour-pass
+draw sites (the script run, the instanced run and the per-material draw); each publishes `RenderDiagnostics.LastFrame`
+when its pass finishes. Reset at the top of the pass, so a frame that throws publishes the previous frame's counts
+rather than a half-counted one.
 
 - **One call, forty instances** — counted as one call and forty instances, which is the distinction that makes an
   instancing win legible.
@@ -130,9 +137,14 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
 
 ## 6. Honest gaps
 
-- **Veldrid is not wired.** Its fragment source and its counters are untouched, so that backend draws the lit frame
-  in every view and reports `FrameCounters.Empty`. It is the same shape of edit as the OpenGL one (one uniform, one
-  chain of compares) and it belongs with the Veldrid validation already owed.
+- **The Veldrid shader is compiled at runtime, not in CI.** CI runs `glslangValidator` over the OpenGL stages, which
+  are files on disk; the Veldrid stage is a C# string, so a syntax error in it surfaces on the first frame rather than
+  in a build. (The edit in this increment was checked by hand with a WASM build of glslang, which is not a check the
+  repository runs.)
+- **Veldrid's wireframe channel is not wired, and neither backend's output is compared.** Channels 1-8 answer on
+  both backends now, but channel 9 needs a rasteriser state switch that backend does not have; and neither
+  implementation is checked by a test that draws — the source pins say the branch exists, not that it shows the right
+  input.
 - **GPU timing is OpenGL's only, and whole-frame.** Veldrid has no timestamp queries, so its readout shows `gpu —`;
   and the query brackets the frame rather than each pass, so it says the GPU was slow without yet saying which pass
   was. Per-pass timings want a ring per pass and a driver to validate against.

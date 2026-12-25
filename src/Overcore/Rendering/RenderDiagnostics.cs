@@ -84,8 +84,9 @@ public readonly record struct FrameCounters(int DrawCalls, long Triangles, long 
 /// <remarks>
 /// <para>
 /// A static because the thing it describes is singular — one screen, one view, one last frame — and because a
-/// script has no handle on the renderer to ask. Both halves are read by the OpenGL backend each frame
-/// (<c>OpenGLSceneRendererRenderPass</c>), which publishes <see cref="LastFrame"/> when the colour pass finishes.
+/// script has no handle on the renderer to ask. Both halves are read by both backends each frame
+/// (<c>OpenGLSceneRendererRenderPass</c>, <c>SceneRendererRenderPass</c>), which publish <see cref="LastFrame"/> when
+/// the colour pass finishes.
 /// </para>
 /// <para>
 /// Setting <see cref="View"/> is safe from any thread's point of view in the only sense that matters here: it is
@@ -93,9 +94,9 @@ public readonly record struct FrameCounters(int DrawCalls, long Triangles, long 
 /// reads agreeing.
 /// </para>
 /// <para>
-/// **The Veldrid backend does not consume these yet** and draws the lit frame in every view; the counters stay
-/// <see cref="FrameCounters.Empty"/> there and the GPU timings stay null. Both are recorded as gaps rather than
-/// claimed.
+/// **Two gaps are still numbered here rather than claimed.** Veldrid draws every channel except
+/// <see cref="DebugView.Wireframe"/>, which its rasteriser state does not switch; and it has no GPU timestamps, so the
+/// GPU timings stay null on that backend.
 /// </para>
 /// </remarks>
 public static class RenderDiagnostics
