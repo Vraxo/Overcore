@@ -6,7 +6,13 @@ A playable hero-shooter island whose player is the armed UAL character the brows
 
 Open the project and press **Play**: WASD + mouse look move the character (the clips follow the player controller's
 velocity sector and speed), hold **Right Mouse** to aim, **Shift** sprints, **Space** jumps, **Ctrl** crouch-toggles,
-**C** slides, **E** loots, **1/2/3** switch weapons, **R** reloads, **M** opens the map. The island — terrain, ocean,
+**C** slides, **E** loots, **1/2/3** switch weapons, **R** reloads, **M** opens the map.
+
+The island is populated: a **solo** match drops ten bots on it (duos twelve, squads fifteen — `LootopiaPlaylist`),
+each one running the ported `updateBots` behaviour tree behind a navigation mesh the island bakes at start. They hunt
+you, take cover, shoot with Lootopia's accuracy curve, and are killable — you win when the last of them is down. The
+mode line at the top of the HUD reads `SOLO · ZERO BUILD`, as the browser build's does. `Bots` is a scene property
+(`10` here); an island built in a test leaves it at `0`. The island — terrain, ocean,
 pickups, storm wall, fog, dummies, HUD — is built by `LootopiaIslandBuilder` at start; the `Body` capsule it spawns
 for the player is hidden once `LootopiaRiggedAvatar` imports the bundled character (`Assets/ual-armed.glb`, CC0 — see
 `Assets/UAL-NOTICE.md`), and the `Gun` it spawns is re-parented to the model's `weapon_socket`, where it follows the
