@@ -70,8 +70,10 @@ frame; the engine's aim.ts rig remains for un-armed clips and is off by default
 (`LootopiaRiggedAvatar.AimRig`, docs/rigging.md §5). Controls:
 WASD + mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload,
 1/2/3 weapons, E pickup, M map. Offline it still works against the builder's three practice
-dummies. The island top is flat; the player figure is the imported character and the
-dummies remain capsule primitives. See the template README for scope notes.
+dummies. The island top is flat; the player figure is the imported character, the dummies remain capsule primitives,
+and in an online match the other players' avatars wear the same character (`LootopiaRemoteActor` animates them from
+the snapshot's flags and the movement measured between the positions they are drawn at). See the template README for
+scope notes.
 
 ## Deliberate scope
 
