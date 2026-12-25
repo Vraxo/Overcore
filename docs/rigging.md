@@ -136,6 +136,13 @@ The rest of the port never touches this layer: the clips already crossfade in an
 socket parenting is a reparent, and the recoil/dip of `weapons.ts` is a `LateUpdate` write to the
 weapon object — which the rig does not name, so it is never restored away.
 
+**One thing the port turned out not to need.** Lootopia's shipped character bakes the hold: its build
+script re-poses the arms onto the rifle with IK once, so at run time the browser game only crossfades
+clips and never evaluates this layer at all. The template follows the artefact rather than the prose —
+`Assets/ual-armed.glb` plays through `LootopiaAvatarClips` with `LootopiaRiggedAvatar.AimRig` off, and
+the rig above is what an **un-armed** clip set needs (`Assets/ual-mannequin.glb`, which is also the
+fixture `LootopiaRigRecipeTests` uses to prove the recipe still converges).
+
 ## 6. Boundaries
 
 - `MultiAimConstraint` drives one bone. A chain of aims is several components (each bone's share is

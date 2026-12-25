@@ -1,20 +1,26 @@
 # Lootopia template
 
-A playable hero-shooter island whose player is the rigged Lootopia mannequin — the former
-*Lootopia island* and *Lootopia rig prototype* templates, unified into one project: the
-island world/match stack (docs/lootopia-gameplay.md) worn by the BlendTree2D-locomotion +
-`RigBuilder` aim-rig character (docs/rigging.md §5) instead of the builder's capsule.
+A playable hero-shooter island whose player is the armed UAL character the browser build ships — the former
+*Lootopia island* and *Lootopia rig prototype* templates, unified into one project: the island world/match stack
+(docs/lootopia-gameplay.md) worn by a clip-driven skinned character instead of the builder's capsule.
 
-Open the project and press **Play**: WASD + mouse look move the character (the rig follows
-the player controller's velocity sector), hold **Right Mouse** to aim (the spine/arm aim
-rig bends onto the camera ray; hip play keeps a partial floor), **Shift** hustles, **Space**
-jumps, **Ctrl** crouch-toggles, **C** slides. The island — terrain, ocean, pickups, storm
-wall, fog, dummies, HUD — is built by `LootopiaIslandBuilder` at start; the `Body`/`Gun`
-capsule it spawns for the player is hidden once `LootopiaRiggedAvatar` imports the bundled
-UAL mannequin (`Assets/ual-mannequin.glb`, CC0 — see `Assets/UAL-NOTICE.md`) and builds the
-locomotion blend tree + aim rig on the same Player object. Both pieces are engine components
-now (`LootopiaRiggedAvatar`, arena/rigging docs), so they compose with the AI layer
-(`AIController` + `LootopiaBotController` posts the sector/aim the rig reads).
+Open the project and press **Play**: WASD + mouse look move the character (the clips follow the player controller's
+velocity sector and speed), hold **Right Mouse** to aim, **Shift** sprints, **Space** jumps, **Ctrl** crouch-toggles,
+**C** slides, **E** loots, **1/2/3** switch weapons, **R** reloads, **M** opens the map. The island — terrain, ocean,
+pickups, storm wall, fog, dummies, HUD — is built by `LootopiaIslandBuilder` at start; the `Body` capsule it spawns
+for the player is hidden once `LootopiaRiggedAvatar` imports the bundled character (`Assets/ual-armed.glb`, CC0 — see
+`Assets/UAL-NOTICE.md`), and the `Gun` it spawns is re-parented to the model's `weapon_socket`, where it follows the
+hand through every clip without being positioned per frame.
+
+The character's clips **bake the rifle hold**: the build script re-posed the arms onto a weapon by IK, and at run time
+the rig only crossfades between clips — Idle, the eight-way walk ring, Run, Sprint, CrouchIdle, CrouchWalk, Slide,
+Jump and Fall — chosen by one function that is Lootopia's `clips.ts` verbatim (`LootopiaAvatarClips.Select`: airborne
+beats sliding, sliding beats crouching, the sprint cycle is withheld while firing, and slow or sideways movement stays
+on the walk ring instead of moonwalking on the forward cycle). Crossfade lengths are that file's too: a slide cuts in
+in 0.07 s, a crouch eases in over 0.17 s, everything else takes 0.14 s. The engine's aim rig (`RigBuilder` + MultiAim
+bones, docs/rigging.md §5) is still there, behind `LootopiaRiggedAvatar.AimRig` and off by default, because the only
+rig it has anything to correct is an un-armed one — `Assets/ual-mannequin.glb`, the model the armed character is built
+from.
 
 The island's surfaces are generated at start rather than shipped: `ProceduralTextures` turns a recipe and a seed
 into a tileable albedo, normal and ORM set for the ground, rock, snow, bark and foliage, and `Material.TextureData`
@@ -65,5 +71,5 @@ To play with others, start `dotnet run --project src/OvercoreServer` and set the
 variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. With two
 or more players the server starts a match after 10 seconds. See docs/netcode.md.
 
-If the mannequin fails to import (e.g. you deleted `Assets/`), the capsule body stays as
-the visible fallback — the game remains playable.
+If the character model fails to import (e.g. you deleted `Assets/`), the capsule body stays as the visible fallback —
+the game remains playable.

@@ -61,12 +61,16 @@ HUD/minimap in code, adds match+effects), `LootopiaPlayerController` (third-pers
 movement tiers — walk 8 / sprint 12.5 / ADS 4.2 / crouch 3.8 / slide 14.5 m/s, jump 8.8
 under gravity 22, island bound 78 m — firing through the match along the camera, and
 feeding the minimap markers and storm wall from match state), and
-`LootopiaRiggedAvatar` (imports the bundled CC0 UAL mannequin, hides the builder's capsule
-Body/Gun, and poses the mannequin from the controller's velocity sector and camera aim —
-`BlendTree2D` locomotion plus the aim.ts `RigBuilder` rig, docs/rigging.md §5). Controls:
+`LootopiaRiggedAvatar` (imports the bundled CC0 armed UAL character, hides the builder's
+capsule Body, re-parents its Gun onto the model's `weapon_socket`, and plays the clip its
+situation calls for — `LootopiaAvatarClips`, which is Lootopia's `clips.ts` verbatim:
+idle, the eight-way walk ring, run, sprint, crouch idle/walk, slide, jump and fall, with
+that file's crossfade lengths). The clips bake the rifle hold, so nothing poses a bone per
+frame; the engine's aim.ts rig remains for un-armed clips and is off by default
+(`LootopiaRiggedAvatar.AimRig`, docs/rigging.md §5). Controls:
 WASD + mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload,
 1/2/3 weapons, E pickup, M map. Offline it still works against the builder's three practice
-dummies. The island top is flat; the player figure is the imported mannequin and the
+dummies. The island top is flat; the player figure is the imported character and the
 dummies remain capsule primitives. See the template README for scope notes.
 
 ## Deliberate scope

@@ -9,4 +9,4 @@ GameObjects:
     LootopiaIslandBuilder:
     LootopiaPlayerController:
     LootopiaRiggedAvatar:
-      ModelPath: Assets/ual-mannequin.glb
+      ModelPath: Assets/ual-armed.glb

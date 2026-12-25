@@ -69,7 +69,9 @@ public sealed class ProjectTemplateTests : IDisposable
         ProjectConfig project = ProjectConfig.Load(projectPath);
         File.Exists(project.StartScenePath).Should().BeTrue();
         File.Exists(Path.Combine(projectPath, "README.md")).Should().BeTrue();
-        File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "ual-armed.glb")).Should().BeTrue();
+        File.Exists(Path.Combine(projectPath, "Assets", "ual-mannequin.glb")).Should().BeTrue(
+            "the un-armed build source stays: it is what the armed character is generated from");
         File.Exists(Path.Combine(projectPath, "Assets", "UAL-NOTICE.md")).Should().BeTrue();
         CustomShaderSource grass = CustomShaderSource.Parse(
             File.ReadAllText(Path.Combine(projectPath, "Shaders", "grass.glsl")));
@@ -87,7 +89,7 @@ public sealed class ProjectTemplateTests : IDisposable
         string yaml = File.ReadAllText(project.StartScenePath);
         yaml.Should().Contain("Name: Player").And.Contain("LootopiaIslandBuilder:")
             .And.Contain("LootopiaPlayerController:").And.Contain("LootopiaRiggedAvatar:")
-            .And.Contain("ModelPath: Assets/ual-mannequin.glb");
+            .And.Contain("ModelPath: Assets/ual-armed.glb");
 
         // And the scene actually loads headlessly: the loader's built-in script factories
         // instantiate the engine components by class name (what the web editor's and the
@@ -102,7 +104,7 @@ public sealed class ProjectTemplateTests : IDisposable
         player.GetComponent<LootopiaPlayerController>().Should().NotBeNull();
         LootopiaRiggedAvatar avatar = player.GetComponent<LootopiaRiggedAvatar>()!;
         avatar.Should().NotBeNull();
-        avatar.ModelPath.Should().Be("Assets/ual-mannequin.glb");
+        avatar.ModelPath.Should().Be("Assets/ual-armed.glb");
 
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }
