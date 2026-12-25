@@ -3,8 +3,9 @@
 A frame-rate target held by moving the scene's render scale: measure a second of frames, decide once, and leave the
 resolution where the budget is met.
 
-> **Status: landed on the OpenGL backend.** `RenderQuality` holds the scale, `AdaptiveQualityPolicy` decides it,
-> `AdaptiveQuality` is the component that feeds the decision, and the driver applies it per frame. The Lootopia
+> **Status: landed on both backends.** `RenderQuality` holds the scale, `AdaptiveQualityPolicy` decides it,
+> `AdaptiveQuality` is the component that feeds the decision, and each driver applies it per frame — OpenGL and
+> Veldrid draw the same scene-space passes at the render size and composite once into the window. The Lootopia
 > template runs the component and shows the scale in its diagnostics readout. §5 lists what this is not.
 
 ## 1. Why the render scale, and not something else
@@ -21,14 +22,21 @@ the text stays crisp at the size the window is.
 
 ## 2. The scale
 
-`RenderQuality` (`src/Overcore/Rendering/RenderQuality.cs`) is one clamped float in `[0.5, 1]`, read by the OpenGL
-driver once per frame:
+`RenderQuality` (`src/Overcore/Rendering/RenderQuality.cs`) is one clamped float in `[0.5, 1]`, read by each
+driver once per frame. Both do the same three things with it:
 
 ```csharp
-(int renderWidth, int renderHeight) = RenderQuality.RenderSize(_viewportSize.X, _viewportSize.Y);
-_postProcessor.SetRenderSize(renderWidth, renderHeight);
-FrameGraph.Build(new FrameGraphOptions { Width = renderWidth, Height = renderHeight, ... });
+(int renderWidth, int renderHeight) = RenderQuality.RenderSize(windowWidth, windowHeight);
+_postProcessor.SetRenderSize(renderWidth, renderHeight);   // OpenGL: the blur's scratch, rebuilt at the new size
+FrameGraph.Build(new FrameGraphOptions
+{
+    Width = renderWidth, Height = renderHeight,            // the scene's targets
+    OutputWidth = windowWidth, OutputHeight = windowHeight, // the imported composite and the window
+});
 ```
+
+Veldrid's driver does the same per frame without a post-processor to size — it keeps its own half-size bloom scratch
+when the scene is smaller than the window, and uses the manager's when it is not.
 
 At full scale every number is the one it would have been — the graph builds at the window's size, the passes draw at
 it, and the composite's "upscale" is a copy the GPU does for free. The clamp is not decorative: above one would
@@ -76,9 +84,10 @@ measured while the resolution is moving is a number about the adaptation rather 
 
 ## 5. Honest gaps
 
-- **OpenGL only.** Veldrid's driver ignores `RenderQuality` and always renders at the window's size; the plumbing is
-  the same shape (build the graph at the scaled size, viewport the scene passes at it, leave the composite alone)
-  and belongs with that backend's validation debt.
+- **No automated coverage of the upscale.** Both drivers honour the scale, but nothing runs a GPU in CI: the policy
+  and the scale have tests, the resize-and-composite path has none, so a change to the composite's source or viewport
+  is caught by a person looking at the screen. The graphs' descriptor accounting (scene at `Width`, composite at
+  `OutputWidth`) is the part a test could hold.
 - **No per-pass scaling.** Shadow resolution, GTAO's radius in texels and the bloom chain are unscaled; at 0.5 the
   shadow atlas costs as much as at 1.0, so the scale does not buy everything it could. Scaling the shadow atlas with
   the scale is the next lever and a visible one (shadow edges soften), which is why it is not simply turned on.
@@ -87,5 +96,8 @@ measured while the resolution is moving is a number about the adaptation rather 
 - **No percentile.** The policy reads the mean of a second; a build with a good mean and a bad 99th percentile will
   sit at full resolution and stutter. That is deliberate — dropping resolution does not fix a stutter whose cost is
   in one frame — but it does mean the F2 benchmark is still how a hitch is found.
+- **Veldrid has no debug views or GPU timers.** This is not about the scale — the backend draws the lit frame in every
+  `DebugView` channel and reads its frame time off the wall clock. OpenGL's second increment (debug channels, §
+  render-diagnostics) has no Veldrid counterpart.
 - **Not persisted.** The scale is per-session state; a settings menu would have to write it to project configuration,
   which the renderer has no story for yet.
