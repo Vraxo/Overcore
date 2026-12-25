@@ -89,6 +89,10 @@ to the log and stays on screen for ten seconds; a live readout of frame time, co
 four times a second, because a `Text` re-lays out when its content changes and typing at frame rate would cost more
 than the thing being measured.
 
+A benchmark freezes the adaptive loop if the scene has one ([Adaptive Quality](adaptive-quality.md)): a number
+measured while the render scale is moving is a number about the adaptation rather than about the frame. The live
+readout also shows the scale the frame is being drawn at, beside the counters.
+
 **p99 matters more than the average here.** A Fortnite-sized frame budget is 16.6 ms, and a build whose average is
 fine but whose p99 is 40 ms stutters — which is exactly the defect an average hides.
 

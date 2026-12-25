@@ -550,6 +550,17 @@ public sealed record FrameGraphOptions
     /// <summary>Viewport height in pixels.</summary>
     public required int Height { get; init; }
 
+    /// <summary>
+    /// Composite width in pixels, when the composite is not the size of the viewport. The scene passes draw at
+    /// <see cref="Width"/>; a reduced render scale (docs/adaptive-quality.md) draws the world smaller and upscales
+    /// once, in the composite, so what is imported and what the UI draws into stays the window's size. Defaults to
+    /// the viewport, which is what full-resolution drawing and every caller that does not scale wants.
+    /// </summary>
+    public int? OutputWidth { get; init; }
+
+    /// <summary>Composite height in pixels; see <see cref="OutputWidth"/>.</summary>
+    public int? OutputHeight { get; init; }
+
     /// <summary>Whether the frame renders a scene (a camera exists). Without one only UI (and present) remain.</summary>
     public bool HasScene { get; init; } = true;
 
@@ -634,12 +645,16 @@ public static class FrameGraph
         RenderTargetHandle dofOut = graph.CreateTransient(
             "DofOut",
             RenderTargetDescriptor.ColorOnly(options.Width, options.Height));
+        // The composite is the window's size even when the scene is smaller: one upscale here, and the UI pass
+        // afterwards draws at the resolution the player is actually looking at.
+        int outputWidth = options.OutputWidth ?? options.Width;
+        int outputHeight = options.OutputHeight ?? options.Height;
         RenderTargetHandle composite = graph.ImportTarget(
             "Composite",
-            RenderTargetDescriptor.ColorOnly(options.Width, options.Height, TargetColorFormat.Rgba8));
+            RenderTargetDescriptor.ColorOnly(outputWidth, outputHeight, TargetColorFormat.Rgba8));
         RenderTargetHandle screen = graph.ImportTarget(
             "Screen",
-            RenderTargetDescriptor.ColorOnly(options.Width, options.Height, TargetColorFormat.Rgba8));
+            RenderTargetDescriptor.ColorOnly(outputWidth, outputHeight, TargetColorFormat.Rgba8));
 
         if (options.HasScene)
         {

@@ -22,6 +22,11 @@ takes the PNG bytes the same way it would take a file from disk (`docs/procedura
 sets, no assets in the repository, the same island on every run — the gap the flat-coloured version had against a
 textured comparison target.
 
+The template also holds its frame rate: an **Adaptive Quality** component samples a second of unscaled frames and
+moves the render scale between 50 % and 100 %, leaving the interface at full resolution while the world gives up
+sharpness. The readout shows the current scale, and F2 freezes the loop for the duration of a benchmark
+(`docs/adaptive-quality.md`).
+
 Press **F3** to cycle the debug view (albedo, normals, roughness, metallic, occlusion, shadow, emission, the
 probe field, wireframe) and **F2** to benchmark the frame: the readout in the top-left shows frame time, draw
 calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards

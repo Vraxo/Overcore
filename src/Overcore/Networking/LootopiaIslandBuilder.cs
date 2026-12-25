@@ -420,7 +420,12 @@ public class LootopiaIslandBuilder : Script
 
         // Added after the Text exists, though the script also binds lazily: a component whose Start has already run
         // by the time its sibling is added would otherwise have nowhere to write.
-        hud.AddComponent(new LootopiaDiagnostics());
+        LootopiaDiagnostics diagnosticsLogic = hud.AddComponent(new LootopiaDiagnostics());
+
+        // Adaptive resolution: hold the frame-rate target by moving the render scale, and let the benchmark freeze it
+        // so a reported number is the frame's rather than the adaptation's (docs/adaptive-quality.md).
+        AdaptiveQuality adaptive = Root(scene, "AdaptiveQuality").AddComponent(new AdaptiveQuality());
+        diagnosticsLogic.Adaptive = adaptive;
 
         // Minimap (top-right; the storm ring is an authored square border — no ring texture
         // ships with the template, and the minimap scales whatever graphic it finds).

@@ -19,8 +19,13 @@ internal sealed class OpenGLPostProcessor : IDisposable
     private readonly int _quadVao;
     private readonly int _quadVbo;
 
+    // _width/_height are the *scene's* size: every scene-space pass (GTAO, DOF, bright, blur) draws at it, and the
+    // render scale moves it. _outputWidth/_outputHeight are the window's, where the composite writes and the blit
+    // reads — the one place the two are allowed to differ, and the whole point of the scale.
     private int _width = 1;
     private int _height = 1;
+    private int _outputWidth = 1;
+    private int _outputHeight = 1;
 
     // This frame's uber settings (§4.5): the bright pass reads its threshold from here, the composite
     // pass reads everything else. _lutTexture is the resolved strip LUT (0 = none; the white placeholder
@@ -70,17 +75,48 @@ internal sealed class OpenGLPostProcessor : IDisposable
         int newW = Math.Max(1, width);
         int newH = Math.Max(1, height);
 
-        if (newW == _width && newH == _height && _compositeFbo != null)
+        if (newW == _outputWidth && newH == _outputHeight && _compositeFbo != null)
         {
             return;
         }
 
         Logger.Info($"[OpenGLPostProcessor] Resizing to {newW}x{newH}");
+        _outputWidth = newW;
+        _outputHeight = newH;
+
+        // A window resize resets the scene to full resolution; the driver re-applies the render scale on the next
+        // frame, from one place, rather than having a scale survive a resize it was not recomputed for.
         _width = newW;
         _height = newH;
 
         DisposeFramebuffers();
         CreateFramebuffers();
+    }
+
+    /// <summary>
+    /// Sets the size the scene's own passes draw at — the render scale's other half. The composite and the blit stay
+    /// at the window's size, so a lower scale costs the scene sharpness and the interface nothing.
+    /// </summary>
+    public void SetRenderSize(int width, int height)
+    {
+        int newW = Math.Max(1, width);
+        int newH = Math.Max(1, height);
+        if (newW == _width && newH == _height)
+        {
+            return;
+        }
+
+        _width = newW;
+        _height = newH;
+
+        // Only the blur's scratch target is sized here: the scene targets are the graph executor's, and the composite
+        // is the window's.
+        _bloomTempFbo?.Dispose();
+        _bloomTempFbo = new FramebufferBuilder(_width, _height)
+            .WithHalfSize()
+            .WithColorFormat(PixelInternalFormat.Rgba16f, PixelType.Float)
+            .WithWrapMode(TextureWrapMode.ClampToEdge)
+            .Build("BloomTemp");
     }
 
     /// <summary>
@@ -213,7 +249,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.Disable(EnableCap.CullFace);
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, _compositeFbo.Handle);
-        GL.Viewport(0, 0, _width, _height);
+        GL.Viewport(0, 0, _outputWidth, _outputHeight);
         GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         GL.Clear(ClearBufferMask.ColorBufferBit);
 
@@ -267,7 +303,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
 
         GL.BindFramebuffer(FramebufferTarget.ReadFramebuffer, _compositeFbo.Handle);
         GL.BindFramebuffer(FramebufferTarget.DrawFramebuffer, 0);
-        GL.BlitFramebuffer(0, 0, _width, _height, 0, 0, _width, _height, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
+        GL.BlitFramebuffer(0, 0, _outputWidth, _outputHeight, 0, 0, _outputWidth, _outputHeight, ClearBufferMask.ColorBufferBit, BlitFramebufferFilter.Linear);
     }
 
     private void PerformBrightPass(int targetFramebuffer, int sourceTexture)
@@ -340,7 +376,7 @@ internal sealed class OpenGLPostProcessor : IDisposable
             .WithWrapMode(TextureWrapMode.ClampToEdge)
             .Build("BloomTemp");
 
-        _compositeFbo = new FramebufferBuilder(_width, _height)
+        _compositeFbo = new FramebufferBuilder(_outputWidth, _outputHeight)
             .WithColorFormat(PixelInternalFormat.Rgba8, PixelType.UnsignedByte)
             .Build("Composite");
 
