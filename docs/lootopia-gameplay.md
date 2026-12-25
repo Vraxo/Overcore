@@ -81,7 +81,10 @@ scope notes.
 
 A match is a **playlist**: `LootopiaPlaylist` with `Solo`, `Duos` and `Squads`, which is Lootopia's own picker. The
 name promises teams and the game does not deliver them — in the browser build a playlist sizes the lobby and labels
-the mode, and online it *is* the room (people who picked the same playlist share a match). There is no friendly fire
+the mode, and online it *is* the room (people who picked the same playlist share a match). The native build says the
+same thing on the wire: `LootopiaOnline` sends the playlist as the room key of its `Connect`, and a server serving
+another playlist turns the client away instead of dropping it into the wrong match — one room per server process,
+because the engine's world is process-wide ([Netcode](netcode.md#rooms)). There is no friendly fire
 and no team scoring to copy, so none is invented here: `LootopiaPlaylists` carries the label (`"DUOS · ZERO BUILD"`,
 on the HUD) and the lobby size (10/12/15).
 

@@ -46,6 +46,24 @@ public class LootopiaPlaylistsTests : IDisposable
     }
 
     [Fact]
+    public void Online_AsksForTheRoomsPlaylist()
+    {
+        // The playlist is the room key on the wire: a squads island must ask for the squads room, or the server it
+        // joins would be serving somebody else's match.
+        GameObject player = new("Player");
+        LootopiaIslandBuilder builder = player.AddComponent(new LootopiaIslandBuilder
+        {
+            Playlist = LootopiaPlaylist.Duos,
+            GameServerAddress = "127.0.0.1:9",
+        });
+        _ = new Scene("Test.scene", [player]);
+
+        builder.Start();
+
+        player.GetComponent<LootopiaOnline>()!.Playlist.Should().Be(LootopiaPlaylist.Duos);
+    }
+
+    [Fact]
     public void Builder_WithBots_DropsThemOnTheIslandWiredToThePlayer()
     {
         GameObject player = new("Player");

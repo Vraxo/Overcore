@@ -61,10 +61,17 @@ static int Run(ServerArguments options)
         bots.Add((id, new ScriptedBot(id)));
     }
 
+    // The playlist is the room: clients ask for the one their island was built with, and this process serves one.
+    WarnIfSceneServesAnotherPlaylist(simulation, options);
+
     using GameServer? server = options.Port == 0
         ? null
-        : new GameServer(simulation, Transport(options),
-            new GameServerOptions { MaxPlayers = options.MaxPlayers, Spawn = id => LootopiaSpawns.At(id - 1) });
+        : new GameServer(simulation, Transport(options), new GameServerOptions
+        {
+            MaxPlayers = options.MaxPlayers,
+            Spawn = id => LootopiaSpawns.At(id - 1),
+            Room = (byte)options.Playlist,
+        });
     if (server is not null && options.Uncapped)
     {
         throw new ArgumentException("--uncapped cannot serve clients, who run in real time.");
@@ -78,7 +85,9 @@ static int Run(ServerArguments options)
     };
 
     Console.WriteLine($"Simulating {options.Scene} at {options.TickRate} Hz with {bots.Count} bot(s). " +
-        (server is null ? "Not listening." : $"Listening on UDP port {options.Port}."));
+        (server is null
+            ? "Not listening."
+            : $"Listening on UDP port {options.Port} for {LootopiaPlaylists.Name(options.Playlist)} clients."));
 
     FixedTickClock clock = new(options.TickRate);
     Stopwatch elapsed = Stopwatch.StartNew();
@@ -146,4 +155,26 @@ static IDatagramTransport Transport(ServerArguments options)
     return options.LagMs == 0 && options.LossPercent == 0
         ? socket
         : new LaggedTransport(socket, TimeSpan.FromMilliseconds(options.LagMs), options.LossPercent / 100.0);
+}
+
+/// <summary>
+/// Says so when the scene's own playlist disagrees with the room being served. The room decides who is let in; the
+/// island's playlist decides its mode line and its bot count — and they are two different properties, so a scene and
+/// a command line can be wrong about each other without anything failing.
+/// </summary>
+static void WarnIfSceneServesAnotherPlaylist(ServerSimulation simulation, ServerArguments options)
+{
+    LootopiaIslandBuilder? island = simulation.Scene.GameObjects
+        .Select(gameObject => gameObject.GetComponent<LootopiaIslandBuilder>())
+        .FirstOrDefault(builder => builder is not null);
+
+    if (island is null || island.Playlist == options.Playlist)
+    {
+        return;
+    }
+
+    Console.WriteLine(
+        $"Warning: {options.Scene} is a {LootopiaPlaylists.Name(island.Playlist)} match, but this server serves the " +
+        $"{LootopiaPlaylists.Name(options.Playlist)} playlist. Clients asking for " +
+        $"{LootopiaPlaylists.Name(options.Playlist)} get that island all the same.");
 }

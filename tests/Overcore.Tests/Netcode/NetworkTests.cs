@@ -20,7 +20,8 @@ public sealed class NetworkTests : IDisposable
     private ServerSimulation? _simulation;
     private GameServer? _server;
 
-    private GameServer Server(int maxPlayers = 16, Func<int, Vector3>? spawn = null, IGameRules? rules = null)
+    private GameServer Server(int maxPlayers = 16, Func<int, Vector3>? spawn = null, IGameRules? rules = null,
+        byte room = 0)
     {
         _simulation = new ServerSimulation(new ServerSimulationOptions
         {
@@ -35,13 +36,13 @@ public sealed class NetworkTests : IDisposable
         });
         return _server = new GameServer(
             _simulation, _network.Open(ServerAddress.Port), spawn is null
-                ? new GameServerOptions { MaxPlayers = maxPlayers }
-                : new GameServerOptions { MaxPlayers = maxPlayers, Spawn = spawn });
+                ? new GameServerOptions { MaxPlayers = maxPlayers, Room = room }
+                : new GameServerOptions { MaxPlayers = maxPlayers, Spawn = spawn, Room = room });
     }
 
-    private GameClient Client()
+    private GameClient Client(byte room = 0)
     {
-        GameClient client = new(_network.Open(8000 + _clients.Count));
+        GameClient client = new(_network.Open(8000 + _clients.Count)) { Room = room };
         _clients.Add(client);
         client.Connect(ServerAddress, _network.Time);
         return client;
@@ -217,6 +218,41 @@ public sealed class NetworkTests : IDisposable
         first.State.Should().Be(GameClientState.Joined);
         second.State.Should().Be(GameClientState.Disconnected);
         second.Reason.Should().Be(DisconnectReason.ServerFull);
+    }
+
+    [Fact]
+    public void Client_SaysWhichRoomItWants()
+    {
+        // A client that never says is asking for room 0, which is the only room a server has unless told otherwise.
+        using GameClient client = new(_network.Open(8999));
+
+        client.Room.Should().Be(0);
+    }
+
+    [Fact]
+    public void Server_LetsInThePlaylistItServes()
+    {
+        Server(room: (byte)LootopiaPlaylist.Squads);
+        GameClient client = Client((byte)LootopiaPlaylist.Squads);
+        Run(10);
+
+        client.State.Should().Be(GameClientState.Joined);
+        _simulation!.PlayerIds.Should().Equal(client.PlayerId);
+    }
+
+    [Fact]
+    public void Server_TurnsAwayAClientAskingForAnotherPlaylist()
+    {
+        // A room is a playlist — everybody who picked the same one shares a match — and a process holds one world, so
+        // the wrong playlist is turned away rather than dropped into the right one's island.
+        Server(room: (byte)LootopiaPlaylist.Solo);
+        GameClient client = Client((byte)LootopiaPlaylist.Squads);
+        Run(10);
+
+        client.State.Should().Be(GameClientState.Disconnected);
+        client.Reason.Should().Be(DisconnectReason.WrongPlaylist);
+        _server!.ClientCount.Should().Be(0);
+        _simulation!.PlayerIds.Should().BeEmpty("nothing was kept for a client that wanted another room");
     }
 
     [Fact]

@@ -27,6 +27,18 @@ public sealed class GameServerOptions
     /// <summary>Where a joining player appears. By default, spread around the origin.</summary>
     public Func<int, Vector3> Spawn { get; init; } = DefaultSpawn;
 
+    /// <summary>
+    /// The room this server serves, which clients ask for in their <c>Connect</c>. Anyone asking for another is
+    /// turned away with <see cref="DisconnectReason.WrongPlaylist"/>, because one process holds one world — physics,
+    /// the active scene and the clock are process-wide — so a second room cannot exist here to put them in.
+    /// </summary>
+    /// <remarks>
+    /// Lootopia's room key is its playlist: the browser build's rooms are playlists, and everybody who picked the same
+    /// one lands in the same match. A desktop deployment therefore runs one server per playlist and passes the key it
+    /// serves; the client sends the playlist its island was built with.
+    /// </remarks>
+    public byte Room { get; init; }
+
     private static Vector3 DefaultSpawn(int playerId)
     {
         // The golden angle keeps successive joiners apart however many there are.
@@ -145,9 +157,23 @@ public sealed class GameServer : IDisposable
                 break;
 
             case MessageType.Connect when data.Length >= NetProtocol.HandshakeSize:
-                // The cookie proves the sender receives at the address it claims, before anything is kept for it.
-                if (reader.UInt64() == Cookie(from, salt)) Admit(from, salt, now);
-                break;
+                {
+                    // The cookie proves the sender receives at the address it claims, before anything is kept for it.
+                    ulong cookie = reader.UInt64();
+                    byte room = reader.Byte();
+                    if (reader.Failed || cookie != Cookie(from, salt)) break;
+
+                    if (room != _options.Room)
+                    {
+                        // Said before anything is stored, so a client that wants the wrong match costs the server
+                        // nothing but the reply it asked for.
+                        Reject(from, salt, DisconnectReason.WrongPlaylist);
+                        break;
+                    }
+
+                    Admit(from, salt, now);
+                    break;
+                }
 
             case MessageType.Commands:
                 if (Verified(from, salt, ref reader) is not { } connection) return;
@@ -186,6 +212,13 @@ public sealed class GameServer : IDisposable
         return BinaryPrimitives.ReadUInt64LittleEndian(hash);
     }
 
+    private void Reject(IPEndPoint to, ulong salt, DisconnectReason reason)
+    {
+        PacketWriter writer = new(_outgoing, MessageType.Reject, salt);
+        writer.Byte((byte)reason);
+        _transport.Send(to, writer.Written);
+    }
+
     private void SendChallenge(IPEndPoint to, ulong salt)
     {
         PacketWriter writer = new(_outgoing, MessageType.Challenge, salt);
@@ -211,9 +244,7 @@ public sealed class GameServer : IDisposable
 
         if (_simulation.PlayerIds.Count >= _options.MaxPlayers)
         {
-            PacketWriter writer = new(_outgoing, MessageType.Reject, salt);
-            writer.Byte((byte)DisconnectReason.ServerFull);
-            _transport.Send(from, writer.Written);
+            Reject(from, salt, DisconnectReason.ServerFull);
             return;
         }
 

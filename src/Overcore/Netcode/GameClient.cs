@@ -71,6 +71,12 @@ public sealed class GameClient : IDisposable
     /// <summary>Where the server put this player on joining.</summary>
     public Vector3 Spawn { get; private set; }
 
+    /// <summary>
+    /// The room to ask for on joining, sent with the <c>Connect</c>. Defaults to 0, which is what a client that does
+    /// not care — or a server that serves the only room it has — means.
+    /// </summary>
+    public byte Room { get; set; }
+
     /// <summary>The newest snapshot received, or null before the first.</summary>
     public ServerSnapshot? Snapshot { get; private set; }
 
@@ -167,7 +173,13 @@ public sealed class GameClient : IDisposable
     private void SendHandshake(double now)
     {
         PacketWriter writer = new(_outgoing, _cookie is null ? MessageType.Hello : MessageType.Connect, _salt);
-        if (_cookie is { } cookie) writer.UInt64(cookie);
+        if (_cookie is { } cookie)
+        {
+            writer.UInt64(cookie);
+            // Hello carries nothing but its salt: the room is asked for once the address is proven to answer.
+            writer.Byte(Room);
+        }
+
         writer.PadTo(NetProtocol.HandshakeSize);
         _transport.Send(_server!, writer.Written);
         _lastSent = now;

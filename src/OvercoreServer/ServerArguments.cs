@@ -1,4 +1,5 @@
 using Overcore.Netcode;
+using Overcore.Networking;
 using System.Globalization;
 
 namespace OvercoreServer;
@@ -15,6 +16,9 @@ internal sealed class ServerArguments
           --deathmatch       Endless play with respawning, instead of matches with a winner
           --port <n>         Listen for clients on this UDP port
           --max-players <n>  Players the world holds, bots included (default: 16, at most 100)
+          --playlist <p>     The room this server serves: solo, duos or squads (default: solo). Clients that ask
+                             for another playlist are turned away — a process holds one world, and the playlist
+                             is Lootopia's room.
           --lag <ms>         Add this round trip to every client's connection, for testing
           --loss <percent>   Drop this share of datagrams each way, for testing
           --connect <h:p>    Join a server with --bots scripted clients instead of serving
@@ -36,6 +40,9 @@ internal sealed class ServerArguments
     public int Port { get; private set; }
 
     public int MaxPlayers { get; private set; } = 16;
+
+    /// <summary>The room served, which is Lootopia's playlist — the key a client asks for when it joins.</summary>
+    public LootopiaPlaylist Playlist { get; private set; } = LootopiaPlaylist.Solo;
 
     public string? Connect { get; private set; }
 
@@ -87,6 +94,7 @@ internal sealed class ServerArguments
                     break;
                 case "--lag": parsed.LagMs = (int)Number(name, value, 0, 2000); break;
                 case "--loss": parsed.LossPercent = (int)Number(name, value, 0, 90); break;
+                case "--playlist": parsed.Playlist = PlaylistNamed(value); break;
                 case "--connect": parsed.Connect = value; break;
                 case "--record": parsed.Record = value; break;
                 case "--replay": parsed.Replay = value; break;
@@ -96,6 +104,11 @@ internal sealed class ServerArguments
 
         return parsed;
     }
+
+    private static LootopiaPlaylist PlaylistNamed(string value) =>
+        Enum.TryParse(value, ignoreCase: true, out LootopiaPlaylist playlist) && Enum.IsDefined(playlist)
+            ? playlist
+            : throw new ArgumentException("--playlist takes solo, duos or squads.");
 
     private static long Number(string name, string value, long min, long max) =>
         long.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out long number)

@@ -15,7 +15,8 @@ internal static class BotClients
         List<(GameClient Client, ScriptedBot Bot)> bots = [];
         for (int i = 1; i <= count; i++)
         {
-            bots.Add((new GameClient(new UdpTransport()), new ScriptedBot(i)));
+            // The room the server serves is the playlist it was started with, so a load test asks for the same one.
+            bots.Add((new GameClient(new UdpTransport()) { Room = (byte)options.Playlist }, new ScriptedBot(i)));
         }
 
         // A snapshot holds only some of the players, so what each client has heard of adds up over the run.
