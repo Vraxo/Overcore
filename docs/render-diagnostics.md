@@ -137,10 +137,12 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
 
 ## 6. Honest gaps
 
-- **The Veldrid shader is compiled at runtime, not in CI.** CI runs `glslangValidator` over the OpenGL stages, which
-  are files on disk; the Veldrid stage is a C# string, so a syntax error in it surfaces on the first frame rather than
-  in a build. (The edit in this increment was checked by hand with a WASM build of glslang, which is not a check the
-  repository runs.)
+- **Nothing compiles the Veldrid stages the way CI compiles the OpenGL ones.** `glslangValidator` runs over the OpenGL
+  stages because they are files on disk; the Veldrid stages are strings, so
+  `VeldridShaderCompilationTests` compiles them through Shaderc instead — the same compiler the engine calls at run
+  time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
+  reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
+  use it.
 - **Veldrid's wireframe channel is not wired, and neither backend's output is compared.** Channels 1-8 answer on
   both backends now, but channel 9 needs a rasteriser state switch that backend does not have; and neither
   implementation is checked by a test that draws — the source pins say the branch exists, not that it shows the right
