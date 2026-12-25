@@ -12,6 +12,11 @@ public enum DisconnectReason : byte
     ServerFull = 2,
     /// <summary>One end said goodbye.</summary>
     Closed = 3,
+    /// <summary>
+    /// The server is serving a different room than the one asked for, so letting the client in would put it in the
+    /// wrong match. Lootopia's rooms are playlists: a solo client against a squads server is this reason.
+    /// </summary>
+    WrongPlaylist = 4,
 }
 
 internal enum MessageType : byte
@@ -33,8 +38,12 @@ internal enum MessageType : byte
 /// </summary>
 internal static class NetProtocol
 {
-    /// <summary>"OVC6". Changes whenever the format does, so mismatched builds ignore each other.</summary>
-    public const uint Id = 0x3643564F;
+    /// <summary>
+    /// "OVC7". Changes whenever the format does, so mismatched builds ignore each other. Seven added the room byte to
+    /// <c>Connect</c>, which OVC6 builds do not send — a zero that lands in the byte's place is a room, so the two
+    /// would half-understand each other.
+    /// </summary>
+    public const uint Id = 0x3743564F;
 
     /// <summary>The largest datagram sent, below common path MTUs so it is not fragmented.</summary>
     public const int MaxDatagram = 1200;

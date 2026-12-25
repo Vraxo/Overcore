@@ -49,6 +49,12 @@ public class LootopiaOnline : Script, IClientOnly
     /// <summary>Cloned for each other player. Keep it inactive.</summary>
     public GameObject? AvatarTemplate { get; set; }
 
+    /// <summary>
+    /// The playlist this client joins. It goes on the wire as the room key, so it has to be the one the server is
+    /// serving: Lootopia's rooms are playlists, and a server that is running another one turns this client away.
+    /// </summary>
+    public LootopiaPlaylist Playlist { get; set; } = LootopiaPlaylist.Solo;
+
     /// <summary>The avatars by player id.</summary>
     public IReadOnlyDictionary<int, GameObject> Others =>
         _others.ToDictionary(other => other.Key, other => other.Value.Avatar);
@@ -65,7 +71,7 @@ public class LootopiaOnline : Script, IClientOnly
         try
         {
             var server = UdpTransport.Resolve(Address);
-            _client = new GameClient(new UdpTransport());
+            _client = new GameClient(new UdpTransport()) { Room = (byte)Playlist };
             _client.Joined += OnJoined;
             _client.SnapshotReceived += OnSnapshot;
             _client.Disconnected += OnDisconnected;
@@ -265,7 +271,10 @@ public class LootopiaOnline : Script, IClientOnly
 
     private void OnDisconnected(DisconnectReason reason)
     {
-        Logger.Warning($"[Online] Disconnected from {Address}: {reason}.");
+        Logger.Warning(reason == DisconnectReason.WrongPlaylist
+            ? $"[Online] {Address} is serving another playlist — this island is a {LootopiaPlaylists.Name(Playlist)} " +
+              "match, and a server serves one room. Start it with the matching --playlist."
+            : $"[Online] Disconnected from {Address}: {reason}.");
         _controller!.TickScale = 1f;
         SetServerOwned(false);
         _controller.Spectating = null;

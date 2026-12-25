@@ -316,7 +316,13 @@ public class LootopiaIslandBuilder : Script
             : GameServerAddress;
         if (!string.IsNullOrWhiteSpace(address))
         {
-            GameObject.AddComponent(new LootopiaOnline { Address = address.Trim(), AvatarTemplate = avatarTemplate });
+            GameObject.AddComponent(new LootopiaOnline
+            {
+                Address = address.Trim(),
+                AvatarTemplate = avatarTemplate,
+                // The room key: everybody who picked this playlist lands in the same match.
+                Playlist = Playlist,
+            });
         }
 
         return match;

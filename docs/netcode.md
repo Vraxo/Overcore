@@ -48,8 +48,9 @@ This adds up to one tick (16.7 ms) of visual delay to movement; the camera still
 client                                  server
   Hello (salt)                ──>
                               <──       Challenge (cookie = HMAC of address and salt; nothing stored yet)
-  Connect (cookie)            ──>
+  Connect (cookie, room)      ──>
                               <──       Welcome (player id, tick rate, spawn)
+                              <──       …or Reject (ServerFull, WrongPlaylist)
   Commands (last 8), 60 Hz    ──>
                               <──       Snapshot (tick, your last command, how many wait,
                                         players near you, what only you may know), 30 Hz
@@ -67,6 +68,19 @@ can forge it.
 | `GameClient` | The handshake, sending commands, receiving snapshots. Knows nothing about Lootopia. |
 | `UdpTransport`, `SimulatedNetwork` | A real socket, and an in-process network with chosen delay and loss. |
 | `LootopiaOnline` | Joins from the game and shows the other players. |
+
+### Rooms
+
+Lootopia's room is its **playlist**, which is the browser build's model too: everybody who picked solo is in a solo
+match, and everybody who picked squads is in a squads one. The client sends the playlist its island was built with as
+the room byte of `Connect`; the server has one room (`GameServerOptions.Room`) and answers anything else with
+`Reject`/`WrongPlaylist`, before it keeps any state for that address. A client is never silently dropped into another
+mode's island.
+
+One room, not many: physics, the active scene and the clock are process-wide (see **Limits**), so a process can only
+hold one world. A deployment therefore runs one server per playlist — `--playlist squads` — and a lobby service that
+routes players by their pick is future work. `overcore-server --playlist` and `LootopiaIslandBuilder.Playlist` are two
+different properties, so a server warns when the scene it loaded is a different playlist from the room it serves.
 
 ## Hiding the lag
 
@@ -142,6 +156,7 @@ the local one (`LootopiaAvatarClips`), because the clip is chosen from flags and
 
 ```bash
 dotnet run --project src/OvercoreServer -- --port 7777
+dotnet run --project src/OvercoreServer -- --port 7777 --playlist squads        # the squads room, and only it
 dotnet run --project src/OvercoreServer -- --port 7777 --lag 150 --loss 2       # as a distant player would see it
 dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients
 dotnet run --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record run.ovcl
@@ -149,7 +164,9 @@ dotnet run --project src/OvercoreServer -- --replay run.ovcl
 ```
 
 To join from the game, set the `OVERCORE_SERVER` environment variable (for example `127.0.0.1:7777`), or the Island
-Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
+Builder's **Game Server Address**, and enter Play mode on the Lootopia template. The server must be serving the room
+the island is built for: the builder's **Playlist** is what the client asks for, so a solo island needs a server
+started without `--playlist` (or with `--playlist solo`).
 
 ## Limits
 
@@ -174,7 +191,8 @@ Builder's **Game Server Address**, and enter Play mode on the Lootopia template.
 - **Tree canopies are not solid**, to movement or to shots.
 - **Determinism is only claimed for the same build on the same machine.** Prediction will not depend on more than
   that, because the server's state wins. Replay covers command-driven pawns, not rigid-body state.
-- **One simulation per process**: physics, the active scene and the clock are static in the engine.
+- **One simulation per process**: physics, the active scene and the clock are static in the engine. That is also why
+  a server serves one room — one playlist — and turns away clients that ask for another.
 
 ## Decisions
 
