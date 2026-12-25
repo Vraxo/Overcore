@@ -32,8 +32,15 @@ public class LootopiaPlayerController : Script, IClientOnly
     /// <summary>Movement ticks per second; the server must run at the same rate.</summary>
     public const int TickRate = 60;
 
+    /// <summary>
+    /// The look sensitivity the template runs at, before the menu's multiplier — Lootopia's own 0.0022 radians per
+    /// pixel.
+    /// </summary>
+    public const float DefaultMouseSensitivity = 0.0022f;
+
+    /// <summary>Look sensitivity in radians per pixel; the menu scales <see cref="DefaultMouseSensitivity"/>.</summary>
     [Range(0.0005f, 0.02f, 0.0001f)]
-    public float MouseSensitivity { get; set; } = 0.0022f;
+    public float MouseSensitivity { get; set; } = DefaultMouseSensitivity;
 
     public float HipCameraDistance { get; set; } = LootopiaWeapons.HipCameraDistance;
 

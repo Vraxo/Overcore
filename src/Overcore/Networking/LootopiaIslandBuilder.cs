@@ -575,6 +575,82 @@ public class LootopiaIslandBuilder : Script
         StormEdge(ring, "S", new Vector2(0f, 1f), new Vector2(1f, 1f), new Vector2(0.5f, 1f), Vector2.Zero, new Vector2(0f, 4f));
         StormEdge(ring, "W", new Vector2(0f, 0f), new Vector2(0f, 1f), new Vector2(0f, 0.5f), Vector2.Zero, new Vector2(4f, 0f));
         StormEdge(ring, "E", new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(1f, 0.5f), Vector2.Zero, new Vector2(4f, 0f));
+
+        // Built last, so the menu covers the HUD it pauses rather than sitting under the minimap and diagnostics.
+        // Esc menu: a shade over the whole screen and a panel of rows (docs/lootopia-gameplay.md). Hidden until the
+        // menu opens — the script owns the panel, this only builds it and names its pieces.
+        GameObject pause = Ui(hud, "PausePanel", new Vector2(0f, 0f), new Vector2(1f, 1f),
+            new Vector2(0.5f, 0.5f), Vector2.Zero, Vector2.Zero);
+        pause.AddComponent(new Image
+        {
+            Color = new Vector3(0.03f, 0.04f, 0.06f),
+            Alpha = 0.88f,
+            RaycastTarget = false,
+        });
+
+        GameObject brand = Ui(pause, "PauseBrand", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), new Vector2(0f, 168f), new Vector2(420f, 22f));
+        brand.AddComponent(new Text
+        {
+            Content = "LOOTOPIA",
+            FontSize = 16f,
+            Color = new Vector3(0.35f, 0.82f, 0.9f),
+            VerticalAlignment = VerticalTextAlignment.Bottom,
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        GameObject eyebrow = Ui(pause, "PauseEyebrow", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), new Vector2(0f, 128f), new Vector2(420f, 20f));
+        eyebrow.AddComponent(new Text
+        {
+            Content = "ISLAND MENU",
+            FontSize = 14f,
+            Color = new Vector3(0.55f, 0.62f, 0.7f),
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        GameObject pauseTitle = Ui(pause, "PauseTitle", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), new Vector2(0f, 78f), new Vector2(520f, 52f));
+        pauseTitle.AddComponent(new Text
+        {
+            Content = "GAME MENU",
+            FontSize = 42f,
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        for (int row = 1; row <= 3; row++)
+        {
+            GameObject rowObject = Ui(pause, $"PauseRow{row}", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+                new Vector2(0.5f, 0.5f), new Vector2(0f, 10f - ((row - 1) * 34f)), new Vector2(420f, 26f));
+            rowObject.AddComponent(new Text
+            {
+                Content = string.Empty,
+                FontSize = 22f,
+                Color = new Vector3(0.85f, 0.9f, 0.95f),
+                Wrap = false,
+                RaycastTarget = false,
+            });
+        }
+
+        GameObject pauseFooter = Ui(pause, "PauseFooter", new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f), new Vector2(0f, -120f), new Vector2(560f, 22f));
+        pauseFooter.AddComponent(new Text
+        {
+            Content = string.Empty,
+            FontSize = 13f,
+            Color = new Vector3(0.5f, 0.58f, 0.66f),
+            Wrap = false,
+            RaycastTarget = false,
+        });
+
+        pause.SetActive(false);
+
+        LootopiaMenu menu = hud.AddComponent(new LootopiaMenu());
+        menu.Player = GameObject.GetComponent<LootopiaPlayerController>();
+
     }
 
     private static void Bar(GameObject parent, string name, Vector2 offset, Vector3 fillColor, string fillName)
