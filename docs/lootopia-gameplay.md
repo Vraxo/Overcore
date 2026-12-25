@@ -84,9 +84,15 @@ name promises teams and the game does not deliver them — in the browser build 
 the mode, and online it *is* the room (people who picked the same playlist share a match). The native build says the
 same thing on the wire: `LootopiaOnline` sends the playlist as the room key of its `Connect`, and a server serving
 another playlist turns the client away instead of dropping it into the wrong match — one room per server process,
-because the engine's world is process-wide ([Netcode](netcode.md#rooms)). There is no friendly fire
-and no team scoring to copy, so none is invented here: `LootopiaPlaylists` carries the label (`"DUOS · ZERO BUILD"`,
-on the HUD) and the lobby size (10/12/15).
+because the engine's world is process-wide ([Netcode](netcode.md#rooms)).
+
+Offline the playlist is a lobby size and a label — `LootopiaPlaylists` carries the label (`"DUOS · ZERO BUILD"`, on
+the HUD) and the size (10/12/15) — because the only other player is you and every bot is against you. Online it is
+also **sides**: `LootopiaTeams` groups player ids by the playlist's team size (one, two or four), the server's rules
+refuse damage between team-mates, and a match is won by the last side standing rather than the last player. Nothing
+about that needs a byte on the wire: the grouping is arithmetic on the id, so the server, every client and a replay
+agree on who is with whom. What is still missing is anything a team-mate *sees*: no colour on their avatar, no mark on
+the minimap, and no team score — the HUD paints teams as strangers.
 
 Offline that size is the bot count. `LootopiaIslandBuilder` drops that many `LootopiaBotController`s on the island —
 each one an `AIController` running the ported `updateBots` behaviour tree: sight from an `AIPerception`, legs from a

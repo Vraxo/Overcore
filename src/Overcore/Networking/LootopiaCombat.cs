@@ -51,10 +51,17 @@ public sealed class LootopiaCombat : IGameRules
     private readonly Dictionary<int, int> _watching = [];
 
     /// <summary>
-    /// Play matches: a countdown once two have joined, then a shrinking storm with no coming back until one is
-    /// left. Without it, play is an endless deathmatch.
+    /// Play matches: a countdown once two sides have joined, then a shrinking storm with no coming back until one
+    /// side is left. Without it, play is an endless deathmatch.
     /// </summary>
     public bool Rounds { get; init; }
+
+    /// <summary>
+    /// The playlist the matches are played on, which decides the sides. Solo is a team of one — every player for
+    /// themselves — duos pairs players 1–2, 3–4, and squads groups them by four (see <see cref="LootopiaTeams"/>).
+    /// Team-mates cannot damage each other, and a match is won by a side rather than by a player.
+    /// </summary>
+    public LootopiaPlaylist Playlist { get; init; }
 
     public int CountdownTicks { get; init; } = 600;
 
@@ -181,11 +188,12 @@ public sealed class LootopiaCombat : IGameRules
         uint elapsed = tick - _since;
         switch (_phase)
         {
-            case LootopiaPhase.Waiting when players.Count >= 2:
+            // Two players on the same side are still one side, and one side is no match.
+            case LootopiaPhase.Waiting when Sides(players) >= 2:
                 Enter(LootopiaPhase.Countdown, tick);
                 break;
 
-            case LootopiaPhase.Countdown when players.Count < 2:
+            case LootopiaPhase.Countdown when Sides(players) < 2:
                 Enter(LootopiaPhase.Waiting, tick);
                 break;
 
@@ -195,18 +203,21 @@ public sealed class LootopiaCombat : IGameRules
 
             case LootopiaPhase.Running:
                 List<int> standing = [.. players.Where(p => !p.Pawn.State.Dead).Select(p => p.Id)];
-                if (standing.Count > 1) break;
+                // Won by a side: in duos the last player standing with a team-mate still up has not won yet.
+                if (standing.Select(id => LootopiaTeams.Of(Playlist, id)).Distinct().Count() > 1) break;
 
-                _winner = standing.Count == 1 ? standing[0] : 0;
+                _winner = standing.Count > 0 ? standing.Min() : 0;
                 Enter(LootopiaPhase.Over, tick);
-                Logger.Info($"[Match] Over after {elapsed / (uint)simulation.TickRate} s. Winner: {_winner}.");
+                Logger.Info(
+                    $"[Match] Over after {elapsed / (uint)simulation.TickRate} s. Winner: {_winner} " +
+                    $"(team {LootopiaTeams.Of(Playlist, _winner)} of {LootopiaTeams.Size(Playlist)}).");
                 break;
 
             case LootopiaPhase.Over when elapsed >= ResultTicks:
                 // Everybody gets up for the warm-up.
                 foreach ((_, LootopiaPawn pawn) in players) pawn.Respawn();
                 _winner = 0;
-                Enter(players.Count >= 2 ? LootopiaPhase.Countdown : LootopiaPhase.Waiting, tick);
+                Enter(Sides(players) >= 2 ? LootopiaPhase.Countdown : LootopiaPhase.Waiting, tick);
                 break;
         }
     }
@@ -227,6 +238,9 @@ public sealed class LootopiaCombat : IGameRules
         Enter(LootopiaPhase.Running, tick);
         Logger.Info($"[Match] Started with {players.Count} players.");
     }
+
+    private int Sides(List<(int Id, LootopiaPawn Pawn)> players) =>
+        LootopiaTeams.Sides(Playlist, players.Select(p => p.Id));
 
     private void Enter(LootopiaPhase phase, uint tick)
     {
@@ -311,7 +325,10 @@ public sealed class LootopiaCombat : IGameRules
         Vector3 point = default;
         foreach ((int id, LootopiaPawn pawn) in players)
         {
-            if (id == shooterId || pawn.State.Dead || !TryRewind(id, view, out Sample then) || !then.Alive) continue;
+            // Team-mates are not targets: a shot passes through them, as it does through everybody else, because
+            // players do not collide.
+            if (id == shooterId || LootopiaTeams.Together(Playlist, id, shooterId)) continue;
+            if (pawn.State.Dead || !TryRewind(id, view, out Sample then) || !then.Alive) continue;
 
             float radius = LootopiaMovement.BodyRadius + (shotgun ? ShotgunSpread : 0f);
             float body = LootopiaMovement.BodyRadius;

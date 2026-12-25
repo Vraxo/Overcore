@@ -13,7 +13,9 @@ that says it is not connected. Arrows select and turn a setting, Enter activates
 The island is populated: a **solo** match drops ten bots on it (duos twelve, squads fifteen — `LootopiaPlaylist`),
 each one running the ported `updateBots` behaviour tree behind a navigation mesh the island bakes at start. They hunt
 you, take cover, shoot with Lootopia's accuracy curve, and are killable — you win when the last of them is down. The
-mode line at the top of the HUD reads `SOLO · ZERO BUILD`, as the browser build's does. `Bots` is a scene property
+mode line at the top of the HUD reads `SOLO · ZERO BUILD`, as the browser build's does. Online the playlist is also
+the sides (`LootopiaTeams`): team-mates cannot damage each other, and a match is won by the last side standing rather
+than the last player. `Bots` is a scene property
 (`10` here); an island built in a test leaves it at `0`. The island — terrain, ocean,
 pickups, storm wall, fog, dummies, HUD — is built by `LootopiaIslandBuilder` at start; the `Body` capsule it spawns
 for the player is hidden once `LootopiaRiggedAvatar` imports the bundled character (`Assets/ual-armed.glb`, CC0 — see

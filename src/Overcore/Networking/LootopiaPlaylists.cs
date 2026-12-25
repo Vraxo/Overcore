@@ -4,10 +4,11 @@ namespace Overcore.Networking;
 /// Which lobby a match is: Lootopia's playlist, chosen in its match picker before the island loads.
 /// </summary>
 /// <remarks>
-/// The name promises more than the game does, and the game is what is being copied. In the browser build a playlist
+/// The name promises more than the browser build delivers, and the browser build is what is being copied: a playlist
 /// sizes the lobby and labels the mode — solo fills it with ten bots, duos twelve, squads fifteen — and online it is
-/// the room: people who chose the same playlist share a match. There are no teams, no friendly fire, and no shared
-/// placement; a "duo" is a bigger lobby, not two players who cannot shoot each other.
+/// the room, because people who chose the same playlist share a match. That is all it is there. The sides this build
+/// adds on top are <see cref="LootopiaTeams"/>'s arrangement of the players in that room, not a Lootopia rule, and
+/// offline there are no sides at all: a duo is a twelve-player lobby, not two players who cannot shoot each other.
 /// </remarks>
 public enum LootopiaPlaylist
 {

@@ -109,6 +109,9 @@ corrected fewer than 10 times and ends within 3 cm of the server. A client movin
   for pellets. This is stricter than the offline match, which accepts shots more than a metre wide.
 - **Cover.** A shot must have a clear line from both the camera and the player's eyes: you cannot shoot through
   mountains, rocks or tree trunks, nor over them with only the camera seeing past.
+- **Sides.** The playlist sets the team size (`LootopiaTeams`: 1 in solo, 2 in duos, 4 in squads) and player ids are
+  grouped by it in order — 1–2 together, 3–4 together. A team-mate is skipped when a shot looks for a victim, so
+  friendly fire does nothing; and because players do not collide, a shot passes through a team-mate.
 
 The price of compensating lag is that someone who has just run behind cover can still be hit, for as long as the
 shooter's view lags. A client can also lie about what it was drawing, within the 0.5 s.
@@ -119,10 +122,10 @@ The server runs one match after another (`LootopiaCombat.Rounds`; `--deathmatch`
 
 | Phase | What happens |
 | :--- | :--- |
-| Waiting | Alone on the server. The eliminated return after 3 seconds. |
-| Countdown | Two or more players: 10 seconds, still warming up. |
+| Waiting | Fewer than two sides on the server (one side alone, and in duos two team-mates count as one). The eliminated return after 3 seconds. |
+| Countdown | Two or more sides: 10 seconds, still warming up. |
 | Match | Everyone is moved to a spawn and re-equipped. The storm starts at 56 m, shrinks from 65 s to 12 m and takes 5 a second outside it. Nobody comes back, and latecomers wait. |
-| Result | The last one standing has won, for 8 seconds. Then the countdown again. |
+| Result | The last side standing has won, for 8 seconds — in duos, one team-mate left is not the end while the other stands. Then the countdown again. |
 
 Spawns spiral from 8 to 28 m around the centre, clear of the mountains. The HUD's feed announces the countdown, start,
 storm, eliminations and winner, and the storm wall and minimap follow the server's storm.
@@ -170,6 +173,8 @@ started without `--playlist` (or with `--playlist solo`).
 
 ## Limits
 
+- **Teams are invisible.** The server plays them — no friendly fire, won by a side — but the HUD does not colour a
+  team-mate, and the feed names players rather than their side.
 - **No choice of whom to watch** after elimination, and the minimap still marks where you fell as yourself.
 - **The feed shows one line at a time** and only the latest elimination, so in a crowd most are never read. Players
   have numbers, not names, and there is no count of who is left between eliminations. Online there are no messages

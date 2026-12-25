@@ -30,7 +30,8 @@ static int Run(ServerArguments options)
         ProjectDirectory = options.Project,
         ScenePath = options.Scene,
         TickRate = options.TickRate,
-        Rules = new LootopiaCombat { Rounds = !options.Deathmatch },
+        // The playlist decides the sides as well as the room: duos put two players together, squads four.
+        Rules = new LootopiaCombat { Rounds = !options.Deathmatch, Playlist = options.Playlist },
         CreatePlayer = id =>
         {
             GameObject player = new($"Player {id}");
