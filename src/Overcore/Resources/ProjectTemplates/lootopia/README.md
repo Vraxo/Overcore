@@ -69,7 +69,9 @@ has no grass.
 
 To play with others, start `dotnet run --project src/OvercoreServer` and set the `OVERCORE_SERVER` environment
 variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. With two
-or more players the server starts a match after 10 seconds. See docs/netcode.md.
+or more players the server starts a match after 10 seconds. Other players wear the same character you do: the avatar
+template carries a rig, and each one animates from the snapshot's pose flags plus the movement measured off the
+positions it is drawn at — the wire carries no velocity, on purpose (docs/netcode.md). See docs/netcode.md for the rest.
 
 If the character model fails to import (e.g. you deleted `Assets/`), the capsule body stays as the visible fallback —
 the game remains playable.

@@ -277,6 +277,22 @@ public class LootopiaIslandBuilder : Script
             MeshName = string.Empty,
             Material = Solid(new Vector3(0.85f, 0.35f, 0.25f)),
         });
+
+        // Other players wear the same character as this one. The template stays inactive until someone joins, so
+        // nothing is imported until there is somebody to show; each avatar that is instantiated from it imports its
+        // own copy of the model in Start, which is the price of not sharing a parsed rig between avatars yet.
+        GameObject avatarGun = Child("Gun", avatarTemplate);
+        avatarGun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
+        avatarGun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
+        avatarGun.AddComponent(new MeshRenderer
+        {
+            Mesh = Mesh.CreateCube(),
+            MeshName = string.Empty,
+            Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
+        });
+
+        avatarTemplate.AddComponent(new LootopiaRemoteActor());
+        avatarTemplate.AddComponent(new LootopiaRiggedAvatar());
         avatarTemplate.SetActive(false);
 
         string address = string.IsNullOrWhiteSpace(GameServerAddress)

@@ -11,6 +11,12 @@ namespace Overcore.Networking;
 /// Joins an OvercoreServer: sends the commands <see cref="LootopiaPlayerController"/> simulates, has it take the
 /// server's corrections, and draws each other player a tenth of a second in the past, moving smoothly between
 /// the states the server sent.
+/// <para>
+/// Other players wear the same character as the local one: the avatar template carries a
+/// <see cref="LootopiaRiggedAvatar"/>, and everything that rig needs to animate comes from a
+/// <see cref="LootopiaRemoteActor"/> — the pose flags out of each snapshot, and the movement measured from the
+/// positions this class draws.
+/// </para>
 /// </summary>
 public class LootopiaOnline : Script, IClientOnly
 {
@@ -19,6 +25,9 @@ public class LootopiaOnline : Script, IClientOnly
     private sealed record Remote(GameObject Avatar, InterpolationBuffer<Pose> Poses)
     {
         public byte? Shots { get; set; }
+
+        /// <summary>The avatar's movement readout, when the avatar wears the rigged character.</summary>
+        public LootopiaRemoteActor? Actor { get; set; }
 
         /// <summary>The tick of the last snapshot that told of this player.</summary>
         public uint LastSeen { get; set; }
@@ -119,11 +128,17 @@ public class LootopiaOnline : Script, IClientOnly
 
             if (!_others.TryGetValue(player.Id, out Remote? other))
             {
-                _others[player.Id] = other = new Remote(CreateAvatar(player.Id), new InterpolationBuffer<Pose>(Lerp));
+                GameObject avatar = CreateAvatar(player.Id);
+                _others[player.Id] = other = new Remote(avatar, new InterpolationBuffer<Pose>(Lerp))
+                {
+                    Actor = avatar.GetComponent<LootopiaRemoteActor>(),
+                };
                 Place(other.Avatar, new Pose(state.Position, yaw));
             }
 
             other.LastSeen = snapshot.Tick;
+            // The flags are the server's; the movement is measured from where the avatar is drawn (LootopiaRemoteActor).
+            other.Actor?.Show(state);
             other.Poses.Add(snapshot.Tick, new Pose(state.Position, yaw));
             other.Avatar.SetActive(!state.Dead);
             if (other.Shots is { } before && before != shots)
@@ -154,7 +169,13 @@ public class LootopiaOnline : Script, IClientOnly
         _interpolation.Advance(deltaTime);
         foreach (Remote other in _others.Values)
         {
-            if (other.Poses.TrySample(_interpolation.Tick, out Pose pose)) Place(other.Avatar, pose);
+            if (!other.Poses.TrySample(_interpolation.Tick, out Pose pose))
+            {
+                continue;
+            }
+
+            Place(other.Avatar, pose);
+            other.Actor?.ShowPosition(pose.Position, deltaTime);
         }
     }
 

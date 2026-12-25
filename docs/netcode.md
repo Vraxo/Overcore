@@ -131,6 +131,13 @@ farthest who are left out; about 70 fit. Each takes 16 bytes: position to the ce
 weapon and a shot counter. Only your own player is sent in full (`WriteOwnerState`), which is what prediction resumes
 from. A client drops an avatar it has not heard of for half a second.
 
+**A snapshot has no velocity in it**, so a client cannot be told how fast somebody is moving and has to measure it:
+`LootopiaRemoteActor` keeps the position its avatar was last drawn at and turns each step into a speed and a direction,
+refusing anything above 30 m/s — a respawn moves a player several metres between two frames, and read as speed it would
+flash the sprint cycle on every respawn. The pose flags are the server's, straight out of the state; the movement is the
+viewer's own measurement of what they are looking at. That is enough for a remote avatar to play the same clip set as
+the local one (`LootopiaAvatarClips`), because the clip is chosen from flags and a speed.
+
 ## Running it
 
 ```bash

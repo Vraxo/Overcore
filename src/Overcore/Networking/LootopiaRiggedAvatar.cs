@@ -12,8 +12,10 @@ namespace Overcore.Networking;
 /// skinned model the browser build ships, CC0, see the template's UAL-NOTICE), builds one animator state per pose the
 /// clip set carries (<see cref="LootopiaAvatarPoses"/>), and drives it from whatever actor driver shares the
 /// object — a <see cref="LootopiaPlayerController"/> (velocity/sector/aim readouts), a
-/// <see cref="LootopiaBotController"/> (its sector, speed and blackboard aim angles), or neither, in which case
-/// something else owns the Animator parameters and this rig only follows the clips. On a successful import the
+/// <see cref="LootopiaBotController"/> (its sector, speed and blackboard aim angles), a
+/// <see cref="LootopiaRemoteActor"/> (another player, whose flags come from the server's snapshot and whose speed comes
+/// from where their avatar has been drawn), or none of them, in which case something else owns the Animator parameters
+/// and this rig only follows the clips. On a successful import the
 /// builder's capsule <c>Body</c> is hidden and its <c>Gun</c> is re-parented to the model's <c>weapon_socket</c>; if
 /// the model cannot be imported they stay — the capsule remains the honest fallback body.
 /// </summary>
@@ -28,6 +30,12 @@ namespace Overcore.Networking;
 /// <see cref="AimRig"/> stays for the other case: a rig whose clips are un-armed (the bundled
 /// <c>Assets/ual-mannequin.glb</c>). There the arms hang where the mocap left them, and the aim rig ported from
 /// Lootopia's <c>aim.ts</c> (docs/rigging.md §5) is what puts the hands on a weapon.
+/// </para>
+/// <para>
+/// Each instance imports its own copy of the model. For a handful of players that is a hitch per join rather than a
+/// problem, and one avatar's bones can never be driven by another's clips — which is the failure a shared rig would
+/// produce, invisibly, the moment two players stood close together. The clips are addressed by bone path rather than
+/// by bone, so sharing one parsed rig between avatars is possible and is the obvious next optimisation.
 /// </para>
 /// </remarks>
 public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
@@ -86,6 +94,7 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
 
     private LootopiaPlayerController? _player;
     private LootopiaBotController? _bot;
+    private LootopiaRemoteActor? _remote;
     private AIController? _ai;
     private AIAimTarget? _aimComponent;
     private bool _built;
@@ -218,6 +227,21 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
                     MathF.Cos(yaw) * cosPitch);
             }
         }
+        else if (_remote is not null)
+        {
+            // Another player, drawn from the snapshots this client was sent: the flags come from their state, and
+            // the movement from the positions the avatar has been drawn at (LootopiaRemoteActor).
+            speed = _remote.Speed;
+            Vector2 direction = _remote.Direction;
+            float yaw = MathF.Atan2(Transform.Forward.X, Transform.Forward.Z);
+            sector = LootopiaAngles.SectorFromVelocity(direction.X, direction.Y, yaw);
+            moving = speed > WalkSpeedThreshold;
+            sprinting = speed >= LootopiaAvatarClips.SprintSpeedThreshold;
+            crouched = _remote.Crouched;
+            sliding = _remote.Sliding;
+            airborne = _remote.Airborne;
+            aiming = _remote.Aiming;
+        }
         // No local driver: something else owns the Animator parameters and the ring below, and the pose still has to
         // come from somewhere — an idle is the honest default over a clip that was chosen by nobody.
 
@@ -296,6 +320,7 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
     {
         _player ??= GameObject?.GetComponent<LootopiaPlayerController>();
         _bot ??= GameObject?.GetComponent<LootopiaBotController>();
+        _remote ??= GameObject?.GetComponent<LootopiaRemoteActor>();
         _ai ??= GameObject?.GetComponent<AIController>();
         _aimComponent ??= GameObject?.GetComponent<AIAimTarget>();
     }
