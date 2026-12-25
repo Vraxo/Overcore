@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Core.Logging;
 using System.Numerics;
 using System.Security.Cryptography;
 
@@ -255,6 +256,21 @@ public static class SceneLightmapBaker
             LightmapUvLayout.TryDecode(renderer.LightmapUvData, source.Indices.Length, out _))
             return new BakeTarget(gameObject, renderer, source, null, renderer.LightmapUvData);
 
+        // A chart unwrap first: one chart over hundreds of triangles is the difference between shading and
+        // harlequin on a curved surface. The per-triangle fallback below stays for meshes the unwrap cannot pack —
+        // a cell per triangle is at least correct, and it is what every mesh got before this existed.
+        if (LightmapChartUnwrap.TryUnwrap(source, settings.Resolution, settings.Padding, out Vector2[] charts,
+            out LightmapUnwrapReport unwrap))
+        {
+            Logger.Info($"[Lightmap] '{gameObject.Name}' unwrapped: {unwrap.Charts} chart(s), " +
+                $"{unwrap.CylindricalCharts} unrolled, worst edge x{unwrap.MaxStretch:0.00} / " +
+                $"x{unwrap.MaxCompression:0.00}.");
+            string unwrapped = LightmapUvLayout.Encode(charts);
+            Mesh unwrappedMesh = LightmapUvLayout.Expand(source, charts);
+            return new BakeTarget(gameObject, renderer, unwrappedMesh, charts, unwrapped);
+        }
+
+        Logger.Warning($"[Lightmap] '{gameObject.Name}' could not be unwrapped; falling back to a chart per triangle.");
         Vector2[] generated = GenerateTriangleCharts(source, settings.Resolution, settings.Padding);
         string encoded = LightmapUvLayout.Encode(generated);
         Mesh expanded = LightmapUvLayout.Expand(source, generated);

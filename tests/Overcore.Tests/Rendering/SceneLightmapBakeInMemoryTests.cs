@@ -24,8 +24,8 @@ public class SceneLightmapBakeInMemoryTests
         result.Entries[0].TexturePath.Should().BeEmpty("an in-memory bake names nothing on disk");
         result.Entries[0].CoveredTexels.Should().BeGreaterThan(0);
 
-        // A cube has no UV1 channel of its own, so the baker charts it per triangle and records the seams for the
-        // next run rather than regenerating them.
+        // A cube has no UV1 channel of its own, so the baker unwraps it (one chart per face) and records the seams
+        // for the next run rather than regenerating them.
         result.GeneratedUvLayouts.Should().Be(1);
         renderer.LightmapUvData.Should().NotBeEmpty();
         renderer.LightmapTextureName.Should().BeEmpty();
