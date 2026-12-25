@@ -5,7 +5,7 @@ namespace Overcore.Rendering;
 /// </summary>
 /// <remarks>
 /// <para>
-/// One number, one place, read by the OpenGL driver once per frame: shading cost scales with its square, and the UI
+/// One number, one place, read by each driver once per frame: shading cost scales with its square, and the UI
 /// does not — the interface is drawn into the full-resolution composite target, so a dropped scale costs the scene
 /// its sharpness and costs the HUD nothing. That is the whole reason the scale exists as a renderer setting rather
 /// than as a camera setting.

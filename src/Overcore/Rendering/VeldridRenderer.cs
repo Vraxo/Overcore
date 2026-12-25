@@ -36,6 +36,16 @@ public partial class VeldridRenderer : IRenderer
     // A dedicated resolve renderer for 8-bit extra targets: the shared one's pipeline is built for the
     // main Final target's signature (half-float), which is exactly what Rgba16Float extras resolve with.
     private ResolveRenderer? _extraResolveRendererRgba8;
+
+    // Bloom's blur ping-pongs between the pooled bloom target and a scratch of matching shape. That scratch was the
+    // manager's, built at the window's half size; under a reduced render scale the scene side is smaller, so the
+    // renderer keeps its own, rebuilt when the scene size changes — the OpenGL backend's SetRenderSize, in this
+    // backend's idiom. At full scale the manager's is used and nothing is allocated.
+    private Framebuffer? _bloomScratchFramebuffer;
+    private TextureView? _bloomScratchView;
+    private Veldrid.Texture? _bloomScratchTexture;
+    private int _bloomScratchWidth;
+    private int _bloomScratchHeight;
     public bool ShowGrid { get; set; }
     public bool ShowPhysicsColliders { get; set; }
     public VeldridRenderer(VeldridGraphicsManager graphicsManager, GraphicsDevice graphicsDevice, IResourceManager resourceManager)
@@ -122,7 +132,11 @@ public partial class VeldridRenderer : IRenderer
             return;
         }
 
-        float aspect = windowWidth / Math.Max(1f, windowHeight);
+        // The scene renders at RenderQuality.Scale and the composite stretches it back to the window, exactly as the
+        // OpenGL driver does: every scene-space pass draws at the render size, and the swapchain — where the final
+        // pass writes and the UI draws — stays the window's size (docs/adaptive-quality.md).
+        (int renderWidth, int renderHeight) = RenderQuality.RenderSize((int)windowWidth, (int)windowHeight);
+        float aspect = (float)renderWidth / Math.Max(1f, renderHeight);
         Matrix4x4 view = mainCamera.GetViewMatrix();
         Matrix4x4 projection = mainCamera.GetProjectionMatrix(aspect);
 
@@ -194,7 +208,7 @@ public partial class VeldridRenderer : IRenderer
             // Adopted (increment 4): the pooled prepass target (same attachment signature as the
             // manager's prepass framebuffer, so its pipelines bind unchanged).
             cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.PrepassDepthNormal!.Value));
-            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
             cl.ClearColorTarget(0, new RgbaFloat(0.5f, 0.5f, 0.5f, 1f));
             cl.ClearDepthStencil(1f, 0);
             prepassDrawn = _sceneRenderer.RenderPrepass(cl, view, projection, sceneObjects, GetOrCreateBackendData, culler, occlusionGrid);
@@ -204,7 +218,7 @@ public partial class VeldridRenderer : IRenderer
             // Adopted (increment 4): the pooled MSAA target — identical signature to the manager's,
             // so the scene/skybox pipelines built for it bind unchanged.
             cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.SceneHdrMsaa));
-            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
             cl.ClearColorTarget(0, RgbaFloat.Black);
             cl.ClearDepthStencil(1f, 0);
             if (skybox is not null)
@@ -225,7 +239,7 @@ public partial class VeldridRenderer : IRenderer
             // Adopted (increment 4): pooled resolve (signature-identical to the manager's Final
             // target, so the resolve pipeline binds unchanged).
             cl.SetFramebuffer(_graphExecutor.GetFramebuffer(frameGraph!.SceneHdr));
-            cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+            cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
             _resolveRenderer.Render(cl, _graphExecutor.GetColorView(frameGraph.SceneHdrMsaa)!);
         });
         _graphExecutor.Register<GtaoPassData>((pass, frame) =>
@@ -237,7 +251,7 @@ public partial class VeldridRenderer : IRenderer
                 RenderTargetHandle gtao = frameGraph!.GtaoOut!.Value;
                 RenderTargetHandle prepass = frameGraph.PrepassDepthNormal!.Value;
                 cl.SetFramebuffer(_graphExecutor.GetFramebuffer(gtao));
-                cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+                cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
                 _gtaoRenderer.Render(cl,
                     _graphExecutor.GetColorView(frameGraph.SceneHdr)!,
                     _graphExecutor.GetColorView(prepass)!,
@@ -249,16 +263,22 @@ public partial class VeldridRenderer : IRenderer
         _graphExecutor.Register<BloomPassData>((pass, frame) =>
         {
             bloomSourceView ??= _graphExecutor.GetColorView(frameGraph!.SceneHdr);
-            var bloomViewport = new Viewport(0, 0, _graphicsManager.BloomColorTarget.Width, _graphicsManager.BloomColorTarget.Height, 0, 1);
-            cl.SetViewport(0, bloomViewport);
+            // Half the *scene's* size, not the window's: the pooled bloom target is built from the graph's
+            // descriptor, so a window-sized viewport here would draw into a corner of it.
+            int bloomWidth = Math.Max(1, renderWidth / 2);
+            int bloomHeight = Math.Max(1, renderHeight / 2);
+            cl.SetViewport(0, new Viewport(0, 0, bloomWidth, bloomHeight, 0, 1));
             // Adopted (increment 4): brightpass+blur write the pooled bloom target (signature-
-            // identical to the manager's Bloom target); the blur's temp stays manager-owned scratch.
+            // identical to the manager's Bloom target); the blur's temp is the manager's at full
+            // scale and this renderer's own when the scene is scaled down.
             RenderTargetHandle bloom = frameGraph!.Bloom;
             Framebuffer bloomFramebuffer = _graphExecutor.GetFramebuffer(bloom);
+            (Framebuffer scratchFramebuffer, TextureView scratchView) = BloomBlurScratch(bloomWidth, bloomHeight);
             cl.SetFramebuffer(bloomFramebuffer);
             _bloomRenderer.RenderBrightPass(cl, bloomSourceView!, frame.Uber.BloomThreshold);
             bloomView = _graphExecutor.GetColorView(bloom);
-            _bloomRenderer.RenderBlur(cl, bloomView!, bloomFramebuffer, _graphicsManager.BloomTempColorView, _graphicsManager.BloomTempFramebuffer);
+            cl.SetViewport(0, new Viewport(0, 0, bloomWidth, bloomHeight, 0, 1));
+            _bloomRenderer.RenderBlur(cl, bloomView!, bloomFramebuffer, scratchView, scratchFramebuffer);
         });
         _graphExecutor.Register<DofPassData>((pass, frame) =>
         {
@@ -269,7 +289,7 @@ public partial class VeldridRenderer : IRenderer
                 RenderTargetHandle dof = frameGraph!.DofOut!.Value;
                 RenderTargetHandle prepass = frameGraph.PrepassDepthNormal!.Value;
                 cl.SetFramebuffer(_graphExecutor.GetFramebuffer(dof));
-                cl.SetViewport(0, new Viewport(0, 0, windowWidth, windowHeight, 0, 1));
+                cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
                 _dofRenderer.Render(cl,
                     (bloomSourceView ?? _graphExecutor.GetColorView(frameGraph.SceneHdr))!,
                     _graphExecutor.GetDepthView(prepass)!,
@@ -296,8 +316,12 @@ public partial class VeldridRenderer : IRenderer
 
         frameGraph = FrameGraph.Build(new FrameGraphOptions
         {
-            Width = (int)windowWidth,
-            Height = (int)windowHeight,
+            Width = renderWidth,
+            Height = renderHeight,
+            // The composite is the swapchain, at the interface's size: one upscale here, and the UI pass after it
+            // draws at the resolution the player is looking at.
+            OutputWidth = (int)windowWidth,
+            OutputHeight = (int)windowHeight,
             HasScene = true,
             RuntimeMode = false,
             MsaaSamples = 4,
@@ -353,6 +377,39 @@ public partial class VeldridRenderer : IRenderer
         }
         cl.End();
         _graphicsDevice.SubmitCommands(cl);
+    }
+
+    /// <summary>
+    /// The blur's second target: the manager's own at full scale, otherwise a scratch built at the scene's half size
+    /// and rebuilt when that size changes. Format and sample count match the manager's so the blur pipeline — built
+    /// for its attachments — binds unchanged.
+    /// </summary>
+    private (Framebuffer Framebuffer, TextureView View) BloomBlurScratch(int width, int height)
+    {
+        if (width == (int)_graphicsManager.BloomTempColorTarget.Width
+            && height == (int)_graphicsManager.BloomTempColorTarget.Height)
+        {
+            return (_graphicsManager.BloomTempFramebuffer, _graphicsManager.BloomTempColorView);
+        }
+
+        if (_bloomScratchFramebuffer is not null && width == _bloomScratchWidth && height == _bloomScratchHeight)
+        {
+            return (_bloomScratchFramebuffer, _bloomScratchView!);
+        }
+
+        _bloomScratchView?.Dispose();
+        _bloomScratchFramebuffer?.Dispose();
+        _bloomScratchTexture?.Dispose();
+
+        _bloomScratchTexture = _graphicsDevice.ResourceFactory.CreateTexture(TextureDescription.Texture2D(
+            (uint)width, (uint)height, 1, 1, PixelFormat.R16_G16_B16_A16_Float,
+            TextureUsage.RenderTarget | TextureUsage.Sampled));
+        _bloomScratchView = _graphicsDevice.ResourceFactory.CreateTextureView(_bloomScratchTexture);
+        _bloomScratchFramebuffer = _graphicsDevice.ResourceFactory.CreateFramebuffer(
+            new FramebufferDescription(null, _bloomScratchTexture));
+        _bloomScratchWidth = width;
+        _bloomScratchHeight = height;
+        return (_bloomScratchFramebuffer, _bloomScratchView);
     }
 
     /// <summary>Renders one target-bound extra camera into its <see cref="RenderTexture"/> (§4.6): no graph,
@@ -526,6 +583,9 @@ public partial class VeldridRenderer : IRenderer
 
         _extraRenderTextures.Clear();
         _extraResolveRendererRgba8?.Dispose();
+        _bloomScratchView?.Dispose();
+        _bloomScratchFramebuffer?.Dispose();
+        _bloomScratchTexture?.Dispose();
         _shadowRenderer.Dispose();
         _sceneRenderer.Dispose();
         _skyboxRenderer.Dispose();
