@@ -106,6 +106,11 @@ public sealed class ProjectTemplateTests : IDisposable
         avatar.Should().NotBeNull();
         avatar.ModelPath.Should().Be("Assets/ual-armed.glb");
 
+        // The scene sizes its own lobby: solo is ten bots offline, and the playlist is the mode line the HUD shows.
+        LootopiaIslandBuilder builder = player.GetComponent<LootopiaIslandBuilder>()!;
+        builder.Playlist.Should().Be(LootopiaPlaylist.Solo);
+        builder.Bots.Should().Be(LootopiaPlaylists.BotCount(LootopiaPlaylist.Solo));
+
         ProjectWorkspace.Validate(projectPath).Should().Be(projectPath);
     }
 

@@ -69,15 +69,39 @@ that file's crossfade lengths). The clips bake the rifle hold, so nothing poses 
 frame; the engine's aim.ts rig remains for un-armed clips and is off by default
 (`LootopiaRiggedAvatar.AimRig`, docs/rigging.md §5). Controls:
 WASD + mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R reload,
-1/2/3 weapons, E pickup, M map. Offline it still works against the builder's three practice
-dummies. The island top is flat; the player figure is the imported character, the dummies remain capsule primitives,
+1/2/3 weapons, E pickup, M map. Offline the island is populated with bots (below) and still has the builder's three
+practice dummies. The island top is flat; the player figure is the imported character, the dummies remain capsule
+primitives,
 and in an online match the other players' avatars wear the same character (`LootopiaRemoteActor` animates them from
 the snapshot's flags and the movement measured between the positions they are drawn at). See the template README for
 scope notes.
 
+## The playlist and the bots
+
+A match is a **playlist**: `LootopiaPlaylist` with `Solo`, `Duos` and `Squads`, which is Lootopia's own picker. The
+name promises teams and the game does not deliver them — in the browser build a playlist sizes the lobby and labels
+the mode, and online it *is* the room (people who picked the same playlist share a match). There is no friendly fire
+and no team scoring to copy, so none is invented here: `LootopiaPlaylists` carries the label (`"DUOS · ZERO BUILD"`,
+on the HUD) and the lobby size (10/12/15).
+
+Offline that size is the bot count. `LootopiaIslandBuilder` drops that many `LootopiaBotController`s on the island —
+each one an `AIController` running the ported `updateBots` behaviour tree: sight from an `AIPerception`, legs from a
+`NavMeshAgent`, aim inside 31 m, approach between 7–43 m at 3.1 m/s with a sine strafe, fire every 1.4–3.3 s when
+cover allows at Lootopia's accuracy curve, and 8–15 shield-first damage. Each bot also carries a
+`LootopiaTargetDummy` with `HideWhenDowned`, which is what makes it shootable by the same offline hit test the
+practice dummies use and what takes it out of the world when it is eliminated.
+
+The builder bakes the bots' **navigation mesh** at start, over the island disc only: the mountains are steeper than
+the agent's slope limit, the ocean is a 500 m plane that would bake as the largest walkable surface in the game, and
+the trees are scenery the movement rules let a player walk through — a navmesh that agreed with the colliders instead
+of the rules would have bots routing around cover their target ignores. When the island gains real cover, the bake
+gains it too. It is off by default (`Bots: 0`) because a test that builds an island wants the island; the template's
+scene sets solo's ten.
+
 ## Deliberate scope
 
-- **Bots/AI are not included.** Lootopia's offline bots need pathing/aim AI this layer does
-  not invent; offline play takes caller-supplied `LootopiaTarget`s instead.
+- **Bots are capsules.** They are Lootopia's bots by behaviour and by number, but they wear the fallback body: ten
+  rigged avatars would be ten imports of the character model at start (`LootopiaRiggedAvatar`'s remarks say why each
+  avatar imports its own), and the bots' job is to be shot at rather than to be looked at.
 - **Weapon viewmodels are future work on the rig** — `Reloaded`/`Fired` are the hooks where
   the kick/dip animation belongs; effects here cover flashes and tracers only.

@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Navigation;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Utils;
@@ -33,6 +34,19 @@ public class LootopiaIslandBuilder : Script
 
     /// <summary>The project's grass shader. Without the file there is no meadow.</summary>
     public string GrassShader { get; set; } = "Shaders/grass.glsl";
+
+    /// <summary>Which lobby this match is — its mode line, and how many bots fill it (docs/lootopia-gameplay.md).</summary>
+    public LootopiaPlaylist Playlist { get; set; } = LootopiaPlaylist.Solo;
+
+    /// <summary>
+    /// How many bots to drop on the island, or 0 for none.
+    /// </summary>
+    /// <remarks>
+    /// The template's scene sets <c>LootopiaPlaylists.BotCount</c> (ten in solo), which is what the browser build does.
+    /// It is a separate number from <see cref="Playlist"/> because a test that builds an island wants the island: bots
+    /// bake a navmesh and run behaviour trees, and neither is something a lighting or HUD test should pay for.
+    /// </remarks>
+    public int Bots { get; set; }
 
     private bool _built;
     private Material? _grass;
@@ -224,6 +238,8 @@ public class LootopiaIslandBuilder : Script
             });
         }
 
+        BuildBots(scene, match, island);
+
         // The scene noted its lights and fog before these existed, so it has to look again.
         scene?.FindMainComponents();
 
@@ -342,6 +358,98 @@ public class LootopiaIslandBuilder : Script
         }
     }
 
+    /// <summary>
+    /// Drops <see cref="Bots"/> bots on the island and bakes the navigation mesh they walk on.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// This is the browser build's offline match: ten opponents in solo, twelve in duos, fifteen in squads
+    /// (<see cref="LootopiaPlaylists"/>), each one an <see cref="AIController"/> running <see cref="LootopiaBotController"/>'s
+    /// behaviour tree, hunting the player, shooting with Lootopia's accuracy curve, and killable because each carries a
+    /// <see cref="LootopiaTargetDummy"/> — the same thing the practice dummies carry, which is what makes them targets
+    /// the offline match already knows how to shoot.
+    /// </para>
+    /// <para>
+    /// The bake covers the island disc only. The mountains are steeper than the agent's slope limit, the ocean is a
+    /// 500 m plane that would bake as the largest walkable surface in the game, and the trees are scenery the movement
+    /// rules let a player walk through anyway — a navmesh that agreed with the colliders rather than the rules would
+    /// have bots routing around obstacles their target ignores. When the island gains real cover, the bake gains it too.
+    /// </para>
+    /// <para>
+    /// A failure here leaves an island without bots rather than an island without a game: the bake is skipped and
+    /// logged, and everything else in the match is unaffected.
+    /// </para>
+    /// </remarks>
+    private void BuildBots(Scene? scene, LootopiaMatch? match, GameObject island)
+    {
+        if (Bots <= 0 || scene is null || match is null || GameObject is null)
+        {
+            // A dedicated server has no local player for a bot to hunt, and its matches are other people's.
+            return;
+        }
+
+        GameObject? ground = island.Transform.Children
+            .Select(child => child.GameObject)
+            .FirstOrDefault(child => child is { Name: "Ground" });
+
+        if (ground is null)
+        {
+            return;
+        }
+
+        try
+        {
+            NavMeshSurface surface = Root(scene, "Navigation").AddComponent(new NavMeshSurface
+            {
+                CellSize = 0.5f,
+                AgentRadius = 0.4f,
+            });
+            surface.BuildNavMesh([ground]);
+            Log($"Baked navigation for the island disc ({Bots} bots).");
+        }
+        catch (Exception exception)
+        {
+            Log($"Navigation bake skipped, so the island has no bots: {exception.Message}");
+            return;
+        }
+
+        for (int index = 0; index < Bots; index++)
+        {
+            Vector3 spot = LootopiaSpawns.At(index + 1);
+            GameObject bot = Root(scene, $"BOT {index + 1}");
+            bot.Transform.Position = spot;
+
+            GameObject body = Child("Body", bot);
+            body.Transform.Position = new Vector3(0f, 0.85f, 0f);
+            body.AddComponent(new MeshRenderer
+            {
+                Mesh = Mesh.CreateCapsule(0.4f, 0.9f),
+                MeshName = string.Empty,
+                Material = Solid(new Vector3(0.78f, 0.32f, 0.22f)),
+            });
+
+            bot.AddComponent(new NavMeshAgent { Speed = 3.1f, StoppingDistance = 0.5f });
+            bot.AddComponent(new AIController());
+            bot.AddComponent(new AIPerception { PerceptionInterval = 0f });
+            bot.AddComponent(new LootopiaBotController
+            {
+                PlayerTarget = GameObject,
+                Match = match,
+
+                // A seed per bot: the same island, the same spawn order and the same dice every run, which is what
+                // makes an offline match reproducible rather than merely repeatable.
+                RandomSeed = index + 1,
+            });
+            bot.AddComponent(new LootopiaTargetDummy
+            {
+                TargetId = $"bot-{index + 1}",
+                TargetName = $"BOT {index + 1}",
+                Health = 100f,
+                HideWhenDowned = true,
+            });
+        }
+    }
+
     private void BuildMeadow()
     {
         using (Stream? shader = ProjectFiles.Open(GrassShader))
@@ -372,6 +480,17 @@ public class LootopiaIslandBuilder : Script
         {
             Color = new Vector3(0.8f, 0.1f, 0.1f),
             Alpha = 0f,
+            RaycastTarget = false,
+        });
+
+        // The mode line, top centre: "SOLO · ZERO BUILD" and its like (matchFlow.ts sets the same string).
+        GameObject modeText = Ui(hud, "ModeText", new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
+            new Vector2(0.5f, 0f), new Vector2(0f, -4f), new Vector2(360f, 18f));
+        modeText.AddComponent(new Text
+        {
+            Content = LootopiaPlaylists.Label(Playlist),
+            FontSize = 13f,
+            Color = new Vector3(0.62f, 0.72f, 0.8f),
             RaycastTarget = false,
         });
 
