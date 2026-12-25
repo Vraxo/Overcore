@@ -36,6 +36,12 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
     private int _frameStamp;
     private bool _disposed;
 
+    /// <summary>
+    /// The GPU pass timer, when the driver has one: each pass is bracketed around its handler, so the breakdown comes
+    /// out named the way the graph describes the frame. Null means unmeasured, and costs one null check per pass.
+    /// </summary>
+    internal OpenGLGpuTimer? Timings { get; set; }
+
     /// <summary>Registers the body for passes carrying a <typeparamref name="T"/> payload.</summary>
     public void Register<T>(Action<CompiledPass, FrameContext> handler) where T : class
     {
@@ -55,28 +61,40 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         // allocate nothing here.
         _graph = graph;
         _frameStamp++;
+        // The report follows the frame: a pass this graph no longer has stops being named, and its queries go with it.
+        Timings?.RetainPasses([.. graph.Passes.Select(pass => pass.Name)]);
     }
 
     public void ExecutePass(CompiledPass pass, FrameContext frame)
     {
-        // A registered handler always wins — including for resolve, while the post-processor still owns the
-        // MSAA/resolved pair the generic blit below would otherwise read. The generic path serves handlers
-        // that draw into the pooled targets directly.
-        if (_handlers.TryGetValue(pass.Data.GetType(), out Action<CompiledPass, FrameContext>? handler))
+        // Each pass is one GPU timing region, closed even when its handler throws: a query left open would make every
+        // later BeginQuery in the frame an error.
+        Timings?.BeginRegion(pass.Name);
+        try
         {
-            handler(pass, frame);
-            return;
-        }
+            // A registered handler always wins — including for resolve, while the post-processor still owns the
+            // MSAA/resolved pair the generic blit below would otherwise read. The generic path serves handlers
+            // that draw into the pooled targets directly.
+            if (_handlers.TryGetValue(pass.Data.GetType(), out Action<CompiledPass, FrameContext>? handler))
+            {
+                handler(pass, frame);
+                return;
+            }
 
-        if (pass.Data is ResolvePassData)
+            if (pass.Data is ResolvePassData)
+            {
+                Resolve(pass);
+                return;
+            }
+
+            throw new InvalidOperationException(
+                $"OpenGL executor has no handler for pass '{pass.Name}' ({pass.Data.GetType().Name}); " +
+                "register one with Register<T>.");
+        }
+        finally
         {
-            Resolve(pass);
-            return;
+            Timings?.EndRegion();
         }
-
-        throw new InvalidOperationException(
-            $"OpenGL executor has no handler for pass '{pass.Name}' ({pass.Data.GetType().Name}); " +
-            "register one with Register<T>.");
     }
 
     public void EndFrame(CompiledGraph graph, FrameContext frame)

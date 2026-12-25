@@ -8,7 +8,8 @@ backend, and exposed in a template by two keys.
 > rasteriser state for wireframe, and by the Veldrid scene stage through one uniform in its lighting block plus a
 > wireframe twin of each colour-pass pipeline;
 > `FrameCounters` are counted where the draws happen and published when the colour pass finishes, on either backend;
-> `GL_TIME_ELAPSED` queries publish the GPU's own frame time on OpenGL (§3b). The Lootopia template binds **F2**
+> `GL_TIME_ELAPSED` queries publish the GPU's own time per pass on OpenGL, and the frame total as their sum (§3b). The
+> Lootopia template binds **F2**
 > (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is not.
 
 ## 1. Why this is a feature and not a debug leftover
@@ -84,21 +85,31 @@ rather than a half-counted one.
 - **Nothing is a timing.** These are counts, and count-based work is cheap enough to leave on: four increments per
   draw.
 
-## 3b. The GPU's own frame time
+## 3b. The GPU's own time, per pass
 
-`RenderDiagnostics.GpuFrameMs` / `GpuAverageMs` come from `GL_TIME_ELAPSED` timestamp queries in
-`OpenGLGpuTimer`, bracketing everything the driver submits — the graph and the interface. The readout prints
-`gpu 8.4 ms` beside the wall-clock number, or `gpu —` when the backend has none.
+`RenderDiagnostics.GpuPasses` comes from `GL_TIME_ELAPSED` timestamp queries in `OpenGLGpuTimer`, bracketing **each
+pass** rather than the frame. The graph's executor opens a region around every `ExecutePass`, and the interface is a
+region too — it submits draw work, and leaving it unnamed would put its cost inside whichever pass ran last. The
+readout prints `gpu 8.4 ms` beside the wall-clock number, or `gpu —` when the backend has none; the F2 benchmark adds
+the breakdown, most expensive first: `gpu 8.40 ms (scene 5.10 · shadow 1.40 · ui 0.80 · composite 0.30)`.
 
-Three things make it trustworthy rather than merely present:
+`GpuFrameMs` / `GpuAverageMs` are then the **sums** of the passes, and that is a constraint rather than a choice:
+OpenGL refuses to begin a `GL_TIME_ELAPSED` query while another is active, so a frame bracket and a pass bracket
+cannot coexist. The sum is the better number anyway — a gap between it and the wall clock is GPU work submitted
+outside every pass, which is itself the finding.
 
-- **It does not block.** Three queries rotate; each frame polls the finished ones with `GL_QUERY_RESULT_AVAILABLE`
-  before reading. Reading a query the GPU has not finished stalls the CPU until it does — the measurement would
-  change the thing it measures.
-- **It is a window, not a frame.** `GpuFrameTimer` averages the last 32 samples (about half a second at 60 fps), so a
-  single query landing between two frames of unequal cost is not a regression. A zero, negative or non-finite reading
-  is ignored: a query that reported before it started is not a frame.
-- **It says when it cannot measure.** A context without timestamp support logs once and leaves both properties null;
+Four things make it trustworthy rather than merely present:
+
+- **It does not block.** Three queries rotate *per pass*; each frame polls the finished ones with
+  `GL_QUERY_RESULT_AVAILABLE` before reading. Reading a query the GPU has not finished stalls the CPU until it does —
+  the measurement would change the thing it measures. A result that lands two frames late is still that pass's sample.
+- **It is a window, not a frame.** `GpuPassTimings` holds the last 32 samples per pass (about half a second at 60
+  fps), so a single query landing between two frames of unequal cost is not a regression. A negative, non-finite or
+  nameless reading is dropped rather than averaged: a driver reporting nonsense must not move a quoted number.
+- **The report follows the frame, not its history.** A frame whose graph no longer has a bloom pass stops naming one,
+  and the executor's `RetainPasses` deletes the queries that went with it — on the first frame only, since a repeated
+  graph is compared and left alone.
+- **It says when it cannot measure.** A context without timestamp support logs once and leaves every property null;
   the readout shows `gpu —`. Reporting zero would read as a free frame.
 
 The comparison it enables is the point: a wall-clock average that matches the GPU's is a frame the GPU drew, and one
@@ -150,9 +161,10 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
 - **Neither backend's output is compared.** All nine channels answer on both backends now — channel 9 on Veldrid
   through its pipeline twins — but neither implementation is checked by a test that draws: the source pins say the
   branch exists, not that it shows the right input, and a wireframe pipeline cannot be built without a device.
-- **GPU timing is OpenGL's only, and whole-frame.** Veldrid has no timestamp queries, so its readout shows `gpu —`;
-  and the query brackets the frame rather than each pass, so it says the GPU was slow without yet saying which pass
-  was. Per-pass timings want a ring per pass and a driver to validate against.
+- **GPU timing is OpenGL's only.** Veldrid exposes no timestamp queries at all, so its readout shows `gpu —` and no
+  breakdown; the bookkeeping (`GpuPassTimings`) and the formatting are backend-neutral, so a backend that grows
+  queries would only have to publish into them. The numbers themselves are also driver-reported and unvalidated: no
+  test in this repository runs a GL context, so the ring and the averaging are tested and the queries are not.
 - **No capture/compare tooling.** The three.js build also keeps reference captures in `docs/graphics/` for a visual
   diff. This is the measurement half of that loop, not the diff half.
 - **The channels are per-material-invariant.** There is no per-object debug tint (e.g. "show me which objects are

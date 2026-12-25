@@ -114,6 +114,8 @@ public static class RenderDiagnostics
     /// <summary>
     /// The last GPU frame time a backend reported, in milliseconds, or null when the backend has no timestamp
     /// support. This is the number that separates a frame the GPU drew slowly from one the CPU was late submitting.
+    /// With per-pass timings it is the sum of the passes' newest samples: one query per pass cannot be nested inside
+    /// another, so the total is what the frame's passes accounted for.
     /// </summary>
     public static double? GpuFrameMs { get; internal set; }
 
@@ -125,6 +127,45 @@ public static class RenderDiagnostics
 
     /// <summary>Whether the frame's GPU time is measured at all, as opposed to read off the wall clock.</summary>
     public static bool HasGpuTiming => GpuFrameMs is not null;
+
+    /// <summary>
+    /// The last per-pass GPU times, in the order the frame ran them, or empty when the backend has no timestamps. A
+    /// frame total says the GPU was slow; this says which pass was, without bisecting by turning effects off.
+    /// </summary>
+    public static IReadOnlyList<GpuPassSample> GpuPasses { get; internal set; } = [];
+
+    /// <summary>Whether any pass has a GPU time, as opposed to only the frame total.</summary>
+    public static bool HasPassTimings => GpuPasses.Count > 0;
+
+    /// <summary>
+    /// The current breakdown as one line — <c>scene 3.40 · shadow 1.10</c> — most expensive first and capped at
+    /// <paramref name="maxPasses"/>, or empty when nothing was measured. The ordering rule lives here so the benchmark
+    /// and any future HUD cannot disagree about what the expensive pass was.
+    /// </summary>
+    public static string DescribeGpuPasses(int maxPasses = 5) => DescribeGpuPasses(GpuPasses, maxPasses);
+
+    /// <summary>The same breakdown for a list a caller holds; see <see cref="DescribeGpuPasses(int)"/>.</summary>
+    public static string DescribeGpuPasses(IReadOnlyList<GpuPassSample> passes, int maxPasses = 5)
+    {
+        ArgumentNullException.ThrowIfNull(passes);
+        if (passes.Count == 0 || maxPasses <= 0)
+        {
+            return string.Empty;
+        }
+
+        List<GpuPassSample> ordered = [.. passes];
+        ordered.Sort((first, second) => second.AverageMs.CompareTo(first.AverageMs));
+
+        int count = Math.Min(maxPasses, ordered.Count);
+        string[] parts = new string[count];
+        for (int i = 0; i < count; i++)
+        {
+            parts[i] = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $"{ordered[i].Pass} {ordered[i].AverageMs:0.00}");
+        }
+
+        return string.Join(" · ", parts);
+    }
 
     /// <summary>Whether a view other than <see cref="DebugView.Off"/> is active — the flag a HUD reads.</summary>
     public static bool IsViewActive => View != DebugView.Off;
