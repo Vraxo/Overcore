@@ -196,6 +196,14 @@ public class LootopiaDiagnostics : Script
             ? FormattableString.Invariant($"{gpuMs:0.00} ms gpu")
             : "gpu n/a";
 
+        // Which pass the GPU time went to, most expensive first: a total says the GPU was slow, this says what to turn
+        // down. Empty on a backend with no timestamps, which is why the parenthetical is conditional.
+        string breakdown = RenderDiagnostics.DescribeGpuPasses(4);
+        if (breakdown.Length > 0)
+        {
+            gpu = FormattableString.Invariant($"{gpu} ({breakdown})");
+        }
+
         return string.Format(CultureInfo.InvariantCulture,
             "Benchmark: {0} frames over {1:0.0} s — {2:0.0} fps avg, {3:0.00} ms avg / {4:0.00} min / {5:0.00} p99 / "
             + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10}) — {11}",

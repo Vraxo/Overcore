@@ -32,6 +32,22 @@ public class RenderDiagnosticsTests
     }
 
     [Fact]
+    public void GpuPasses_DescribeMostExpensiveFirstAndNothingWhenUnmeasured()
+    {
+        RenderDiagnostics.DescribeGpuPasses([]).Should().BeEmpty("a backend without timestamps has no breakdown");
+
+        GpuPassSample[] passes =
+        [
+            new("shadow", 1.10, 1.20),
+            new("scene", 3.40, 3.60),
+            new("composite", 0.20, 0.20),
+        ];
+
+        RenderDiagnostics.DescribeGpuPasses(passes, maxPasses: 2).Should().Be("scene 3.40 · shadow 1.10");
+        RenderDiagnostics.DescribeGpuPasses(passes, maxPasses: 0).Should().BeEmpty();
+    }
+
+    [Fact]
     public void DebugView_CycleVisitsEveryViewOnceAndReturnsToOff()
     {
         DebugView original = RenderDiagnostics.View;

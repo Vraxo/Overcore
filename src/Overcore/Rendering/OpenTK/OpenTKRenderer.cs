@@ -56,6 +56,8 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _skyboxRenderer = new OpenGLSkyboxRenderer();
         _postProcessor = new OpenGLPostProcessor();
         _gpuTimer = new OpenGLGpuTimer();
+        // The graph's executor is where a frame's passes are known by name, so that is where they are timed.
+        _graphExecutor.Timings = _gpuTimer;
         _debugRenderer = new OpenGLDebugRenderer();
         _gizmoRenderer = new OpenGLGizmoRenderer(_debugRenderer);
         _gridRenderer = new OpenGLGridRenderer();
@@ -372,16 +374,20 @@ public class OpenTKRenderer : IRenderer, IDisposable
             RenderExtraCamera(extraCamera, targetTexture, sceneObjects, allLights, skybox, fog);
         }
 
-        // The GPU's own view of the frame, bracketed around everything this renderer submits: the graph and the
-        // interface. The result is read a frame or two later, without blocking (docs/render-diagnostics.md).
-        _gpuTimer.Begin();
+        // The GPU's own view of the frame, bracketed per pass: the graph's passes and the interface, each in its own
+        // query. The results are read a frame or two later, without blocking (docs/render-diagnostics.md).
+        _gpuTimer.BeginFrame();
         frameGraph.Graph.Execute(_graphExecutor, context);
         Graphics.ClearPending();
 
         // Runtime already blitted either the scene or the cleared UI canvas to the window; editor mode clears the
         // native window behind its ImGui panels while the game view remains in the off-screen texture.
+        // The interface is a pass too: it submits draw work, and leaving it inside the frame without a name of its own
+        // would put its cost inside whichever pass happened to be last.
+        _gpuTimer.BeginRegion("UI");
         RenderUIPass((int)windowWidth, (int)windowHeight, clearScreen: !isRuntimeMode);
-        _gpuTimer.End();
+        _gpuTimer.EndRegion();
+        _gpuTimer.EndFrame();
         _viewportConfiguredThisFrame = false;
     }
 
