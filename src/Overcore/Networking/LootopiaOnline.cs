@@ -55,6 +55,12 @@ public class LootopiaOnline : Script, IClientOnly
     /// </summary>
     public LootopiaPlaylist Playlist { get; set; } = LootopiaPlaylist.Solo;
 
+    /// <summary>
+    /// The server's id for this player, or 0 before it has let us in. Ids start at one, which is what makes 0 a
+    /// safe "not known yet" for <see cref="LootopiaTeams"/>.
+    /// </summary>
+    public int SelfId => _client?.PlayerId ?? 0;
+
     /// <summary>The avatars by player id.</summary>
     public IReadOnlyDictionary<int, GameObject> Others =>
         _others.ToDictionary(other => other.Key, other => other.Value.Avatar);

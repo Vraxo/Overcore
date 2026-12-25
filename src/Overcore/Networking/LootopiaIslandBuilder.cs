@@ -281,6 +281,8 @@ public class LootopiaIslandBuilder : Script
         });
 
         LootopiaMatch match = GameObject.AddComponent(new LootopiaMatch());
+        // Offline nobody is on the player's side; online the server plays the sides, and the round result is read here.
+        match.Playlist = Playlist;
         LootopiaEffects effects = GameObject.AddComponent(new LootopiaEffects());
         effects.Match = match;
 

@@ -173,8 +173,10 @@ started without `--playlist` (or with `--playlist solo`).
 
 ## Limits
 
-- **Teams are invisible.** The server plays them — no friendly fire, won by a side — but the HUD does not colour a
-  team-mate, and the feed names players rather than their side.
+- **Teams are only slightly visible.** The server plays them — no friendly fire, won by a side — and the client has
+  what it needs to draw them (`LootopiaOnline.Playlist` and `SelfId`, the same arithmetic in `LootopiaTeams`), so the
+  minimap colours a team-mate cyan and the feed and the round result name your side. Avatars are not tinted, since a
+  remote avatar shares the template's materials, and there is no team score or spectator choice of a team-mate.
 - **No choice of whom to watch** after elimination, and the minimap still marks where you fell as yourself.
 - **The feed shows one line at a time** and only the latest elimination, so in a crowd most are never read. Players
   have numbers, not names, and there is no count of who is left between eliminations. Online there are no messages

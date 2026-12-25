@@ -179,6 +179,52 @@ public sealed class TeamTests : IDisposable
         Pawn(1).Round.Winner.Should().Be(1);
     }
 
+    [Fact]
+    public void ASideWinsTogetherInTheFeed()
+    {
+        List<string> feed = FeedFor(LootopiaPlaylist.Duos, out LootopiaMatch mate);
+        mate.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 2);
+        mate.ShowRound(new LootopiaRound(LootopiaPhase.Over, 8f, 2, 1, 0, 0, 0), selfId: 2);
+        feed.Should().Contain("VICTORY ROYALE", "player 1 is player 2's team-mate, so their win is yours");
+
+        List<string> enemy = FeedFor(LootopiaPlaylist.Duos, out LootopiaMatch other);
+        other.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 2);
+        other.ShowRound(new LootopiaRound(LootopiaPhase.Over, 8f, 1, 3, 0, 0, 0), selfId: 2);
+        enemy.Should().Contain("PLAYER 3 WINS", "player 3 is on the other side");
+
+        List<string> nobody = FeedFor(LootopiaPlaylist.Solo, out LootopiaMatch solo);
+        solo.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 2);
+        solo.ShowRound(new LootopiaRound(LootopiaPhase.Over, 8f, 0, 0, 0, 0, 0), selfId: 2);
+        nobody.Should().Contain("NOBODY SURVIVED", "winner 0 is nobody, not the first team");
+    }
+
+    [Fact]
+    public void ATeamMatesEliminationSaysSo()
+    {
+        List<string> feed = FeedFor(LootopiaPlaylist.Duos, out LootopiaMatch duo);
+        duo.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 1);
+        duo.ShowRound(new LootopiaRound(LootopiaPhase.Running, 2f, 3, 0, 1, 3, 2), selfId: 1);
+
+        feed.Should().Contain("PLAYER 3 ELIMINATED TEAM-MATE 2 · 3 LEFT");
+
+        List<string> freeForAll = FeedFor(LootopiaPlaylist.Solo, out LootopiaMatch solo);
+        solo.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 1);
+        solo.ShowRound(new LootopiaRound(LootopiaPhase.Running, 2f, 3, 0, 1, 3, 2), selfId: 1);
+
+        freeForAll.Should().Contain("PLAYER 3 ELIMINATED PLAYER 2 · 3 LEFT", "in solo player 2 is a stranger");
+    }
+
+    private static List<string> FeedFor(LootopiaPlaylist playlist, out LootopiaMatch match)
+    {
+        List<string> feed = [];
+        match = new GameObject("Player").AddComponent(new LootopiaMatch());
+        match.Playlist = playlist;
+        match.Messaged += (_, text) => feed.Add(text);
+        match.ServerOwned = true;
+
+        return feed;
+    }
+
     public void Dispose()
     {
         foreach (ServerSimulation simulation in _simulations)
