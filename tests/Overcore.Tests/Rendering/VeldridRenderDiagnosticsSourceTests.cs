@@ -31,7 +31,8 @@ public class VeldridRenderDiagnosticsSourceTests
         source.Should().Contain("data[7] = new Vector4((float)RenderDiagnostics.View, 0f, 0f, 0f);");
         source.Should().Contain("new Vector4[8]");
 
-        // Channels 1-8 answer; 9 is the wireframe view, which this backend leaves to the shading path.
+        // Channels 1-8 answer in the fragment stage; 9 is the wireframe view, which is a fill mode rather than a
+        // branch, so the shading path is left alone for it (see the pipeline test below).
         source.Should().Contain("vec3 debugColor = base.rgb;");
         foreach (int channel in new[] { 2, 3, 4, 5, 6, 7, 8 })
         {
@@ -45,6 +46,35 @@ public class VeldridRenderDiagnosticsSourceTests
         debugBlock.Should().BeGreaterThan(-1);
         lightmapReturn.Should().BeGreaterThan(-1);
         debugBlock.Should().BeLessThan(lightmapReturn);
+    }
+
+    [Fact]
+    public void VeldridWireframeIsAPipelineTwinOfEveryColourState()
+    {
+        string root = RepositoryRoot();
+        string pipelines = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "SceneRendererPipelines.cs"));
+        string pass = File.ReadAllText(Path.Combine(root, "src", "Overcore", "Rendering", "SceneRendererRenderPass.cs"));
+
+        // A Veldrid pipeline bakes its fill mode, so the channel cannot be the one polygon-mode switch OpenGL spends:
+        // it is ten twins — opaque, transparent and skinned in both cull modes, plus the instanced pair. A twin that
+        // went missing would be a draw that silently stayed solid.
+        (pipelines.Split("PolygonFillMode.Wireframe").Length - 1).Should().Be(10);
+
+        // Cooked on first use and only where the device can fill lines at all: ten pipelines at a device call each is
+        // a cost a session that never opens the view should not pay, and a device that cannot fill lines needs a
+        // warning rather than a channel that draws nothing.
+        pipelines.Should().Contain("Features.FillModeWireframe");
+        pipelines.Should().Contain("void EnsureWireframe()");
+
+        // Every colour-pass draw asks for the pipeline of its channel, and the twins are built before the first of
+        // them — SetPipeline before EnsureWireframe would draw one solid frame on each switch into the view.
+        int ensure = pass.IndexOf("EnsureWireframe();", StringComparison.Ordinal);
+        int firstSetPipeline = pass.IndexOf("commandList.SetPipeline(", StringComparison.Ordinal);
+        ensure.Should().BeGreaterThan(-1);
+        ensure.Should().BeLessThan(firstSetPipeline);
+        pass.Should().Contain("_renderer.MaterialPipeline(");
+        pass.Should().Contain("_renderer.InstancedPipeline(");
+        pass.Should().NotContain("_renderer._instancedPipeline");
     }
 
     [Fact]

@@ -94,9 +94,10 @@ public readonly record struct FrameCounters(int DrawCalls, long Triangles, long 
 /// reads agreeing.
 /// </para>
 /// <para>
-/// **Two gaps are still numbered here rather than claimed.** Veldrid draws every channel except
-/// <see cref="DebugView.Wireframe"/>, which its rasteriser state does not switch; and it has no GPU timestamps, so the
-/// GPU timings stay null on that backend.
+/// **One gap is still numbered here rather than claimed.** Veldrid has no timestamp queries in its API, so the GPU
+/// timings stay null on that backend and the readout says so instead of reporting zero. <see cref="DebugView.Wireframe"/>
+/// is drawn by both: OpenGL with a polygon mode, Veldrid with a wireframe twin of every colour-pass pipeline, because a
+/// Veldrid pipeline bakes its fill mode (see <c>SceneRendererPipelines.EnsureWireframe</c>).
 /// </para>
 /// </remarks>
 public static class RenderDiagnostics
