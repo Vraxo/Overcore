@@ -13,6 +13,7 @@ the offline match. On a server, `OvercoreServer` judges combat instead; see [Net
 | `LootopiaStormWall` | The translucent cyan boundary torus, rebuilt when the radius moves &gt; 0.45 m (Lootopia's threshold), hovering at 0.35 m. Defaults to the lobby ring (58 m). |
 | `Pickup` | The bobbing/spinning glowing drop (amber ammo, blue shield): faceted core, flat ring, point light. |
 | `LootopiaHud` | Bars, ammo readout, feed line, hitmarker, damage flash, pickup prompt and storm warning, bound from `LootopiaMatch` to authored child UI graphics found by name. |
+| `LootopiaMenu` | The Esc menu: a real pause (`Time.TimeScale` to zero, the look controller off), resume / settings / report rows, and a settings page turning look sensitivity and sound volume. |
 
 ## Wiring a player
 
@@ -98,8 +99,42 @@ of the rules would have bots routing around cover their target ignores. When the
 gains it too. It is off by default (`Bots: 0`) because a test that builds an island wants the island; the template's
 scene sets solo's ten.
 
+## The Esc menu
+
+Esc opens a menu that stops the match: the panel is a shade, `LOOTOPIA` and `ISLAND MENU` over `GAME MENU`, three
+rows, and a footer line. Esc again resumes from either page, exactly as the browser build's handler does.
+
+**The pause is the engine's.** `Time.TimeScale` goes to zero — frames still run, every delta is zero, physics stops
+stepping — so the storm clock, the weapon cadence, the bots and the animation state all stop together without one
+line of pause code in any of them. The player controller is disabled on top of that, because the look reads
+`Input.MouseDelta` every frame without scaling by time and would otherwise turn the camera behind the panel. Closing
+restores the scale that was there before, not a hard 1, so a menu opened over a slow-motion effect gives the
+slow-motion back.
+
+The rows are Lootopia's: `RESUME MATCH`, `SETTINGS ›`, `REPORT PLAYER ›`. The report row is a stub and says so in the
+footer — `REPORTS ARE NOT CONNECTED IN THIS BUILD`, their wording — because reporting needs a lobby service that
+neither game has. There is no `LEAVE MATCH` row: theirs loads the lobby, and a one-scene desktop template has nowhere
+to go; quitting the window is the host's job, not a match's.
+
+The settings page holds the two controls the browser build has, and they apply as they are turned:
+
+| Control | Range | Step | Lands on |
+| :--- | :--- | :--- | :--- |
+| Look sensitivity | 0.5× – 2.0×, default 1.0× | 0.1 | `LootopiaPlayerController.MouseSensitivity`, as a multiplier of `DefaultMouseSensitivity` |
+| Sound effects | 0% – 100%, default 70% | 5% | `AudioListener.Volume` |
+
+The menu is driven by the keyboard — arrows select, left/right turn a setting, Enter activates — where theirs is
+driven by the mouse. That is a deliberate difference: this engine's cursor lock is a window property and its UI has no
+runtime hit-testing, so a pointer that is both free and aimed at a button is not something the template can promise;
+keys behave the same in the editor and in a build. Sensitivity is stored as a multiplier rather than as radians per
+pixel because that is what their slider shows (`1.0×`) and because an absolute would have to be re-based every time
+the default moved.
+
 ## Deliberate scope
 
+- **The menu has no `LEAVE MATCH`.** Theirs stops the game and shows the lobby; the template has one scene and no
+  lobby, so the row is left out rather than made to pretend. `LootopiaMenu.CanOpen` is where a result screen would
+  turn the menu off once the match is over.
 - **Bots are capsules.** They are Lootopia's bots by behaviour and by number, but they wear the fallback body: ten
   rigged avatars would be ten imports of the character model at start (`LootopiaRiggedAvatar`'s remarks say why each
   avatar imports its own), and the bots' job is to be shot at rather than to be looked at.

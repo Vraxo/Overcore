@@ -6,7 +6,9 @@ A playable hero-shooter island whose player is the armed UAL character the brows
 
 Open the project and press **Play**: WASD + mouse look move the character (the clips follow the player controller's
 velocity sector and speed), hold **Right Mouse** to aim, **Shift** sprints, **Space** jumps, **Ctrl** crouch-toggles,
-**C** slides, **E** loots, **1/2/3** switch weapons, **R** reloads, **M** opens the map.
+**C** slides, **E** loots, **1/2/3** switch weapons, **R** reloads, **M** toggles the minimap, and **Esc** opens the
+menu — which really pauses the match — with resume, settings (look sensitivity and sound volume) and a report row
+that says it is not connected. Arrows select and turn a setting, Enter activates, Esc resumes.
 
 The island is populated: a **solo** match drops ten bots on it (duos twelve, squads fifteen — `LootopiaPlaylist`),
 each one running the ported `updateBots` behaviour tree behind a navigation mesh the island bakes at start. They hunt
