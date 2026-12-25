@@ -50,6 +50,11 @@ internal sealed class SceneRendererRenderPass
         OcclusionGrid? occlusion = null)
     {
         ViewCuller visible = culler ?? ViewCuller.Everything;
+        // The colour pass's counts, reset with the pass and published when it finishes — the OpenGL backend's
+        // convention (counters are the colour pass only, never the shadow or prepass draws).
+        _drawCalls = 0;
+        _triangles = 0L;
+        _instances = 0L;
         commandList.SetPipeline(_renderer._pipeline);
         _renderer.Environment.EnsureShadowSet(shadowMap, localShadowMap);
         List<GameObject> sceneObjects = [.. scene];
@@ -130,6 +135,23 @@ internal sealed class SceneRendererRenderPass
         foreach (SceneRenderer.TransparentDraw draw in transparentDraws.OrderByDescending(draw => draw.ViewDepth))
             DrawMaterial(commandList, view, projection, draw.GameObject, draw.Submesh, draw.Material, draw.BackendData, resources, sampler,
                 transparent: true, environment: draw.Environment, skinned: draw.Skinned);
+
+        RenderDiagnostics.LastFrame = new FrameCounters(_drawCalls, _triangles, _instances);
+    }
+
+    // The frame's counts as they accrue (docs/render-diagnostics.md §3): calls, the triangles they submit with
+    // instances folded in, and the instances themselves.
+    private int _drawCalls;
+    private long _triangles;
+    private long _instances;
+
+    /// <summary>Counts one colour-pass draw. Instance counts fold into the triangle total, as the OpenGL counter does,
+    /// so forty instances of one mesh read as one call and forty times the triangles.</summary>
+    private void CountDraw(uint indexCount, uint instanceCount)
+    {
+        _drawCalls++;
+        _triangles += (long)(indexCount / 3u) * instanceCount;
+        _instances += instanceCount;
     }
 
     /// <summary>
@@ -296,6 +318,7 @@ internal sealed class SceneRendererRenderPass
             true, environment.Parameters, lightmapTextureName: string.Empty, lightmapRealtime: false);
         commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
         commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
+        CountDraw((uint)submesh.IndexCount, (uint)run.Instances.Count);
         commandList.DrawIndexed((uint)submesh.IndexCount, (uint)run.Instances.Count, (uint)submesh.IndexStart, 0, 0);
     }
 
@@ -333,6 +356,7 @@ internal sealed class SceneRendererRenderPass
             run.ReceiveShadows, environment.Parameters, lightmapTextureName: string.Empty, lightmapRealtime: false);
         commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
         commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
+        CountDraw((uint)run.Submesh.IndexCount, (uint)run.Instances.Count);
         commandList.DrawIndexed((uint)run.Submesh.IndexCount, (uint)run.Instances.Count, (uint)run.Submesh.IndexStart, 0, 0);
     }
 
@@ -418,6 +442,7 @@ internal sealed class SceneRendererRenderPass
             gameObject.GetComponent<MeshRenderer>()?.LightmapRealtime ?? false);
         commandList.SetGraphicsResourceSet(1, materialSlot.TextureSet);
         commandList.SetGraphicsResourceSet(2, materialSlot.PropertiesSet);
+        CountDraw((uint)submesh.IndexCount, 1u);
         commandList.DrawIndexed((uint)submesh.IndexCount, 1, (uint)submesh.IndexStart, 0, 0);
     }
 
@@ -540,7 +565,7 @@ internal sealed class SceneRendererRenderPass
 
     internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog, Vector4 tiledHeader)
     {
-        Vector4[] data = new Vector4[7];
+        Vector4[] data = new Vector4[8];
         data[0] = new Vector4(cameraPosition, 1f);
         Light[] activeLights = lights.Where(light => light.Enabled && light.GameObject is { ActiveInHierarchy: true }).ToArray();
         Light? directional = activeLights.FirstOrDefault(light => light.Type == LightType.Directional);
@@ -563,6 +588,10 @@ internal sealed class SceneRendererRenderPass
             data[5] = new Vector4(fog.Color, fog.Density);
             data[6] = new Vector4(fog.StartDistance, fog.EndDistance, (float)fog.Mode, 1f);
         }
+
+        // The debug channel rides the lighting buffer's last vec4 (x = the DebugView value): one compare per
+        // fragment in the shader, and a frame drawn in any channel shows the input it names instead of the lit colour.
+        data[7] = new Vector4((float)RenderDiagnostics.View, 0f, 0f, 0f);
 
         commandList.UpdateBuffer(_renderer._lightingBuffer, 0, data);
     }

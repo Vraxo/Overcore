@@ -96,8 +96,8 @@ measured while the resolution is moving is a number about the adaptation rather 
 - **No percentile.** The policy reads the mean of a second; a build with a good mean and a bad 99th percentile will
   sit at full resolution and stutter. That is deliberate — dropping resolution does not fix a stutter whose cost is
   in one frame — but it does mean the F2 benchmark is still how a hitch is found.
-- **Veldrid has no debug views or GPU timers.** This is not about the scale — the backend draws the lit frame in every
-  `DebugView` channel and reads its frame time off the wall clock. OpenGL's second increment (debug channels, §
-  render-diagnostics) has no Veldrid counterpart.
+- **Veldrid has no GPU timers, and no wireframe channel.** The scale itself is at parity, and the debug channels are
+  too except for wireframe; what that backend still reads off the wall clock is the frame time, so `gpu —` is what its
+  readout shows.
 - **Not persisted.** The scale is per-session state; a settings menu would have to write it to project configuration,
   which the renderer has no story for yet.

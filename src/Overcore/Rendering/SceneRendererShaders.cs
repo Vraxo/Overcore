@@ -56,6 +56,9 @@ internal static class SceneRendererShaders
                     vec4 TiledLightsHeader;
                     vec4 FogColorDensity;
                     vec4 FogParameters;
+                    // The debug channel, by value from Overcore.Rendering.DebugView (docs/render-diagnostics.md):
+                    // one uniform compare per fragment when off, and the input it names written out when on.
+                    vec4 DebugSettings;
                 };
                 // Forward+ locals (docs/render-pipeline.md §4.3): table rows, per-tile (offset, count) entries
                 // and flattened tile lists in one structured buffer. TiledLightsHeader is (tile cols, tile rows,
@@ -370,6 +373,62 @@ internal static class SceneRendererShaders
                     vec4 base = texture(sampler2D(BaseColorTexture, BaseColorSampler), baseUv) * fsin_Color * BaseColorFactor;
                     int alphaMode = int(BaseUvSettings.w + 0.5);
                     if ((alphaMode == 1 || (alphaMode == 0 && BaseUvSettings.z > 0.0)) && base.a < BaseUvSettings.z) discard;
+                    float metallic = clamp(PbrFactors.x, 0.0, 1.0);
+                    float roughness = clamp(PbrFactors.y, 0.04, 1.0);
+                    if (MrUvSettings.z > 0.5)
+                    {
+                        vec2 uv = MaterialUv(SelectUv(MrUvSettings.y), MrUvScaleOffset, MrUvSettings);
+                        vec4 packed = texture(sampler2D(MetallicRoughnessTexture, MetallicRoughnessSampler), uv);
+                        roughness = clamp(roughness * packed.g, 0.04, 1.0);
+                        metallic = clamp(metallic * packed.b, 0.0, 1.0);
+                    }
+                    vec3 n = normalize(fsin_WorldNormal);
+                    if (!gl_FrontFacing && doubleSided) n = -n;
+                    vec2 normalUv = MaterialUv(SelectUv(NormalUvSettings.y), NormalUvScaleOffset, NormalUvSettings);
+                    n = ApplyNormalMap(n, normalUv);
+                    // Debug channels replace the final colour rather than tinting it, and skip fog, because a fogged
+                    // albedo view is a lie about the albedo (the OpenGL stage's rule, byte for byte in meaning). They
+                    // sit ahead of the lightmap's early return so a lightmapped surface answers the same question a
+                    // lit one does. 9 is the wireframe view: the OpenGL backend switches the polygon mode for it, and
+                    // this one still draws the shading path, so the channel is left alone rather than faked.
+                    if (DebugSettings.x > 0.5)
+                    {
+                        int channel = int(DebugSettings.x + 0.5);
+                        vec3 debugColor = base.rgb;
+                        if (channel == 2) debugColor = n * 0.5 + 0.5;
+                        else if (channel == 3) debugColor = vec3(roughness);
+                        else if (channel == 4) debugColor = vec3(metallic);
+                        else if (channel == 5)
+                        {
+                            vec2 aoUv = MaterialUv(SelectUv(OcclusionUvSettings.y), OcclusionUvScaleOffset, OcclusionUvSettings);
+                            debugColor = vec3(OcclusionUvSettings.z > 0.5
+                                ? texture(sampler2D(OcclusionTexture, OcclusionSampler), aoUv).r : 1.0);
+                        }
+                        else if (channel == 6) debugColor = vec3(ShadowFactor(fsin_WorldPosition, n));
+                        else if (channel == 7)
+                        {
+                            vec3 emissive = EmissiveColorStrength.rgb;
+                            if (EmissiveUvSettings.z > 0.5)
+                            {
+                                vec2 emissiveUv = MaterialUv(SelectUv(EmissiveUvSettings.y), EmissiveUvScaleOffset, EmissiveUvSettings);
+                                emissive *= texture(sampler2D(EmissiveTexture, EmissiveSampler), emissiveUv).rgb;
+                            }
+                            debugColor = emissive * EmissiveColorStrength.w;
+                        }
+                        else if (channel == 8)
+                        {
+                            // The probe field as irradiance. This backend reads environment cubes rather than a
+                            // spherical-harmonic pair, so the global probe stands in for the field the OpenGL
+                            // channel evaluates from uProbeSH; both answer whether anything bounces here.
+                            debugColor = EnvironmentSettings.w > 0.5
+                                ? texture(samplerCube(GlobalIrradianceTexture, GlobalIrradianceSampler), n).rgb
+                                : vec3(0.0);
+                        }
+
+                        fsout_Color = vec4(debugColor, base.a);
+                        return;
+                    }
+
                     bool hasLightmap = LightmapSettings.x > 0.5;
                     bool mixedLightmap = hasLightmap && LightmapSettings.y > 0.5;
                     vec3 bakedContribution = vec3(0.0);
@@ -392,19 +451,6 @@ internal static class SceneRendererShaders
                         bakedContribution = base.rgb * baked;
                     }
 
-                    float metallic = clamp(PbrFactors.x, 0.0, 1.0);
-                    float roughness = clamp(PbrFactors.y, 0.04, 1.0);
-                    if (MrUvSettings.z > 0.5)
-                    {
-                        vec2 uv = MaterialUv(SelectUv(MrUvSettings.y), MrUvScaleOffset, MrUvSettings);
-                        vec4 packed = texture(sampler2D(MetallicRoughnessTexture, MetallicRoughnessSampler), uv);
-                        roughness = clamp(roughness * packed.g, 0.04, 1.0);
-                        metallic = clamp(metallic * packed.b, 0.0, 1.0);
-                    }
-                    vec3 n = normalize(fsin_WorldNormal);
-                    if (!gl_FrontFacing && doubleSided) n = -n;
-                    vec2 normalUv = MaterialUv(SelectUv(NormalUvSettings.y), NormalUvScaleOffset, NormalUvSettings);
-                    n = ApplyNormalMap(n, normalUv);
                     vec3 v = normalize(CameraPosition.xyz - fsin_WorldPosition);
                     vec3 f0 = mix(vec3(0.04), base.rgb, metallic);
                     vec3 result = vec3(0.0);

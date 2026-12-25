@@ -126,7 +126,9 @@ public class SceneRenderer : IDisposable
         ResourceFactory factory = gd.ResourceFactory;
 
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
-        _lightingBuffer = factory.CreateBuffer(new BufferDescription(7 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        // Seven vec4s of lighting and one of debug settings (docs/render-diagnostics.md): the block the fragment
+        // stage declares, in the order it declares them.
+        _lightingBuffer = factory.CreateBuffer(new BufferDescription(8 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
             BufferUsage.StructuredBufferReadOnly | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
