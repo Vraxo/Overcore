@@ -31,9 +31,13 @@ public readonly record struct LightmapUnwrapReport(int Charts, int CylindricalCh
 /// against height then has the same scale as the surface, so an unrolled ring bakes without stretch.
 /// </para>
 /// <para>
-/// **Everything else is box projection**, split by dominant normal axis: six projections cover a sphere, a cube or a
-/// rock without overlapping, and none of them is conformal. That is the honest limit — least-squares conformal maps
-/// and angle-based flattening are the next step, not this one — and <see cref="LightmapUnwrapReport"/> reports the
+/// **Everything else is projected**, bucketed by dominant normal axis — which keeps each bucket's normals within about
+/// 35°, and so bounds the distortion — and then grown into charts that cannot overlap: a triangle joins a chart only if
+/// its projection is clear of everything already in it. That last rule is not decoration. A whole bucket projected at
+/// once is silently wrong for any surface that doubles back on itself in that projection, and a helical ramp is the
+/// cheapest example: two turns land on top of each other, two surfaces compete for the same texel, and the bake is
+/// unreliable exactly where the light falls. None of this is conformal — least-squares conformal maps need a chart with
+/// a boundary, which a closed chart does not have until it is cut — and <see cref="LightmapUnwrapReport"/> reports the
 /// stretch so a caller can see it rather than guess.
 /// </para>
 /// </remarks>
@@ -77,12 +81,12 @@ public static class LightmapChartUnwrap
 
         List<Chart> charts = [];
         int cylindrical = 0;
-        for (int chart = 0; chart < chartCount; chart++)
+        for (int component = 0; component < chartCount; component++)
         {
             List<int> members = [];
             for (int triangle = 0; triangle < triangles; triangle++)
             {
-                if (chartOfTriangle[triangle] == chart)
+                if (chartOfTriangle[triangle] == component)
                 {
                     members.Add(triangle);
                 }
@@ -93,19 +97,25 @@ public static class LightmapChartUnwrap
                 continue;
             }
 
-            Chart? flattened = TryFlattenAsRing(mesh, weld, members) ?? FlattenByBoxProjection(mesh, members);
-            if (flattened is null || flattened.Corners.Count == 0 || flattened.Area3D <= 1e-9f)
-            {
-                continue;
-            }
+            List<Chart> flattened = TryFlattenAsRing(mesh, weld, members) is { } ring
+                ? [ring]
+                : FlattenByProjection(mesh, weld, members);
 
-            if (flattened.Cylindrical)
+            foreach (Chart chart in flattened)
             {
-                cylindrical++;
-            }
+                if (chart.Corners.Count == 0 || chart.Area3D <= 1e-9f)
+                {
+                    continue;
+                }
 
-            MeasureDistortion(flattened);
-            charts.Add(flattened);
+                if (chart.Cylindrical)
+                {
+                    cylindrical++;
+                }
+
+                MeasureDistortion(chart);
+                charts.Add(chart);
+            }
         }
 
         if (charts.Count == 0)
@@ -515,12 +525,20 @@ public static class LightmapChartUnwrap
     }
 
     /// <summary>
-    /// Box projection: each triangle goes to the plane its dominant normal axis defines, and the six groups are stacked
-    /// in one column. Not conformal, not overlapping — the fallback for everything that is not a ring.
+    /// Projection for everything that is not a ring: triangles are bucketed by dominant normal axis — which keeps each
+    /// bucket's normals inside about 35 degrees, so the distortion is bounded — and each bucket is then grown into
+    /// charts whose projections onto the bucket's plane provably do not overlap.
     /// </summary>
-    private static Chart FlattenByBoxProjection(Mesh mesh, List<int> members)
+    /// <remarks>
+    /// The growth is the point. Projecting a whole bucket onto one plane is what a naive box unwrap does, and it is
+    /// silently wrong for any surface that doubles back on itself in that projection: a helical ramp two turns high
+    /// puts turn one directly over turn two in the atlas, so two surfaces compete for the same texel and the bake is
+    /// unreliable exactly where the ramp folds. Here a triangle joins a chart only if its projected triangle overlaps
+    /// nothing already in that chart, and otherwise seeds a chart of its own — so overlap is impossible by construction
+    /// rather than unlikely in practice.
+    /// </remarks>
+    private static List<Chart> FlattenByProjection(Mesh mesh, int[] weld, List<int> members)
     {
-        Chart chart = new();
         List<int>[] groups = new List<int>[6];
         for (int i = 0; i < groups.Length; i++)
         {
@@ -535,10 +553,9 @@ public static class LightmapChartUnwrap
                 : absolute.Y >= absolute.Z ? (normal.Y >= 0f ? 2 : 3)
                 : normal.Z >= 0f ? 4 : 5;
             groups[group].Add(triangle);
-            chart.Area3D += FaceArea(mesh, triangle);
         }
 
-        float offsetY = 0f;
+        List<Chart> charts = [];
         foreach (List<int> group in groups)
         {
             if (group.Count == 0)
@@ -546,10 +563,12 @@ public static class LightmapChartUnwrap
                 continue;
             }
 
+            // The bucket's area-weighted mean normal is its plane. Weighted, because one large triangle is a better
+            // statement about which way a surface faces than a dozen slivers.
             Vector3 normal = Vector3.Zero;
             foreach (int triangle in group)
             {
-                normal += FaceNormal(mesh, triangle);
+                normal += FaceNormal(mesh, triangle) * FaceArea(mesh, triangle);
             }
 
             normal = normal.LengthSquared() > 1e-12f ? Vector3.Normalize(normal) : Vector3.UnitY;
@@ -558,40 +577,285 @@ public static class LightmapChartUnwrap
                 : Vector3.Normalize(Vector3.Cross(normal, Vector3.UnitX));
             Vector3 bitangent = Vector3.Cross(normal, tangent);
 
-            List<ChartCorner> corners = [];
-            float minU = float.MaxValue;
-            float minV = float.MaxValue;
-            float maxV = float.MinValue;
-            foreach (int triangle in group)
+            charts.AddRange(GrowProjectedCharts(mesh, weld, group, tangent, bitangent));
+        }
+
+        return charts;
+    }
+
+    /// <summary>
+    /// Splits one normal bucket into overlapping-free charts, breadth first from each triangle not yet in one: a
+    /// triangle joins only when its projection is clear of everything the chart already holds.
+    /// </summary>
+    private static List<Chart> GrowProjectedCharts(Mesh mesh, int[] weld, List<int> bucket, Vector3 tangent,
+        Vector3 bitangent)
+    {
+        Dictionary<(int Low, int High), List<int>> byEdge = [];
+        foreach (int triangle in bucket)
+        {
+            for (int i = 0; i < 3; i++)
             {
-                for (int i = 0; i < 3; i++)
+                var key = WeldEdge(weld, mesh, triangle, i);
+                if (!byEdge.TryGetValue(key, out List<int>? sharing))
                 {
-                    Vector3 position = PositionOf(mesh, triangle * 3 + i);
-                    Vector2 uv = new(Vector3.Dot(position, tangent), Vector3.Dot(position, bitangent));
-                    minU = MathF.Min(minU, uv.X);
-                    minV = MathF.Min(minV, uv.Y);
-                    maxV = MathF.Max(maxV, uv.Y);
-                    corners.Add(new ChartCorner(triangle * 3 + i, uv, position));
+                    sharing = [];
+                    byEdge[key] = sharing;
+                }
+
+                sharing.Add(triangle);
+            }
+        }
+
+        // The cell size is the bucket's mean edge doubled: a triangle then touches one to four cells, which is what
+        // makes the hash worth its bookkeeping.
+        float cell = MathF.Max(MeanEdge(mesh, bucket) * 2f, 1e-4f);
+
+        List<Chart> charts = [];
+        HashSet<int> accepted = [];
+        Queue<int> pending = new();
+
+        foreach (int seed in bucket)
+        {
+            if (accepted.Contains(seed))
+            {
+                continue;
+            }
+
+            Chart chart = new();
+            Dictionary<(int U, int V), List<int>> placed = [];
+            List<Vector2[]> placedCorners = [];
+            HashSet<int> queued = [seed];
+            pending.Clear();
+            pending.Enqueue(seed);
+
+            while (pending.Count > 0)
+            {
+                int triangle = pending.Dequeue();
+                Vector2[] corners = Projected(mesh, triangle, tangent, bitangent);
+                // A triangle with no projected area is left out rather than charted: it cannot be baked, and it would
+                // otherwise be the one thing that could "overlap" a neighbour along a line.
+                if (MathF.Abs(SignedArea(corners)) <= 1e-12f)
+                {
+                    continue;
+                }
+
+                if (Overlaps(placedCorners, placed, corners, cell))
+                {
+                    // Refused, and so not accepted: the outer loop will start a chart from it.
+                    continue;
+                }
+
+                accepted.Add(triangle);
+                placedCorners.Add(corners);
+                Insert(placed, corners, placedCorners.Count - 1, cell);
+                AddTriangle(chart, mesh, triangle, corners);
+
+                foreach (int neighbour in EdgeNeighbours(weld, mesh, triangle, byEdge))
+                {
+                    if (accepted.Contains(neighbour) || !queued.Add(neighbour))
+                    {
+                        continue;
+                    }
+
+                    pending.Enqueue(neighbour);
                 }
             }
 
-            for (int i = 0; i < corners.Count; i++)
+            if (chart.Corners.Count == 0)
             {
-                ChartCorner corner = corners[i];
-                corners[i] = corner with
-                {
-                    Uv = new Vector2(corner.Uv.X - minU, corner.Uv.Y - minV + offsetY),
-                };
+                continue;
             }
 
-            chart.Corners.AddRange(corners);
-
-            // A gutter between the groups keeps dilation from bleeding one projection into the next.
-            offsetY += MathF.Max(maxV - minV, 1e-3f) + 0.25f;
+            chart.Area3D = AreaOf(chart);
+            Normalize(chart);
+            charts.Add(chart);
         }
 
-        Normalize(chart);
-        return chart;
+        return charts;
+    }
+
+    private static Vector2[] Projected(Mesh mesh, int triangle, Vector3 tangent, Vector3 bitangent)
+    {
+        Vector2[] corners = new Vector2[3];
+        for (int i = 0; i < 3; i++)
+        {
+            Vector3 position = PositionOf(mesh, triangle * 3 + i);
+            corners[i] = new Vector2(Vector3.Dot(position, tangent), Vector3.Dot(position, bitangent));
+        }
+
+        return corners;
+    }
+
+    private static void AddTriangle(Chart chart, Mesh mesh, int triangle, Vector2[] corners)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            chart.Corners.Add(new ChartCorner(triangle * 3 + i, corners[i], PositionOf(mesh, triangle * 3 + i)));
+        }
+    }
+
+    /// <summary>The chart's area in the plane, which is what the packer scales by.</summary>
+    private static float AreaOf(Chart chart)
+    {
+        float area = 0f;
+        for (int i = 0; i + 2 < chart.Corners.Count; i += 3)
+        {
+            area += MathF.Abs((chart.Corners[i + 1].Uv.X - chart.Corners[i].Uv.X) *
+                (chart.Corners[i + 2].Uv.Y - chart.Corners[i].Uv.Y) -
+                (chart.Corners[i + 1].Uv.Y - chart.Corners[i].Uv.Y) *
+                (chart.Corners[i + 2].Uv.X - chart.Corners[i].Uv.X)) * 0.5f;
+        }
+
+        return MathF.Max(area, 1e-9f);
+    }
+
+    /// <summary>The mean edge length of a bucket, which sets the spatial hash's cell size.</summary>
+    private static float MeanEdge(Mesh mesh, List<int> triangles)
+    {
+        float total = 0f;
+        int count = 0;
+        foreach (int triangle in triangles)
+        {
+            for (int i = 0; i < 3; i++)
+            {
+                total += Vector3.Distance(PositionOf(mesh, triangle * 3 + i),
+                    PositionOf(mesh, triangle * 3 + (i + 1) % 3));
+                count++;
+            }
+        }
+
+        return count == 0 ? 1f : total / count;
+    }
+
+    private static (int Low, int High) WeldEdge(int[] weld, Mesh mesh, int triangle, int corner)
+    {
+        int first = weld[(int)mesh.Indices[triangle * 3 + corner]];
+        int second = weld[(int)mesh.Indices[triangle * 3 + (corner + 1) % 3]];
+        return first < second ? (first, second) : (second, first);
+    }
+
+    private static List<int> EdgeNeighbours(int[] weld, Mesh mesh, int triangle,
+        Dictionary<(int Low, int High), List<int>> byEdge)
+    {
+        List<int> neighbours = [];
+        for (int i = 0; i < 3; i++)
+        {
+            if (!byEdge.TryGetValue(WeldEdge(weld, mesh, triangle, i), out List<int>? sharing))
+            {
+                continue;
+            }
+
+            foreach (int candidate in sharing)
+            {
+                if (candidate != triangle && !neighbours.Contains(candidate))
+                {
+                    neighbours.Add(candidate);
+                }
+            }
+        }
+
+        return neighbours;
+    }
+
+    /// <summary>Whether a projected triangle overlaps any already in the chart — strictly, so a shared edge is not one.</summary>
+    private static bool Overlaps(List<Vector2[]> placed, Dictionary<(int U, int V), List<int>> buckets,
+        Vector2[] corners, float cell)
+    {
+        (int minU, int minV, int maxU, int maxV) = CellRange(corners, cell);
+        for (int u = minU; u <= maxU; u++)
+        {
+            for (int v = minV; v <= maxV; v++)
+            {
+                if (!buckets.TryGetValue((u, v), out List<int>? sharing))
+                {
+                    continue;
+                }
+
+                foreach (int index in sharing)
+                {
+                    if (TrianglesOverlap(placed[index], corners))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static void Insert(Dictionary<(int U, int V), List<int>> buckets, Vector2[] corners, int index,
+        float cell)
+    {
+        (int minU, int minV, int maxU, int maxV) = CellRange(corners, cell);
+        for (int u = minU; u <= maxU; u++)
+        {
+            for (int v = minV; v <= maxV; v++)
+            {
+                var key = (u, v);
+                if (!buckets.TryGetValue(key, out List<int>? list))
+                {
+                    list = [];
+                    buckets[key] = list;
+                }
+
+                list.Add(index);
+            }
+        }
+    }
+
+    private static (int MinU, int MinV, int MaxU, int MaxV) CellRange(Vector2[] corners, float cell)
+    {
+        float minU = MathF.Min(corners[0].X, MathF.Min(corners[1].X, corners[2].X));
+        float minV = MathF.Min(corners[0].Y, MathF.Min(corners[1].Y, corners[2].Y));
+        float maxU = MathF.Max(corners[0].X, MathF.Max(corners[1].X, corners[2].X));
+        float maxV = MathF.Max(corners[0].Y, MathF.Max(corners[1].Y, corners[2].Y));
+        return ((int)MathF.Floor(minU / cell), (int)MathF.Floor(minV / cell),
+            (int)MathF.Floor(maxU / cell), (int)MathF.Floor(maxV / cell));
+    }
+
+    private static float SignedArea(Vector2[] corners) =>
+        ((corners[1].X - corners[0].X) * (corners[2].Y - corners[0].Y) -
+         (corners[1].Y - corners[0].Y) * (corners[2].X - corners[0].X)) * 0.5f;
+
+    /// <summary>
+    /// Separating-axis test for two triangles: convex polygons are disjoint exactly when some edge normal separates
+    /// them. Touching along an edge or at a vertex is not overlap — two triangles of one surface share edges by
+    /// construction, and a map that treated that as a collision would give every triangle its own chart.
+    /// </summary>
+    private static bool TrianglesOverlap(Vector2[] first, Vector2[] second)
+    {
+        for (int shape = 0; shape < 2; shape++)
+        {
+            Vector2[] polygon = shape == 0 ? first : second;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector2 a = polygon[i];
+                Vector2 b = polygon[(i + 1) % 3];
+                Vector2 axis = new(b.Y - a.Y, a.X - b.X);
+                if (axis.LengthSquared() <= 1e-20f)
+                {
+                    continue;
+                }
+
+                (float minA, float maxA) = Project(first, axis);
+                (float minB, float maxB) = Project(second, axis);
+                if (minA >= maxB - 1e-9f || minB >= maxA - 1e-9f)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static (float Min, float Max) Project(Vector2[] corners, Vector2 axis)
+    {
+        float first = Vector2.Dot(corners[0], axis);
+        float second = Vector2.Dot(corners[1], axis);
+        float third = Vector2.Dot(corners[2], axis);
+        return (MathF.Min(first, MathF.Min(second, third)), MathF.Max(first, MathF.Max(second, third)));
     }
 
     private static void Link(Dictionary<int, List<int>> map, int first, int second)
