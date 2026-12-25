@@ -95,6 +95,12 @@ public class OpenTKRenderer : IRenderer, IDisposable
             }
         }
 
+        // The scene renders at RenderQuality.Scale and the composite stretches it back to the window. At full scale
+        // every number below is the one it would have been: the graph builds at the window's size, the scene passes
+        // draw at it, and the composite's upscale is a no-op the GPU does for free.
+        (int renderWidth, int renderHeight) = RenderQuality.RenderSize(_viewportSize.X, _viewportSize.Y);
+        _postProcessor.SetRenderSize(renderWidth, renderHeight);
+
         bool sceneRendered = mainCamera is not null;
         List<GameObject> sceneObjects = DrawList.WithDescendants(gameObjects);
         List<Light> frameLights = [.. lights];
@@ -136,7 +142,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         }
         else
         {
-            cameraPass = BuildCameraState(mainCamera, sceneObjects, ref frameLights, (float)_viewportSize.X / MathF.Max(1f, _viewportSize.Y));
+            cameraPass = BuildCameraState(mainCamera, sceneObjects, ref frameLights, (float)renderWidth / MathF.Max(1f, renderHeight));
         }
 
         ViewCuller culler = cameraPass.Culler;
@@ -211,7 +217,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             // as "no surface") and far depth.
             RenderTargetHandle prepass = frameGraph!.PrepassDepthNormal!.Value;
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _graphExecutor.GetFramebuffer(prepass));
-            GL.Viewport(0, 0, _viewportSize.X, _viewportSize.Y);
+            GL.Viewport(0, 0, renderWidth, renderHeight);
             GL.ClearColor(0.5f, 0.5f, 0.5f, 1.0f);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Enable(EnableCap.DepthTest);
@@ -226,7 +232,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
             // the one the post-processor's BeginFrame did, bound here.
             GL.Enable(EnableCap.FramebufferSrgb);
             GL.BindFramebuffer(FramebufferTarget.Framebuffer, _graphExecutor.GetFramebuffer(frameGraph!.SceneHdrMsaa));
-            GL.Viewport(0, 0, _viewportSize.X, _viewportSize.Y);
+            GL.Viewport(0, 0, renderWidth, renderHeight);
             GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
             GL.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
             GL.Enable(EnableCap.DepthTest);
@@ -315,8 +321,12 @@ public class OpenTKRenderer : IRenderer, IDisposable
 
         frameGraph = FrameGraph.Build(new FrameGraphOptions
         {
-            Width = _viewportSize.X,
-            Height = _viewportSize.Y,
+            Width = renderWidth,
+            Height = renderHeight,
+            // The composite and the window stay at the interface's size, so a reduced render scale is one
+            // upscale in the composite rather than a soft HUD (docs/adaptive-quality.md).
+            OutputWidth = _viewportSize.X,
+            OutputHeight = _viewportSize.Y,
             HasScene = sceneRendered,
             RuntimeMode = isRuntimeMode,
             MsaaSamples = 4,

@@ -44,6 +44,12 @@ public class LootopiaDiagnostics : Script
     /// <summary>How long the summary stays on screen after a benchmark. Seconds.</summary>
     public float SummarySeconds { get; set; } = 10f;
 
+    /// <summary>
+    /// The adaptive loop, if the scene has one. A benchmark freezes it: a number measured while the resolution is
+    /// moving is a number about the adaptation rather than about the frame.
+    /// </summary>
+    public AdaptiveQuality? Adaptive { get; set; }
+
     private const float WarmupSeconds = 0.5f;
     private const float ReadoutInterval = 0.25f;
 
@@ -106,6 +112,11 @@ public class LootopiaDiagnostics : Script
     /// </summary>
     public void BeginBenchmark()
     {
+        if (Adaptive is not null)
+        {
+            Adaptive.Automatic = false;
+        }
+
         _benchmarking = true;
         _warmedUp = false;
         _benchmarkElapsed = 0f;
@@ -147,6 +158,12 @@ public class LootopiaDiagnostics : Script
         }
 
         _benchmarking = false;
+        if (Adaptive is not null)
+        {
+            // Back to the loop it interrupted, at the scale the benchmark froze rather than at full resolution.
+            Adaptive.Automatic = true;
+        }
+
         _summary = Summarize();
         _summaryTimer = SummarySeconds;
         Log(_summary);
@@ -206,7 +223,7 @@ public class LootopiaDiagnostics : Script
         builder.Append(FormattableString.Invariant(
             $"{(frameMs > 0f ? 1000.0 / frameMs : 0f):0} fps · {frameMs:0.0} ms\n"));
         builder.Append(FormattableString.Invariant(
-            $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst\n"));
+            $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst · render {RenderQuality.Scale * 100f:0}%\n"));
 
         if (_benchmarking)
         {

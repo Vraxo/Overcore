@@ -124,6 +124,10 @@ Two existing contracts the graph must not break, because other layers lean on th
 - **The host contract.** `OpenTKRenderer.GetSceneTextureHandle()` / `CompositeFramebuffer` is how the native
   editor's ImGui viewport and the headless/PhotinoX host (`docs/webeditor-host.md`) display the game view. The
   graph's final scene pass must still land in a texture a host can sample, in editor, runtime and headless modes.
+- **The scene may be smaller than the composite.** `FrameGraphOptions.OutputWidth`/`OutputHeight`, when set, size the
+  imported composite and the window instead of the viewport, so a reduced render scale (docs/adaptive-quality.md) draws
+  every scene pass smaller and upscales once, in the composite; the UI pass then draws at the window's resolution.
+  Unset, it is the viewport, which is what full-resolution drawing wants.
 - **UI is not graded.** UI composites *after* tonemapping in both backends today (into the composite target, or to
   the swapchain). Volumes (§4.5) grade the scene only; the HUD stays crisp and un-tonemapped, as Unity's stack
   does. A future "grade the UI too" toggle is a graph edge, not an accident.

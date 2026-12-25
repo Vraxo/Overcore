@@ -24,12 +24,16 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         public required int Framebuffer;
         public required int ColorTexture;
         public required int DepthTexture;
+        /// <summary>The frame this target was last resolved in, so a generation nothing draws into can be freed.</summary>
+        public int Stamp;
     }
 
     private readonly Dictionary<(RenderTargetDescriptor Descriptor, int Slot), PooledTarget> _pool = [];
     private readonly Dictionary<RenderTargetHandle, (int Framebuffer, int ColorTexture)> _imported = [];
     private readonly Dictionary<Type, Action<CompiledPass, FrameContext>> _handlers = [];
+    private readonly List<(RenderTargetDescriptor Descriptor, int Slot)> _staleKeys = [];
     private CompiledGraph? _graph;
+    private int _frameStamp;
     private bool _disposed;
 
     /// <summary>Registers the body for passes carrying a <typeparamref name="T"/> payload.</summary>
@@ -50,6 +54,7 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         // so passes whose bodies still own their targets (the post-processor's, during the driver migration)
         // allocate nothing here.
         _graph = graph;
+        _frameStamp++;
     }
 
     public void ExecutePass(CompiledPass pass, FrameContext frame)
@@ -74,7 +79,11 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
             "register one with Register<T>.");
     }
 
-    public void EndFrame(CompiledGraph graph, FrameContext frame) => _graph = null;
+    public void EndFrame(CompiledGraph graph, FrameContext frame)
+    {
+        ReleaseStaleTargets();
+        _graph = null;
+    }
 
     /// <summary>The framebuffer <paramref name="handle"/> draws into this frame (pooled or imported).</summary>
     public int GetFramebuffer(RenderTargetHandle handle) => Resolve(handle).Framebuffer;
@@ -138,6 +147,9 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         var key = (descriptor, slot);
         if (_pool.TryGetValue(key, out PooledTarget? existing))
         {
+            // Reuse is what makes the pool a pool — but the entry is only kept if this frame draws into it, so
+            // reusing one has to count as using it.
+            Touch(existing);
             return existing;
         }
 
@@ -228,9 +240,59 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
         }
 
         GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
-        var pooled = new PooledTarget { Framebuffer = framebuffer, ColorTexture = color, DepthTexture = depth };
+        var pooled = new PooledTarget
+        {
+            Framebuffer = framebuffer,
+            ColorTexture = color,
+            DepthTexture = depth,
+            Stamp = _frameStamp,
+        };
         _pool[key] = pooled;
         return pooled;
+    }
+
+    /// <summary>Marks a reused target as used by the frame in progress.</summary>
+    private void Touch(PooledTarget pooled) => pooled.Stamp = _frameStamp;
+
+    /// <summary>
+    /// Frees pooled targets the frame that just ran did not draw into. The pool is keyed by descriptor, so a new
+    /// render scale — or a resized window — is a new generation of textures; without this the old generation would
+    /// stay allocated for the life of the process. Adaptive quality is by design the feature that changes the size
+    /// at runtime, so leaving it in would mean a full set of scene targets leaked per scale step.
+    /// </summary>
+    private void ReleaseStaleTargets()
+    {
+        _staleKeys.Clear();
+        foreach (var entry in _pool)
+        {
+            if (entry.Value.Stamp != _frameStamp)
+            {
+                _staleKeys.Add(entry.Key);
+            }
+        }
+
+        foreach (var key in _staleKeys)
+        {
+            DeletePooled(_pool[key]);
+            _pool.Remove(key);
+        }
+
+        _staleKeys.Clear();
+    }
+
+    private static void DeletePooled(PooledTarget pooled)
+    {
+        if (pooled.ColorTexture != 0)
+        {
+            GL.DeleteTexture(pooled.ColorTexture);
+        }
+
+        if (pooled.DepthTexture != 0)
+        {
+            GL.DeleteTexture(pooled.DepthTexture);
+        }
+
+        GL.DeleteFramebuffer(pooled.Framebuffer);
     }
 
     private static void SetParameters(TextureTarget target)
@@ -257,17 +319,7 @@ internal sealed class OpenGLRenderGraphExecutor : IRenderBackendExecutor, IDispo
 
         foreach (PooledTarget pooled in _pool.Values)
         {
-            if (pooled.ColorTexture != 0)
-            {
-                GL.DeleteTexture(pooled.ColorTexture);
-            }
-
-            if (pooled.DepthTexture != 0)
-            {
-                GL.DeleteTexture(pooled.DepthTexture);
-            }
-
-            GL.DeleteFramebuffer(pooled.Framebuffer);
+            DeletePooled(pooled);
         }
 
         _pool.Clear();
