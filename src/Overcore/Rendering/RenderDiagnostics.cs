@@ -94,7 +94,8 @@ public readonly record struct FrameCounters(int DrawCalls, long Triangles, long 
 /// </para>
 /// <para>
 /// **The Veldrid backend does not consume these yet** and draws the lit frame in every view; the counters stay
-/// <see cref="FrameCounters.Empty"/> there. Both are recorded as gaps rather than claimed.
+/// <see cref="FrameCounters.Empty"/> there and the GPU timings stay null. Both are recorded as gaps rather than
+/// claimed.
 /// </para>
 /// </remarks>
 public static class RenderDiagnostics
@@ -107,6 +108,21 @@ public static class RenderDiagnostics
 
     /// <summary>What the last completed colour pass drew.</summary>
     public static FrameCounters LastFrame { get; internal set; }
+
+    /// <summary>
+    /// The last GPU frame time a backend reported, in milliseconds, or null when the backend has no timestamp
+    /// support. This is the number that separates a frame the GPU drew slowly from one the CPU was late submitting.
+    /// </summary>
+    public static double? GpuFrameMs { get; internal set; }
+
+    /// <summary>
+    /// The mean GPU frame time over the backend's rolling window (a little under a second at 60 fps), or null when
+    /// unknown. One frame is a sample; this is the number to quote — and the one a benchmark compares.
+    /// </summary>
+    public static double? GpuAverageMs { get; internal set; }
+
+    /// <summary>Whether the frame's GPU time is measured at all, as opposed to read off the wall clock.</summary>
+    public static bool HasGpuTiming => GpuFrameMs is not null;
 
     /// <summary>Whether a view other than <see cref="DebugView.Off"/> is active — the flag a HUD reads.</summary>
     public static bool IsViewActive => View != DebugView.Off;

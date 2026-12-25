@@ -17,6 +17,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
     private readonly OpenGLSceneRenderer _sceneRenderer;
     private readonly OpenGLSkyboxRenderer _skyboxRenderer;
     private readonly OpenGLPostProcessor _postProcessor;
+    private readonly OpenGLGpuTimer _gpuTimer;
     private readonly OpenGLDebugRenderer _debugRenderer;
     private readonly OpenGLGizmoRenderer _gizmoRenderer;
     private readonly OpenGLGridRenderer _gridRenderer;
@@ -54,6 +55,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _sceneRenderer = new OpenGLSceneRenderer();
         _skyboxRenderer = new OpenGLSkyboxRenderer();
         _postProcessor = new OpenGLPostProcessor();
+        _gpuTimer = new OpenGLGpuTimer();
         _debugRenderer = new OpenGLDebugRenderer();
         _gizmoRenderer = new OpenGLGizmoRenderer(_debugRenderer);
         _gridRenderer = new OpenGLGridRenderer();
@@ -370,12 +372,16 @@ public class OpenTKRenderer : IRenderer, IDisposable
             RenderExtraCamera(extraCamera, targetTexture, sceneObjects, allLights, skybox, fog);
         }
 
+        // The GPU's own view of the frame, bracketed around everything this renderer submits: the graph and the
+        // interface. The result is read a frame or two later, without blocking (docs/render-diagnostics.md).
+        _gpuTimer.Begin();
         frameGraph.Graph.Execute(_graphExecutor, context);
         Graphics.ClearPending();
 
         // Runtime already blitted either the scene or the cleared UI canvas to the window; editor mode clears the
         // native window behind its ImGui panels while the game view remains in the off-screen texture.
         RenderUIPass((int)windowWidth, (int)windowHeight, clearScreen: !isRuntimeMode);
+        _gpuTimer.End();
         _viewportConfiguredThisFrame = false;
     }
 
@@ -616,6 +622,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
         _debugRenderer.Dispose();
         _gridRenderer.Dispose();
         _uiRenderer.Dispose();
+        _gpuTimer.Dispose();
         _graphExecutor.Dispose();
     }
     private static Matrix4 ToOpenTKMatrix(System.Numerics.Matrix4x4 m)

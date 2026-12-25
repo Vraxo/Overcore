@@ -190,9 +190,15 @@ public class LootopiaDiagnostics : Script
         float p99 = sorted[Math.Min(sorted.Count - 1, (int)(sorted.Count * 0.99))];
         FrameCounters counters = RenderDiagnostics.LastFrame;
 
+        // The GPU's own mean, when the backend measures it: a wall-clock average that matches this one is a frame the
+        // GPU drew, and one that does not is a frame the CPU could not submit in time.
+        string gpu = RenderDiagnostics.GpuAverageMs is { } gpuMs
+            ? FormattableString.Invariant($"{gpuMs:0.00} ms gpu")
+            : "gpu n/a";
+
         return string.Format(CultureInfo.InvariantCulture,
             "Benchmark: {0} frames over {1:0.0} s — {2:0.0} fps avg, {3:0.00} ms avg / {4:0.00} min / {5:0.00} p99 / "
-            + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10})",
+            + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10}) — {11}",
             sorted.Count,
             BenchmarkSeconds,
             1000.0 / Math.Max(average, 0.001),
@@ -203,7 +209,8 @@ public class LootopiaDiagnostics : Script
             counters.DrawCalls,
             FormatCount(counters.Triangles),
             FormatCount(counters.Instances),
-            RenderDiagnostics.Describe(RenderDiagnostics.View));
+            RenderDiagnostics.Describe(RenderDiagnostics.View),
+            gpu);
     }
 
     private void ShowReadout()
@@ -219,9 +226,14 @@ public class LootopiaDiagnostics : Script
         FrameCounters counters = RenderDiagnostics.LastFrame;
         float frameMs = Time.UnscaledDeltaTime * 1000f;
 
+        // "gpu —" rather than a zero when the backend has no timestamps: an unmeasured frame is not a free one.
+        string gpu = RenderDiagnostics.GpuFrameMs is { } gpuMs
+            ? FormattableString.Invariant($" · gpu {gpuMs:0.0} ms")
+            : " · gpu —";
+
         StringBuilder builder = new();
         builder.Append(FormattableString.Invariant(
-            $"{(frameMs > 0f ? 1000.0 / frameMs : 0f):0} fps · {frameMs:0.0} ms\n"));
+            $"{(frameMs > 0f ? 1000.0 / frameMs : 0f):0} fps · {frameMs:0.0} ms{gpu}\n"));
         builder.Append(FormattableString.Invariant(
             $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst · render {RenderQuality.Scale * 100f:0}%\n"));
 

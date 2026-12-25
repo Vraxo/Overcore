@@ -6,8 +6,8 @@ backend, and exposed in a template by two keys.
 
 > **Status: landed on the OpenGL backend.** `DebugView` channels are drawn by `scene.frag` and `skin.frag` plus a
 > rasteriser state for wireframe; `FrameCounters` are counted where the draws happen and published when the colour
-> pass finishes; the Lootopia template binds **F2** (benchmark) and **F3** (cycle the view) and shows a readout.
-> §6 lists what this is not.
+> pass finishes; `GL_TIME_ELAPSED` queries publish the GPU's own frame time (§3b). The Lootopia template binds **F2**
+> (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is not.
 
 ## 1. Why this is a feature and not a debug leftover
 
@@ -73,6 +73,27 @@ half-counted one.
 - **Nothing is a timing.** These are counts, and count-based work is cheap enough to leave on: four increments per
   draw.
 
+## 3b. The GPU's own frame time
+
+`RenderDiagnostics.GpuFrameMs` / `GpuAverageMs` come from `GL_TIME_ELAPSED` timestamp queries in
+`OpenGLGpuTimer`, bracketing everything the driver submits — the graph and the interface. The readout prints
+`gpu 8.4 ms` beside the wall-clock number, or `gpu —` when the backend has none.
+
+Three things make it trustworthy rather than merely present:
+
+- **It does not block.** Three queries rotate; each frame polls the finished ones with `GL_QUERY_RESULT_AVAILABLE`
+  before reading. Reading a query the GPU has not finished stalls the CPU until it does — the measurement would
+  change the thing it measures.
+- **It is a window, not a frame.** `GpuFrameTimer` averages the last 32 samples (about half a second at 60 fps), so a
+  single query landing between two frames of unequal cost is not a regression. A zero, negative or non-finite reading
+  is ignored: a query that reported before it started is not a frame.
+- **It says when it cannot measure.** A context without timestamp support logs once and leaves both properties null;
+  the readout shows `gpu —`. Reporting zero would read as a free frame.
+
+The comparison it enables is the point: a wall-clock average that matches the GPU's is a frame the GPU drew, and one
+that does not is a frame the CPU could not submit in time. That is the difference between turning a setting down and
+looking for the wrong bug.
+
 ## 4. The benchmark
 
 `LootopiaDiagnostics.BeginBenchmark()` — bound to **F2** — discards half a second of warm-up (shader compiles, first
@@ -81,7 +102,7 @@ benchmark that a hit-stop distorts is a benchmark of the hit-stop. It reports:
 
 ```
 Benchmark: 312 frames over 5.0 s — 61.4 fps avg, 16.28 ms avg / 14.10 min / 24.90 p99 / 31.44 worst
-           — 214 calls, 1.24 M tris, 980 inst (Off)
+           — 214 calls, 1.24 M tris, 980 inst (Off) — 9.87 ms gpu
 ```
 
 Average, minimum, 99th percentile and worst frame, plus the counters from the last measured frame. The summary goes
@@ -112,9 +133,9 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
 - **Veldrid is not wired.** Its fragment source and its counters are untouched, so that backend draws the lit frame
   in every view and reports `FrameCounters.Empty`. It is the same shape of edit as the OpenGL one (one uniform, one
   chain of compares) and it belongs with the Veldrid validation already owed.
-- **No GPU timing.** Frame time is wall-clock, so a frame that waits on the GPU and one that spends it on the CPU are
-  indistinguishable. Real GPU ms wants timer queries (`GL_TIME_ELAPSED`), which is a separate increment and one that
-  wants a driver to validate against.
+- **GPU timing is OpenGL's only, and whole-frame.** Veldrid has no timestamp queries, so its readout shows `gpu —`;
+  and the query brackets the frame rather than each pass, so it says the GPU was slow without yet saying which pass
+  was. Per-pass timings want a ring per pass and a driver to validate against.
 - **No capture/compare tooling.** The three.js build also keeps reference captures in `docs/graphics/` for a visual
   diff. This is the measurement half of that loop, not the diff half.
 - **The channels are per-material-invariant.** There is no per-object debug tint (e.g. "show me which objects are
