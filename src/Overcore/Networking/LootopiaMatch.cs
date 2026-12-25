@@ -81,6 +81,12 @@ public class LootopiaMatch : Script
     /// <summary>Id skipped by predicted targeting (the local player). Lootopia's offline id is "local".</summary>
     public string SelfId { get; set; } = "local";
 
+    /// <summary>
+    /// The match's playlist, which decides the sides when the round says who won. Offline nobody else is on your
+    /// side; online the server plays <see cref="LootopiaTeams"/>, and a team-mate's win is yours.
+    /// </summary>
+    public LootopiaPlaylist Playlist { get; set; } = LootopiaPlaylist.Solo;
+
     /// <summary>Ground pickups this match can collect and reset, in registration order.</summary>
     public List<Pickup> Pickups { get; } = [];
 
@@ -179,9 +185,11 @@ public class LootopiaMatch : Script
         {
             LootopiaPhase.Countdown => $"MATCH STARTS IN {MathF.Ceiling(round.Seconds)}",
             LootopiaPhase.Running => $"MATCH STARTED · {round.Alive} ALIVE",
-            LootopiaPhase.Over => round.Winner == selfId ? "VICTORY ROYALE"
-                : round.Winner == 0 ? "NOBODY SURVIVED"
-                : $"PLAYER {round.Winner} WINS",
+            // A side wins together: in duos, a team-mate surviving is your victory too.
+            LootopiaPhase.Over when round.Winner == 0 => "NOBODY SURVIVED",
+            LootopiaPhase.Over when round.Winner == selfId
+                || LootopiaTeams.Together(Playlist, round.Winner, selfId) => "VICTORY ROYALE",
+            LootopiaPhase.Over => $"PLAYER {round.Winner} WINS",
             _ => "WAITING FOR ANOTHER PLAYER",
         };
         Messaged?.Invoke(LootopiaEventKind.Storm, news);
@@ -191,10 +199,28 @@ public class LootopiaMatch : Script
     {
         string killer = round.Killer == 0 ? "THE STORM" : $"PLAYER {round.Killer}";
         bool running = round.Phase is LootopiaPhase.Running or LootopiaPhase.Over;
-        string news = round.Victim == selfId
-            ? $"ELIMINATED BY {killer} · {(running ? "OUT UNTIL THE NEXT MATCH" : "BACK IN 3 SECONDS")}"
-            : round.Killer == selfId ? $"YOU ELIMINATED PLAYER {round.Victim}"
-            : $"{killer} ELIMINATED PLAYER {round.Victim}";
+        string news;
+        if (round.Victim == selfId)
+        {
+            news = $"ELIMINATED BY {killer} · {(running ? "OUT UNTIL THE NEXT MATCH" : "BACK IN 3 SECONDS")}";
+        }
+        else if (round.Killer == selfId)
+        {
+            news = $"YOU ELIMINATED PLAYER {round.Victim}";
+        }
+        else if (LootopiaTeams.Together(Playlist, round.Victim, selfId))
+        {
+            news = $"{killer} ELIMINATED TEAM-MATE {round.Victim}";
+        }
+        else if (round.Killer != 0 && LootopiaTeams.Together(Playlist, round.Killer, selfId))
+        {
+            news = $"TEAM-MATE {round.Killer} ELIMINATED PLAYER {round.Victim}";
+        }
+        else
+        {
+            news = $"{killer} ELIMINATED PLAYER {round.Victim}";
+        }
+
         if (running) news += $" · {round.Alive} LEFT";
         Messaged?.Invoke(LootopiaEventKind.Elim, news);
     }

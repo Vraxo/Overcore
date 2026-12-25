@@ -348,13 +348,25 @@ public class LootopiaPlayerController : Script, IClientOnly
         _minimap.StormCenter = LootopiaMatch.StormCenter;
         _minimap.StormRadius = _match.StormRadius;
 
+        // Team-mates are marked apart, which is the only place a side is visible in this build.
+        LootopiaOnline? online = GameObject!.GetComponent<LootopiaOnline>();
         var current = new HashSet<string>();
-        foreach ((int id, GameObject avatar) in GameObject!.GetComponent<LootopiaOnline>()?.Others
-            ?? new Dictionary<int, GameObject>())
+        foreach ((int id, GameObject avatar) in online?.Others ?? new Dictionary<int, GameObject>())
         {
             string marker = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             current.Add(marker);
-            Vector3 color = avatar.ActiveSelf ? new Vector3(0.35f, 1f, 0.45f) : new Vector3(0.45f, 0.45f, 0.45f);
+            bool teamMate = online is { SelfId: > 0 } && LootopiaTeams.Together(online.Playlist, online.SelfId, id);
+            // Cyan for a team-mate, red for anybody else, grey for a player who has left.
+            Vector3 color = new(1f, 0.45f, 0.35f);
+            if (!avatar.ActiveSelf)
+            {
+                color = new Vector3(0.45f, 0.45f, 0.45f);
+            }
+            else if (teamMate)
+            {
+                color = new Vector3(0.35f, 0.9f, 1f);
+            }
+
             _minimap.SetMarker(marker, avatar.Transform.WorldPosition, color);
         }
 

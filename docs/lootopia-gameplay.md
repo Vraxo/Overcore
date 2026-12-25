@@ -91,8 +91,13 @@ the HUD) and the size (10/12/15) — because the only other player is you and ev
 also **sides**: `LootopiaTeams` groups player ids by the playlist's team size (one, two or four), the server's rules
 refuse damage between team-mates, and a match is won by the last side standing rather than the last player. Nothing
 about that needs a byte on the wire: the grouping is arithmetic on the id, so the server, every client and a replay
-agree on who is with whom. What is still missing is anything a team-mate *sees*: no colour on their avatar, no mark on
-the minimap, and no team score — the HUD paints teams as strangers.
+agree on who is with whom.
+
+What a side *shows* is deliberately small, because this is a HUD-sized change rather than a team-shaped game: the
+minimap marks team-mates in cyan and everybody else in red (grey once they have left), the feed says `TEAM-MATE` when
+one of yours is eliminated or does the eliminating, and a round won by your side reads `VICTORY ROYALE` even if you
+were not the one left standing. Avatars are not tinted — every remote avatar is a clone that shares the template's
+materials, so a colour would recolour the whole island — and there is no team score.
 
 Offline that size is the bot count. `LootopiaIslandBuilder` drops that many `LootopiaBotController`s on the island —
 each one an `AIController` running the ported `updateBots` behaviour tree: sight from an `AIPerception`, legs from a
