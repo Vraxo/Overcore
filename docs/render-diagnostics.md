@@ -85,6 +85,17 @@ rather than a half-counted one.
 - **Nothing is a timing.** These are counts, and count-based work is cheap enough to leave on: four increments per
   draw.
 
+## 3a. A frame that can be compared
+
+A frame time is only a number about the scene if the scene is the same one. The template's **F4** cycles five fixed
+cameras (`LootopiaBenchmarkViews`: `meadow`, `peaks`, `shore`, `storm`, `loot`) with fixed poses, a fixed 64° field of
+view and — while one is active — a disabled player controller, so nothing moves between two runs. The benchmark names
+the camera in its summary, because a frame time without its viewpoint is not reproducible.
+
+This is the native counterpart of the browser build's `?benchmark=meadow|bend|village|frost`, and deliberately not a
+copy of it: those names are places on its island. The property that matters is the one it shares — a fixed viewpoint,
+a fixed FOV and a fixed draw set — which is what makes two builds comparable at all rather than comparable-looking.
+
 ## 3b. The GPU's own time, per pass
 
 `RenderDiagnostics.GpuPasses` comes from `GL_TIME_ELAPSED` timestamp queries in `OpenGLGpuTimer`, bracketing **each

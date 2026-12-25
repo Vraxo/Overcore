@@ -25,6 +25,12 @@ namespace Overcore.Networking;
 /// readout rather than a renderer.
 /// </para>
 /// <para>
+/// <b>F4</b> cycles the fixed benchmark cameras (<see cref="LootopiaBenchmarkViews"/>): the meadow, the peaks, the
+/// shore, the storm wall and a pickup, each with a fixed pose, field of view and draw set, then back to the player's
+/// camera. A benchmark run while one is active names it in the summary, because a frame time without its viewpoint is
+/// a number nobody can reproduce.
+/// </para>
+/// <para>
 /// The readout is refreshed four times a second: a Text re-lays out when its content changes, and typing at frame
 /// rate would cost more than the thing being measured. The numbers themselves come from
 /// <see cref="RenderDiagnostics"/>, which the colour pass publishes when it finishes.
@@ -37,6 +43,9 @@ public class LootopiaDiagnostics : Script
 
     /// <summary>The key that cycles the debug view.</summary>
     public Key CycleViewKey { get; set; } = Key.F3;
+
+    /// <summary>The key that cycles the fixed benchmark cameras, and then hands the camera back to the player.</summary>
+    public Key CycleCameraKey { get; set; } = Key.F4;
 
     /// <summary>How long a benchmark measures for, after its warm-up. Seconds.</summary>
     public float BenchmarkSeconds { get; set; } = 5f;
@@ -55,6 +64,9 @@ public class LootopiaDiagnostics : Script
 
     private readonly List<float> _frameMs = [];
     private Text? _text;
+    private Camera? _camera;
+    private LootopiaPlayerController? _controller;
+    private float? _freeFieldOfView;
 
     private float _readoutTimer;
     private float _benchmarkElapsed;
@@ -74,6 +86,18 @@ public class LootopiaDiagnostics : Script
         if (Input.WasKeyPressed(BenchmarkKey))
         {
             BeginBenchmark();
+        }
+
+        if (Input.WasKeyPressed(CycleCameraKey))
+        {
+            SetView(LootopiaBenchmarkViews.Next(ActiveView));
+        }
+
+        if (ActiveView is not null)
+        {
+            // Re-applied every frame rather than once: a camera-owned-by-nobody is a camera that stays put, and a
+            // skipped frame here would be a benchmark frame from somewhere else.
+            ApplyView();
         }
 
         if (Input.WasKeyPressed(CycleViewKey))
@@ -105,6 +129,100 @@ public class LootopiaDiagnostics : Script
             _readoutTimer = ReadoutInterval;
             ShowReadout();
         }
+    }
+
+    /// <summary>
+    /// The fixed camera in use, or null when the player owns the camera. Setting it through <see cref="SetView"/>
+    /// disables the player controller, which is the point: a comparison frame has to be the same frame twice.
+    /// </summary>
+    public string? ActiveView { get; private set; }
+
+    /// <summary>
+    /// Switches to a fixed benchmark camera, or back to the player's when <paramref name="name"/> is null or unknown.
+    /// The controller is disabled while a view is active and re-enabled when it is left, and the camera's own field of
+    /// view is restored, so the view is a mode rather than a change to the project.
+    /// </summary>
+    public void SetView(string? name)
+    {
+        if (name is not null && !LootopiaBenchmarkViews.TryGet(name, out _))
+        {
+            name = null;
+        }
+
+        ActiveView = name;
+        if (name is null)
+        {
+            if (_controller is not null)
+            {
+                _controller.Enabled = true;
+            }
+
+            if (_camera is not null && _freeFieldOfView is { } fieldOfView)
+            {
+                _camera.FieldOfView = fieldOfView;
+            }
+
+            _freeFieldOfView = null;
+            Log("Benchmark camera: back to the player.");
+            ShowReadout();
+            return;
+        }
+
+        _controller ??= FindController();
+        if (_controller is not null)
+        {
+            _controller.Enabled = false;
+        }
+
+        _camera ??= GameObject?.scene?.MainCamera;
+        if (_camera is not null)
+        {
+            _freeFieldOfView ??= _camera.FieldOfView;
+            LootopiaBenchmarkViews.TryGet(name, out LootopiaBenchmarkView view);
+            _camera.FieldOfView = view.FieldOfView;
+        }
+
+        ApplyView();
+        LootopiaBenchmarkViews.TryGet(name, out LootopiaBenchmarkView active);
+        Log(FormattableString.Invariant(
+            $"Benchmark camera: {active.Name} at ({active.Position.X:0.0}, {active.Position.Y:0.00}, {active.Position.Z:0.0}), yaw {active.Yaw:0.00}, pitch {active.Pitch:0.00}."));
+        ShowReadout();
+    }
+
+    /// <summary>Puts the camera where the active view says, every frame: nothing else is allowed to move it.</summary>
+    private void ApplyView()
+    {
+        if (ActiveView is null || !LootopiaBenchmarkViews.TryGet(ActiveView, out LootopiaBenchmarkView view))
+        {
+            return;
+        }
+
+        _camera ??= GameObject?.scene?.MainCamera;
+        if (_camera?.GameObject is not { } cameraObject)
+        {
+            return;
+        }
+
+        cameraObject.Transform.WorldPosition = view.Position;
+        cameraObject.Transform.WorldRotation = LootopiaPlayerController.LookRotation(view.Forward);
+    }
+
+    private LootopiaPlayerController? FindController()
+    {
+        if (GameObject?.scene is not { } scene)
+        {
+            return null;
+        }
+
+        foreach (GameObject candidate in scene.GameObjects)
+        {
+            if (candidate.GetComponent<LootopiaPlayerController>() is { } controller)
+            {
+                return controller;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -204,9 +322,13 @@ public class LootopiaDiagnostics : Script
             gpu = FormattableString.Invariant($"{gpu} ({breakdown})");
         }
 
+        // The camera the number was measured from, in the line itself: a frame time without its viewpoint is a number
+        // nobody can reproduce, and the fixed views exist to make exactly those numbers comparable.
+        string camera = ActiveView is null ? "free camera" : FormattableString.Invariant($"view {ActiveView}");
+
         return string.Format(CultureInfo.InvariantCulture,
             "Benchmark: {0} frames over {1:0.0} s — {2:0.0} fps avg, {3:0.00} ms avg / {4:0.00} min / {5:0.00} p99 / "
-            + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10}) — {11}",
+            + "{6:0.00} worst — {7} calls, {8} tris, {9} inst ({10}) — {11} — {12}",
             sorted.Count,
             BenchmarkSeconds,
             1000.0 / Math.Max(average, 0.001),
@@ -218,7 +340,8 @@ public class LootopiaDiagnostics : Script
             FormatCount(counters.Triangles),
             FormatCount(counters.Instances),
             RenderDiagnostics.Describe(RenderDiagnostics.View),
-            gpu);
+            gpu,
+            camera);
     }
 
     private void ShowReadout()
@@ -242,8 +365,9 @@ public class LootopiaDiagnostics : Script
         StringBuilder builder = new();
         builder.Append(FormattableString.Invariant(
             $"{(frameMs > 0f ? 1000.0 / frameMs : 0f):0} fps · {frameMs:0.0} ms{gpu}\n"));
+        string view = ActiveView is null ? string.Empty : FormattableString.Invariant($" · view {ActiveView}");
         builder.Append(FormattableString.Invariant(
-            $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst · render {RenderQuality.Scale * 100f:0}%\n"));
+            $"{counters.DrawCalls} calls · {FormatCount(counters.Triangles)} tris · {FormatCount(counters.Instances)} inst · render {RenderQuality.Scale * 100f:0}%{view}\n"));
 
         if (_benchmarking)
         {
