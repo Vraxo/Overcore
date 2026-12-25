@@ -127,6 +127,19 @@ The comparison it enables is the point: a wall-clock average that matches the GP
 that does not is a frame the CPU could not submit in time. That is the difference between turning a setting down and
 looking for the wrong bug.
 
+## 3c. A frame you can keep
+
+**F12** toggles snapshots: one a second, to `Snapshots/snap_<date>_<time>.png`, on both backends through the same
+`SnapshotWriter`. The captured image is the **composite** — the scene after tone mapping, bloom and grain, before the UI
+is drawn over it — so a snapshot is the picture and not the editor around it, at interface resolution rather than window
+resolution. That is the frame a build with no editor at all would show, which is what makes it comparable with one.
+
+The writer owns the parts that fail quietly. It creates its directory, because `Snapshots/` need not exist on a fresh
+checkout. It forces the extension to `.png` rather than trusting the caller, because a PNG called `.bmp` is a file that
+opens in one viewer and not the next. And it owns the row order: OpenGL's first row is the bottom of the image and says
+so, while Veldrid's staging copy is top-down and reads the channel order off the staging texture's own format instead of
+assuming BGRA — a red/blue swap is a plausible-looking image that a comparison would blame on the renderer.
+
 ## 4. The benchmark
 
 `LootopiaDiagnostics.BeginBenchmark()` — bound to **F2** — discards half a second of warm-up (shader compiles, first
@@ -157,6 +170,8 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
 - **In a script:** `RenderDiagnostics.View = DebugView.Indirect;` and read `RenderDiagnostics.LastFrame`. Both are
   process-wide because the thing they describe is singular — one screen, one view, one last frame — and because a
   script has no handle on the renderer to ask.
+- **For a capture:** **F12**, then look in `Snapshots/`. One per second while it is on, `.png`, the composite at
+  interface resolution — the picture, without the editor drawn over it (§3c).
 - **In a custom shader:** `uDebugView` is declared in the built-in stages; a variant that wants to honour the views
   declares the same uniform and branches on the same numbers, and one that ignores it draws its own frame in every
   view, which is its own kind of answer.
@@ -176,7 +191,9 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   breakdown; the bookkeeping (`GpuPassTimings`) and the formatting are backend-neutral, so a backend that grows
   queries would only have to publish into them. The numbers themselves are also driver-reported and unvalidated: no
   test in this repository runs a GL context, so the ring and the averaging are tested and the queries are not.
-- **No capture/compare tooling.** The three.js build also keeps reference captures in `docs/graphics/` for a visual
-  diff. This is the measurement half of that loop, not the diff half.
+- **Captures are written, never compared.** §3c gives the three.js build's `docs/graphics/` loop its capture half — a
+  key, a fixed camera, a PNG, either backend — but nothing diffs two captures, so a regression is still found by
+  looking at them side by side. A tolerance comparison needs a per-pixel delta and a home for the baselines, and it
+  would have to run inside a job that has a GPU, which the current CI matrix does not.
 - **The channels are per-material-invariant.** There is no per-object debug tint (e.g. "show me which objects are
   instanced"), which would be a fourth per-draw uniform and a different increment.

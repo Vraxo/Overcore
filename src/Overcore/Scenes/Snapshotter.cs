@@ -1,4 +1,5 @@
 ﻿using Overcore.Core.Logging;
+using Overcore.Rendering;
 using System.Runtime.InteropServices;
 using Veldrid;
 
@@ -38,6 +39,14 @@ public class Snapshotter : IDisposable
         _snapshotPending = true;
     }
 
+    /// <summary>Saves the copied frame as a PNG, if a copy was recorded since the last save.</summary>
+    /// <param name="path">Where to write. The extension is replaced with <c>.png</c>.</param>
+    /// <remarks>
+    /// The staging texture keeps the swapchain's format, which is <c>B8_G8_R8_A8</c> on most platforms but not all,
+    /// so the channel order is read from the texture rather than assumed; a wrong assumption here produces a
+    /// plausible-looking image with red and blue traded, which is the kind of bug a screenshot comparison would blame
+    /// on the renderer.
+    /// </remarks>
     public void SaveCopiedData(string path)
     {
         if (!_snapshotPending || _stagingTexture is null)
@@ -50,12 +59,30 @@ public class Snapshotter : IDisposable
             MappedResource mapped = _graphicsDevice.Map(_stagingTexture, MapMode.Read);
             try
             {
-                _ = Directory.CreateDirectory(Path.GetDirectoryName(path));
-                using (var stream = new FileStream(path, FileMode.Create))
+                int width = (int)_width;
+                int height = (int)_height;
+                int rowPitch = (int)mapped.RowPitch;
+                byte[] raw = new byte[checked(rowPitch * height)];
+                Marshal.Copy(mapped.Data, raw, 0, raw.Length);
+
+                bool bgra = _stagingTexture.Format is PixelFormat.B8_G8_R8_A8_UNorm
+                    or PixelFormat.B8_G8_R8_A8_UNorm_SRgb;
+                byte[] rgba = new byte[checked(width * height * 4)];
+                for (int y = 0; y < height; y++)
                 {
-                    SaveAsBmp(stream, (int)_width, (int)_height, mapped);
+                    int source = y * rowPitch;
+                    int target = y * width * 4;
+                    for (int x = 0; x < width; x++, source += 4, target += 4)
+                    {
+                        rgba[target] = raw[source + (bgra ? 2 : 0)];
+                        rgba[target + 1] = raw[source + 1];
+                        rgba[target + 2] = raw[source + (bgra ? 0 : 2)];
+                        rgba[target + 3] = raw[source + 3];
+                    }
                 }
-                Logger.Info($"[Snapshotter] Saved snapshot to '{path}'");
+
+                // The staging copy starts at the top row, so nothing needs flipping.
+                _ = SnapshotWriter.Save(path, rgba, width, height, rowsBottomUp: false);
             }
             finally
             {
@@ -66,56 +93,6 @@ public class Snapshotter : IDisposable
         catch (Exception e)
         {
             Logger.Error($"[Snapshotter] Error saving snapshot: {e.Message}");
-        }
-    }
-
-    private static void SaveAsBmp(Stream stream, int width, int height, MappedResource map)
-    {
-        int rowPitch = (int)map.RowPitch;
-        int bytesPerPixel = 4; // Assuming a 32-bit format like BGRA or RGBA
-        int bmpRowPitch = ((width * 3) + 3) & ~3;
-        int imageSize = bmpRowPitch * height;
-        int fileSize = 54 + imageSize;
-
-        using var writer = new BinaryWriter(stream);
-        // File Header
-        writer.Write((byte)'B');
-        writer.Write((byte)'M');
-        writer.Write(fileSize);
-        writer.Write((ushort)0);
-        writer.Write((ushort)0);
-        writer.Write(54); // Offset to pixel data
-
-        // DIB Header (BITMAPINFOHEADER)
-        writer.Write(40); // Header size
-        writer.Write(width);
-        writer.Write(height);
-        writer.Write((ushort)1); // Planes
-        writer.Write((ushort)24); // Bits per pixel
-        writer.Write(0); // Compression
-        writer.Write(imageSize);
-        writer.Write(0); // X Pixels per meter (not important)
-        writer.Write(0); // Y Pixels per meter (not important)
-        writer.Write(0); // Colors in palette
-        writer.Write(0); // Important colors
-
-        // Pixel Data
-        byte[] rowBuffer = new byte[rowPitch];
-        byte[] bmpRowBuffer = new byte[bmpRowPitch];
-
-        // Write rows from bottom to top
-        for (int y = height - 1; y >= 0; y--)
-        {
-            Marshal.Copy(map.Data + (y * rowPitch), rowBuffer, 0, rowPitch);
-            int bmpIndex = 0;
-            for (int x = 0; x < width * bytesPerPixel; x += bytesPerPixel)
-            {
-                // Veldrid swapchain on Windows is typically BGRA. We need to write BGR.
-                bmpRowBuffer[bmpIndex++] = rowBuffer[x];     // B
-                bmpRowBuffer[bmpIndex++] = rowBuffer[x + 1]; // G
-                bmpRowBuffer[bmpIndex++] = rowBuffer[x + 2]; // R
-            }
-            writer.Write(bmpRowBuffer);
         }
     }
 

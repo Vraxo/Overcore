@@ -32,6 +32,9 @@ public class OpenTKRenderer : IRenderer, IDisposable
 
     // One-shot guard for the LUT shape warning: a bad LUT asset must not spam the log every frame.
     private bool _lutWarned;
+
+    // A capture asked for on one frame and completed at the end of it: null unless a snapshot is pending.
+    private string? _snapshotPath;
     private readonly bool _renderImGui;
     private Vector2i _viewportSize = new(1, 1);
     private bool _viewportConfiguredThisFrame;
@@ -415,8 +418,64 @@ public class OpenTKRenderer : IRenderer, IDisposable
         GL.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     }
     public void OnWindowResized() { }
-    public void RequestSnapshot(string path) { /* Not implemented */ }
-    public void ProcessSnapshot() { /* Not implemented */ }
+    /// <summary>Asks for the frame that is about to render to be saved to <paramref name="path"/>.</summary>
+    /// <param name="path">Where to write. The extension is replaced with <c>.png</c>.</param>
+    /// <remarks>
+    /// The request is taken now and served at the end of the frame, because the pixels do not exist until then. A
+    /// second request before the first is served replaces it rather than queueing: a capture is a request for the
+    /// next frame, and two captures a frame apart are two different frames, not one.
+    /// </remarks>
+    public void RequestSnapshot(string path)
+    {
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            _snapshotPath = path;
+        }
+    }
+
+    /// <summary>Writes the frame the renderer has just finished drawing, if one was requested.</summary>
+    /// <remarks>
+    /// The capture is the composite — the scene after tone mapping and every pass, before the UI is drawn over it —
+    /// so a snapshot is the image and not the editor around it, at interface resolution rather than window
+    /// resolution. That is what makes it comparable with a screenshot taken by a build that has no editor at all.
+    /// <para>
+    /// A failure is logged and dropped: a broken capture must not take down the frame it was measuring.
+    /// </para>
+    /// </remarks>
+    public void ProcessSnapshot()
+    {
+        if (_snapshotPath is not { } path)
+        {
+            return;
+        }
+
+        _snapshotPath = null;
+
+        int width = _viewportSize.X;
+        int height = _viewportSize.Y;
+        int composite = _postProcessor.CompositeFramebuffer;
+        if (width <= 0 || height <= 0 || composite == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            byte[] rgba = new byte[checked(width * height * 4)];
+
+            // The composite is the image; framebuffer zero is the window, which would also capture the UI.
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, composite);
+            GL.ReadPixels(0, 0, width, height, PixelFormat.Rgba, PixelType.UnsignedByte, rgba);
+            GL.BindFramebuffer(FramebufferTarget.Framebuffer, 0);
+
+            // OpenGL's first row is the bottom of the image; the encoder wants the top.
+            _ = SnapshotWriter.Save(path, rgba, width, height, rowsBottomUp: true);
+        }
+        catch (Exception e)
+        {
+            Logger.Error($"[Snapshot] Could not capture the frame: {e.Message}");
+        }
+    }
     /// <summary>Mutable holder for one camera's pass state: the locals the imperative frame sequence built by
     /// hand, now computed once per camera so extra target-bound cameras can run the same pass into a
     /// <see cref="RenderTexture"/>.</summary>

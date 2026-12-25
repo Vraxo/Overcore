@@ -210,7 +210,9 @@ public abstract class Engine
             if (_snapshotTimer >= SnapshotInterval)
             {
                 _snapshotTimer -= SnapshotInterval;
-                string path = $"Snapshots/snap_{DateTime.Now:yyyyMMdd_HHmmss_fff}.bmp";
+                // Named .png because that is what a snapshot is: both backends write PNG through SnapshotWriter, so a
+                // folder of captures from either one opens in the same viewer.
+                string path = $"Snapshots/snap_{DateTime.Now:yyyyMMdd_HHmmss_fff}.png";
 
                 Renderer.RequestSnapshot(path);
             }
