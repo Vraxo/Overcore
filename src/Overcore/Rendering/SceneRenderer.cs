@@ -86,11 +86,53 @@ public class SceneRenderer : IDisposable
     internal Pipeline _skinnedTransparentDoubleSidedPipeline;
     internal Pipeline _skinnedOutlinePipeline;
 
+    // Wireframe twins of the colour-pass pipelines: built the first time the Wireframe channel is drawn against a
+    // given target (a Veldrid pipeline bakes its fill mode) and dropped with that target. Null when the view is not
+    // wireframe or this device cannot fill a polygon as lines, which is what the selection helpers below test.
+    internal WireframePipelines? _wireframe;
+    internal Func<WireframePipelines>? _wireframeFactory;
+
     // Instanced static pipelines: the opaque states with a second, per-instance vertex layout bound at slot 1.
     internal readonly Shader _instancedVertexShader;
     internal readonly VertexLayoutDescription _instanceLayout;
     internal Pipeline _instancedPipeline;
     internal Pipeline _instancedDoubleSidedPipeline;
+
+    /// <summary>
+    /// The colour-pass pipeline for a material draw: its wireframe twin when the frame is drawn in that channel and
+    /// the device fills lines, the solid pipeline otherwise. Every draw asks here rather than reading a field, so the
+    /// channel is one decision per draw and never a second code path that drifts from the first.
+    /// </summary>
+    internal Pipeline MaterialPipeline(bool transparent, bool doubleSided, bool skinned)
+    {
+        if (_wireframe is { } wireframe)
+        {
+            if (transparent)
+            {
+                return skinned
+                    ? doubleSided ? wireframe.SkinnedTransparentDoubleSided : wireframe.SkinnedTransparent
+                    : doubleSided ? wireframe.TransparentDoubleSided : wireframe.Transparent;
+            }
+
+            return skinned
+                ? doubleSided ? wireframe.SkinnedDoubleSided : wireframe.Skinned
+                : doubleSided ? wireframe.DoubleSided : wireframe.Opaque;
+        }
+
+        return transparent
+            ? skinned
+                ? doubleSided ? _skinnedTransparentDoubleSidedPipeline : _skinnedTransparentPipeline
+                : doubleSided ? _transparentDoubleSidedPipeline : _transparentPipeline
+            : skinned
+                ? doubleSided ? _skinnedDoubleSidedPipeline : _skinnedPipeline
+                : doubleSided ? _doubleSidedPipeline : _pipeline;
+    }
+
+    /// <summary>The instanced twin of <see cref="MaterialPipeline"/>, for a run submitted as instances.</summary>
+    internal Pipeline InstancedPipeline(bool doubleSided) =>
+        _wireframe is { } wireframe
+            ? doubleSided ? wireframe.InstancedDoubleSided : wireframe.Instanced
+            : doubleSided ? _instancedDoubleSidedPipeline : _instancedPipeline;
 
     // §4.4 prepass: the scene vertex stages over a normal-only fragment stage, against the depth+normal
     // target (see SceneRendererPipelines.SetPrepassFramebuffer). Opaque states only.
@@ -270,6 +312,8 @@ public class SceneRenderer : IDisposable
 
     public void Dispose()
     {
+        _wireframe?.Dispose();
+        _wireframe = null;
         _pipeline?.Dispose();
         _doubleSidedPipeline?.Dispose();
         _transparentPipeline?.Dispose();

@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Core;
+using Overcore.Core.Logging;
 using Overcore.Rendering;
 using Overcore.Rendering.Culling;
 using Overcore.Rendering.Shadows;
@@ -76,11 +77,12 @@ internal sealed class SceneRendererPipelines
             alphaFunction: BlendFunction.Add));
 
         GraphicsPipelineDescription MakeMaterialPipeline(DepthStencilStateDescription depthState,
-            BlendStateDescription blendState, FaceCullMode cullMode, bool skinned = false) => new()
+            BlendStateDescription blendState, FaceCullMode cullMode, PolygonFillMode fill = PolygonFillMode.Solid,
+            bool skinned = false) => new()
         {
             BlendState = blendState,
             DepthStencilState = depthState,
-            RasterizerState = new RasterizerStateDescription(cullMode, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
+            RasterizerState = new RasterizerStateDescription(cullMode, fill, FrontFace.Clockwise, true, false),
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ResourceLayouts = skinned
                 ? new[] { _renderer._mvpLayout, _renderer.TextureLayout, _renderer.MaterialLayout, _renderer._environmentLayout, _renderer._shadowLayout, _renderer._boneLayout }
@@ -101,11 +103,11 @@ internal sealed class SceneRendererPipelines
         // The instanced twins: the opaque states over the static fragment stage, with the per-vertex layout and
         // the per-instance layout side by side. Transparent instancing is not built in this increment — the
         // render list never marks a blended run instanced, so no pipeline exists for it to need.
-        GraphicsPipelineDescription MakeInstancedPipeline(FaceCullMode cullMode) => new()
+        GraphicsPipelineDescription MakeInstancedPipeline(FaceCullMode cullMode, PolygonFillMode fill = PolygonFillMode.Solid) => new()
         {
             BlendState = BlendStateDescription.SingleOverrideBlend,
             DepthStencilState = mainDepthStencilState,
-            RasterizerState = new RasterizerStateDescription(cullMode, PolygonFillMode.Solid, FrontFace.Clockwise, true, false),
+            RasterizerState = new RasterizerStateDescription(cullMode, fill, FrontFace.Clockwise, true, false),
             PrimitiveTopology = PrimitiveTopology.TriangleList,
             ResourceLayouts = new[] { _renderer._mvpLayout, _renderer.TextureLayout, _renderer.MaterialLayout, _renderer._environmentLayout, _renderer._shadowLayout },
             ShaderSet = new ShaderSetDescription(
@@ -162,6 +164,67 @@ internal sealed class SceneRendererPipelines
             ShaderSet = new ShaderSetDescription(new[] { _renderer._vertexLayout }, new[] { _renderer._skinnedOutlineVertexShader, _renderer._skinnedOutlineFragmentShader }),
             Outputs = framebuffer.OutputDescription
         });
+
+        // The wireframe twins are a recipe here, not ten pipelines: a pipeline is a device call and most sessions
+        // never open that channel, so they are cooked on first use (EnsureWireframe) and dropped with the target they
+        // were built against. Only the colour pass has them — the shadow prepass, the §4.4 prepass and the outline
+        // passes draw in views that are never wireframe, and a wireframe outline would be a line drawn inside a line.
+        _renderer._wireframe?.Dispose();
+        _renderer._wireframe = null;
+        if (_renderer._graphicsDevice.Features.FillModeWireframe)
+        {
+            _renderer._wireframeFactory = () =>
+            {
+                WireframePipelines wireframe = new()
+                {
+                    Opaque = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.Back, PolygonFillMode.Wireframe)),
+                    DoubleSided = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.None, PolygonFillMode.Wireframe)),
+                    Transparent = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        transparentDepthStencilState, transparentBlend, FaceCullMode.Back, PolygonFillMode.Wireframe)),
+                    TransparentDoubleSided = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        transparentDepthStencilState, transparentBlend, FaceCullMode.None, PolygonFillMode.Wireframe)),
+                    Skinned = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.Back, PolygonFillMode.Wireframe, skinned: true)),
+                    SkinnedDoubleSided = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        mainDepthStencilState, BlendStateDescription.SingleOverrideBlend, FaceCullMode.None, PolygonFillMode.Wireframe, skinned: true)),
+                    SkinnedTransparent = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        transparentDepthStencilState, transparentBlend, FaceCullMode.Back, PolygonFillMode.Wireframe, skinned: true)),
+                    SkinnedTransparentDoubleSided = factory.CreateGraphicsPipeline(MakeMaterialPipeline(
+                        transparentDepthStencilState, transparentBlend, FaceCullMode.None, PolygonFillMode.Wireframe, skinned: true)),
+                    Instanced = factory.CreateGraphicsPipeline(MakeInstancedPipeline(FaceCullMode.Back, PolygonFillMode.Wireframe)),
+                    InstancedDoubleSided = factory.CreateGraphicsPipeline(MakeInstancedPipeline(FaceCullMode.None, PolygonFillMode.Wireframe)),
+                };
+                return wireframe;
+            };
+        }
+        else
+        {
+            _renderer._wireframeFactory = null;
+            if (!_warnedNoLineFill)
+            {
+                _warnedNoLineFill = true;
+                Logger.Warning("[Render] This device cannot fill a polygon as lines, so the wireframe channel draws the lit frame.");
+            }
+        }
+    }
+
+    /// <summary>Whether the "no line fill" warning has been said once, so a resize does not repeat it every frame.</summary>
+    private bool _warnedNoLineFill;
+
+    /// <summary>
+    /// Builds the wireframe twins on first use. Cheap to call every frame: it returns immediately once built, when the
+    /// view is not <see cref="DebugView.Wireframe"/>, or when this device has no line fill to switch to.
+    /// </summary>
+    internal void EnsureWireframe()
+    {
+        if (_renderer._wireframe is not null || _renderer._wireframeFactory is null || RenderDiagnostics.View != DebugView.Wireframe)
+        {
+            return;
+        }
+
+        _renderer._wireframe = _renderer._wireframeFactory();
     }
 
     /// <summary>
@@ -217,5 +280,37 @@ internal sealed class SceneRendererPipelines
         _renderer._prepassInstancedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.None, instanced: true));
         _renderer._prepassSkinnedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.Back, skinned: true));
         _renderer._prepassSkinnedDoubleSidedPipeline = factory.CreateGraphicsPipeline(MakePrepassPipeline(FaceCullMode.None, skinned: true));
+    }
+}
+
+/// <summary>
+/// The colour pass's pipelines with the fill mode switched to lines: Veldrid bakes the fill into the pipeline the way
+/// OpenGL keeps it in a global polygon mode, so the debug channel costs ten pipelines here and one state change there.
+/// </summary>
+internal sealed class WireframePipelines : IDisposable
+{
+    internal Pipeline Opaque = null!;
+    internal Pipeline DoubleSided = null!;
+    internal Pipeline Transparent = null!;
+    internal Pipeline TransparentDoubleSided = null!;
+    internal Pipeline Skinned = null!;
+    internal Pipeline SkinnedDoubleSided = null!;
+    internal Pipeline SkinnedTransparent = null!;
+    internal Pipeline SkinnedTransparentDoubleSided = null!;
+    internal Pipeline Instanced = null!;
+    internal Pipeline InstancedDoubleSided = null!;
+
+    public void Dispose()
+    {
+        Opaque?.Dispose();
+        DoubleSided?.Dispose();
+        Transparent?.Dispose();
+        TransparentDoubleSided?.Dispose();
+        Skinned?.Dispose();
+        SkinnedDoubleSided?.Dispose();
+        SkinnedTransparent?.Dispose();
+        SkinnedTransparentDoubleSided?.Dispose();
+        Instanced?.Dispose();
+        InstancedDoubleSided?.Dispose();
     }
 }

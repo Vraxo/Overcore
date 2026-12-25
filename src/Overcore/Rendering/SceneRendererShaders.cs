@@ -389,8 +389,9 @@ internal static class SceneRendererShaders
                     // Debug channels replace the final colour rather than tinting it, and skip fog, because a fogged
                     // albedo view is a lie about the albedo (the OpenGL stage's rule, byte for byte in meaning). They
                     // sit ahead of the lightmap's early return so a lightmapped surface answers the same question a
-                    // lit one does. 9 is the wireframe view: the OpenGL backend switches the polygon mode for it, and
-                    // this one still draws the shading path, so the channel is left alone rather than faked.
+                    // lit one does. 9 is the wireframe view: both backends switch the fill to lines for it — OpenGL
+                    // with a polygon mode, this one with a twin of every colour-pass pipeline — and the shading is
+                    // left alone, so the channel shows where the edges are without hiding what the fragments cost.
                     if (DebugSettings.x > 0.5)
                     {
                         int channel = int(DebugSettings.x + 0.5);

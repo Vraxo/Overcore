@@ -55,7 +55,9 @@ internal sealed class SceneRendererRenderPass
         _drawCalls = 0;
         _triangles = 0L;
         _instances = 0L;
-        commandList.SetPipeline(_renderer._pipeline);
+        // Before the first draw, because every draw below picks its pipeline from the channel this frame is in.
+        _renderer.Pipelines.EnsureWireframe();
+        commandList.SetPipeline(_renderer.MaterialPipeline(transparent: false, doubleSided: false, skinned: false));
         _renderer.Environment.EnsureShadowSet(shadowMap, localShadowMap);
         List<GameObject> sceneObjects = [.. scene];
         List<Light> litLights = [.. lights];
@@ -303,7 +305,7 @@ internal sealed class SceneRendererRenderPass
         var firstCenter = new Vector3(first.Model.M41, first.Model.M42, first.Model.M43);
         EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, firstCenter, skybox?.CubeMapTexture, resources);
 
-        commandList.SetPipeline(run.Material.DoubleSided ? _renderer._instancedDoubleSidedPipeline : _renderer._instancedPipeline);
+        commandList.SetPipeline(_renderer.InstancedPipeline(run.Material.DoubleSided));
         _renderer.Environment.EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
         commandList.SetGraphicsResourceSet(3, _renderer._environmentSet!);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
@@ -342,7 +344,7 @@ internal sealed class SceneRendererRenderPass
         VeldridMeshRendererData data = backendDataProvider(run.First.Renderer);
         EnvironmentProbeBinding environment = SceneRendererEnvironment.GetEnvironmentBinding(sceneObjects, run.First.WorldCenter, skybox?.CubeMapTexture, resources);
 
-        commandList.SetPipeline(run.DoubleSided ? _renderer._instancedDoubleSidedPipeline : _renderer._instancedPipeline);
+        commandList.SetPipeline(_renderer.InstancedPipeline(run.DoubleSided));
         _renderer.Environment.EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
         commandList.SetGraphicsResourceSet(3, _renderer._environmentSet!);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
@@ -418,13 +420,7 @@ internal sealed class SceneRendererRenderPass
         EnvironmentProbeBinding environment = default,
         bool skinned = false)
     {
-        commandList.SetPipeline(transparent
-            ? material.DoubleSided
-                ? skinned ? _renderer._skinnedTransparentDoubleSidedPipeline : _renderer._transparentDoubleSidedPipeline
-                : skinned ? _renderer._skinnedTransparentPipeline : _renderer._transparentPipeline
-            : material.DoubleSided
-                ? skinned ? _renderer._skinnedDoubleSidedPipeline : _renderer._doubleSidedPipeline
-                : skinned ? _renderer._skinnedPipeline : _renderer._pipeline);
+        commandList.SetPipeline(_renderer.MaterialPipeline(transparent, material.DoubleSided, skinned));
         _renderer.Environment.EnsureEnvironment(environment.Local, environment.Secondary, environment.Global, sampler);
         commandList.SetGraphicsResourceSet(3, _renderer._environmentSet!);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);

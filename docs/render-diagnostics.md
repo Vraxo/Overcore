@@ -5,7 +5,8 @@ for what a frame cost**. Both are engine state (`Overcore.Rendering.RenderDiagno
 backend, and exposed in a template by two keys.
 
 > **Status: landed on both backends.** `DebugView` channels are drawn by the OpenGL `scene.frag` / `skin.frag` plus a
-> rasteriser state for wireframe, and by the Veldrid scene stage through one uniform in its lighting block;
+> rasteriser state for wireframe, and by the Veldrid scene stage through one uniform in its lighting block plus a
+> wireframe twin of each colour-pass pipeline;
 > `FrameCounters` are counted where the draws happen and published when the colour pass finishes, on either backend;
 > `GL_TIME_ELAPSED` queries publish the GPU's own frame time on OpenGL (§3b). The Lootopia template binds **F2**
 > (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is not.
@@ -52,10 +53,13 @@ Two decisions worth stating:
 
 - **The channels replace the colour rather than tinting it**, and **fog is skipped** in them. A fogged albedo view is
   a lie about the albedo, and a view that is 80 % lit frame is not a view of anything.
-- **Wireframe is a polygon mode, not a shader branch.** It is set once around the object passes and cleared before
+- **Wireframe is a fill mode, not a shader branch.** OpenGL sets it once around the object passes and clears it before
   the pass returns, because it is a state change rather than a per-draw decision — and because a wireframe that
-  skipped the fragment work would not tell you what the fragment work costs. Veldrid has no such switch yet, so its
-  channel 9 draws the lit frame (§6).
+  skipped the fragment work would not tell you what the fragment work costs. Veldrid bakes fill into the pipeline, so
+  the same channel costs ten pipelines there: the colour pass's ten states with `PolygonFillMode.Wireframe`.
+  They are cooked the first time the channel is drawn against a target and dropped when that target changes, so a
+  session that never opens the view never pays for them. A device whose `FillModeWireframe` feature is absent cannot
+  fill lines at all; it warns once and draws the lit frame, which is the only thing left to draw.
 
 The Veldrid stage implements the same table with one difference it states rather than hides: its channel 8 reads the
 global environment probe's irradiance cube, because that backend lights probes from cubes rather than from a
@@ -143,10 +147,9 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
   reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
   use it.
-- **Veldrid's wireframe channel is not wired, and neither backend's output is compared.** Channels 1-8 answer on
-  both backends now, but channel 9 needs a rasteriser state switch that backend does not have; and neither
-  implementation is checked by a test that draws — the source pins say the branch exists, not that it shows the right
-  input.
+- **Neither backend's output is compared.** All nine channels answer on both backends now — channel 9 on Veldrid
+  through its pipeline twins — but neither implementation is checked by a test that draws: the source pins say the
+  branch exists, not that it shows the right input, and a wireframe pipeline cannot be built without a device.
 - **GPU timing is OpenGL's only, and whole-frame.** Veldrid has no timestamp queries, so its readout shows `gpu —`;
   and the query brackets the frame rather than each pass, so it says the GPU was slow without yet saying which pass
   was. Per-pass timings want a ring per pass and a driver to validate against.
