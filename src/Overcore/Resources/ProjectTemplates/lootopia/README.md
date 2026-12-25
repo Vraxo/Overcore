@@ -29,8 +29,16 @@ sharpness. The readout shows the current scale, and F2 freezes the loop for the 
 
 Press **F3** to cycle the debug view (albedo, normals, roughness, metallic, occlusion, shadow, emission, the
 probe field, wireframe) and **F2** to benchmark the frame: the readout in the top-left shows frame time, draw
-calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards
-(`docs/render-diagnostics.md`). The rebuild composes the same frame without touching the shader — that is the
+calls and triangles, and the benchmark reports avg/min/p99/worst over five seconds after a warm-up it discards,
+naming the camera it ran from (`docs/render-diagnostics.md`).
+
+**F4** cycles five fixed cameras — **meadow**, **peaks**, **shore**, **storm** and **loot** — each with a fixed
+pose, a 64° field of view and a different part of the island under load (grass, snow-lit peaks, ocean and sky,
+the storm wall's transparency, a pickup's point light). While one is active the player controller is disabled and
+the camera stops moving, so a benchmark number or a screenshot is comparable with another run, or with another
+build. That is this template's stand-in for the browser build's `?benchmark=meadow`: same idea, and the five
+views are this island's landmarks rather than a copy of names it does not have. **F4** past the last view hands
+the camera back to the player. The rebuild composes the same frame without touching the shader — that is the
 point of the views being the engine's.
 
 The island is **not** lightmapped, and that is a recorded decision rather than an omission: its receivers are
