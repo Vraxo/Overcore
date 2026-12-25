@@ -41,6 +41,10 @@ views are this island's landmarks rather than a copy of names it does not have. 
 the camera back to the player. The rebuild composes the same frame without touching the shader — that is the
 point of the views being the engine's.
 
+**F12** starts recording a snapshot a second into `Snapshots/`, as PNG, of the composite rather than the window — the
+picture without the editor around it, at interface resolution. Together with F4 that is the whole capture loop the
+browser build has: stand somewhere fixed, capture, compare (`docs/render-diagnostics.md` §3c).
+
 The island is **not** lightmapped, and that is a recorded decision rather than an omission: its receivers are
 lathe primitives whose parametric UVs collapse at the caps and poles, and the per-triangle fallback is coarser than
 the occlusion at island scale (a 48-segment ground triangle spans ~11.5 m). The runtime bake path it would need
