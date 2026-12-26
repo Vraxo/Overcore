@@ -1,9 +1,12 @@
 using Overcore.Netcode;
+using Overcore.Networking;
 
 namespace OvercoreServer;
 
 /// <summary>
-/// Stands in for a connected client until there is a transport: wanders, sprints, jumps and shoots from a seed.
+/// A stand-in for a connected client, used by <c>--connect</c> to load a running server over real sockets: it wanders,
+/// sprints, jumps and shoots from a seed. The bots that play (<c>--bots</c>) are <see cref="LootopiaServerBot"/>,
+/// which aims at players instead of at random.
 /// </summary>
 internal sealed class ScriptedBot(int playerId)
 {

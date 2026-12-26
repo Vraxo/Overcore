@@ -12,7 +12,8 @@ internal sealed class ServerArguments
           --project <dir>    Project to serve (default: the bundled Lootopia template)
           --scene <path>     Scene inside the project (default: Scenes/Main.yaml)
           --tick-rate <hz>   Simulation rate (default: 60)
-          --bots <n>         Players driven by scripted commands, to load the server (default: 0)
+          --bots <n>         Server-side bots that fight (default: 0). They are players like any other, so a
+                             client joining sees them as opponents.
           --deathmatch       Endless play with respawning, instead of matches with a winner
           --port <n>         Listen for clients on this UDP port
           --max-players <n>  Players the world holds, bots included (default: 16, at most 100)
