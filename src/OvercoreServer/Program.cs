@@ -55,12 +55,17 @@ static int Run(ServerArguments options)
         : null;
     simulation.Log = log;
 
-    List<(int Id, ScriptedBot Bot)> bots = [];
+    // Server-side bots: they look at the players the simulation holds and submit the commands a client would, so the
+    // same rules judge them. On a playlist with sides they will not shoot their team-mates, and a lone client joining
+    // finds a match already under way rather than an empty island.
+    List<(int Id, LootopiaServerBot Bot)> bots = [];
     for (int id = 1; id <= options.Bots; id++)
     {
         simulation.AddPlayer(id, LootopiaSpawns.At(id - 1));
-        bots.Add((id, new ScriptedBot(id)));
+        bots.Add((id, new LootopiaServerBot(id, options.Playlist)));
     }
+
+    List<LootopiaBotSighting> sightings = [];
 
     // The playlist is the room: clients ask for the one their island was built with, and this process serves one.
     WarnIfSceneServesAnotherPlaylist(simulation, options);
@@ -113,9 +118,17 @@ static int Run(ServerArguments options)
 
         for (; due > 0 && (options.Ticks == 0 || simulation.Tick < options.Ticks); due--)
         {
-            foreach ((int id, ScriptedBot bot) in bots)
+            // Everybody, once for the tick; each bot skips itself and its own side.
+            sightings.Clear();
+            foreach (int other in simulation.PlayerIds)
             {
-                simulation.Submit(id, bot.Next());
+                LootopiaMovementState state = ((LootopiaPawn)simulation.GetPawn(other)).State;
+                sightings.Add(new LootopiaBotSighting(other, state.Position, !state.Dead));
+            }
+
+            foreach ((int id, LootopiaServerBot bot) in bots)
+            {
+                simulation.Submit(id, bot.Next(((LootopiaPawn)simulation.GetPawn(id)).State, sightings));
             }
 
             server?.Receive(elapsed.Elapsed.TotalSeconds);

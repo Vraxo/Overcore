@@ -106,6 +106,13 @@ cover allows at Lootopia's accuracy curve, and 8–15 shield-first damage. Each 
 `LootopiaTargetDummy` with `HideWhenDowned`, which is what makes it shootable by the same offline hit test the
 practice dummies use and what takes it out of the world when it is eliminated.
 
+Online the bots are different animals, because a dedicated server has no navmesh bake, no client match and no
+dummy hit test: `LootopiaServerBot` lives on the server and hands back the `PlayerCommand` a client would have sent —
+nearest player not on its side, aim at their middle, close to within 31 m, strafe inside that, fire, reload. The
+server's own rules judge those shots, so cover and lag compensation apply as they do to a person, and on a playlist
+with sides the bots leave their team-mates alone. They do not take cover or loot, which is what the offline tree is
+for.
+
 The builder bakes the bots' **navigation mesh** at start, over the island disc only: the mountains are steeper than
 the agent's slope limit, the ocean is a 500 m plane that would bake as the largest walkable surface in the game, and
 the trees are scenery the movement rules let a player walk through — a navmesh that agreed with the colliders instead

@@ -161,10 +161,17 @@ the local one (`LootopiaAvatarClips`), because the clip is chosen from flags and
 dotnet run --project src/OvercoreServer -- --port 7777
 dotnet run --project src/OvercoreServer -- --port 7777 --playlist squads        # the squads room, and only it
 dotnet run --project src/OvercoreServer -- --port 7777 --lag 150 --loss 2       # as a distant player would see it
-dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients
+dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients over the wire
 dotnet run --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record run.ovcl
 dotnet run --project src/OvercoreServer -- --replay run.ovcl
 ```
+
+`--bots` puts bots in the world rather than at the wire: each is a `LootopiaServerBot`, which looks at the players
+the simulation holds, picks the nearest one who is not on its side, aims at their middle, closes to Lootopia's 31 m,
+strafes inside it and submits the command a client would have sent. The server's own rules judge those shots —
+cover, lag compensation and damage are the same ones a person gets. On a playlist with sides they leave their
+team-mates alone, and with `--bots 10` a client joining finds a match already under way instead of an empty island.
+`--connect --bots` is different: those are `ScriptedBot`s, which only exist to load a remote server over real sockets.
 
 To join from the game, set the `OVERCORE_SERVER` environment variable (for example `127.0.0.1:7777`), or the Island
 Builder's **Game Server Address**, and enter Play mode on the Lootopia template. The server must be serving the room
@@ -173,6 +180,9 @@ started without `--playlist` (or with `--playlist solo`).
 
 ## Limits
 
+- **A server bot is not the offline bot.** It aims and closes and fires, but it does not take cover, jump, use the
+  storm, pick up loot or drink potions, and it cannot navigate around a mountain: the offline bots are leases on a
+  client's perception tree and navigation mesh, and a dedicated server has neither ([gameplay](lootopia-gameplay.md)).
 - **Teams are only slightly visible.** The server plays them — no friendly fire, won by a side — and the client has
   what it needs to draw them (`LootopiaOnline.Playlist` and `SelfId`, the same arithmetic in `LootopiaTeams`), so the
   minimap colours a team-mate cyan and the feed and the round result name your side. Avatars are not tinted, since a
@@ -185,7 +195,9 @@ started without `--playlist` (or with `--playlist solo`).
 - **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
-- **Cost at 100 players.** In CI, 100 bots average 7 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
+- **Cost at 100 players.** Measured with the older scripted bots, so treat it as a floor now that `--bots` fights
+  back: each server bot adds a nearest-target search over the players and an aim calculation to the tick. In CI,
+  100 bots averaged 7 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
   ticks take under 17 ms. The worst of a run, 40 to 140 ms, is the very first: start-up, before anyone is connected.
   With network clients the next slowest, 15 to 35 ms, included ticks around when they join. No garbage collection ran
   during any of the slowest, and the real-time run dropped no ticks.
