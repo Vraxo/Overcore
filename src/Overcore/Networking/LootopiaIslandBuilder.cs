@@ -441,6 +441,18 @@ public class LootopiaIslandBuilder : Script
                 Material = Solid(new Vector3(0.78f, 0.32f, 0.22f)),
             });
 
+            // The same rifle box the player holds, so the fallback body is armed too — and so the rig has something to
+            // re-parent onto the model's weapon_socket once it dresses.
+            GameObject gun = Child("Gun", bot);
+            gun.Transform.Position = new Vector3(0.28f, 1.35f, -0.55f);
+            gun.Transform.Scale = new Vector3(0.07f, 0.1f, 0.55f);
+            gun.AddComponent(new MeshRenderer
+            {
+                Mesh = Mesh.CreateCube(),
+                MeshName = string.Empty,
+                Material = Solid(new Vector3(0.12f, 0.12f, 0.13f)),
+            });
+
             bot.AddComponent(new NavMeshAgent { Speed = 3.1f, StoppingDistance = 0.5f });
             bot.AddComponent(new AIController());
             bot.AddComponent(new AIPerception { PerceptionInterval = 0f });
@@ -453,6 +465,11 @@ public class LootopiaIslandBuilder : Script
                 // makes an offline match reproducible rather than merely repeatable.
                 RandomSeed = index + 1,
             });
+            // The character, dressed the first time it is close enough to be looked at: ten of these import the model
+            // one per frame rather than ten in the first one (LootopiaAvatarDressing), and the capsule above is what
+            // stands in until then.
+            bot.AddComponent(new LootopiaRiggedAvatar());
+
             bot.AddComponent(new LootopiaTargetDummy
             {
                 TargetId = $"bot-{index + 1}",
