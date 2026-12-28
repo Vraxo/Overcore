@@ -152,12 +152,28 @@ public sealed class LootopiaMenu : Script, Netcode.IClientOnly
     public IReadOnlyList<string> Rows => Page == LootopiaMenuPage.Settings ? SettingRows : HomeRows;
 
     /// <summary>Whether the match may be paused — false once it is over, which is also when Esc stops working.</summary>
+    /// <remarks>
+    /// Kept settable for a caller that knows better, but the menu works it out for itself every frame from
+    /// <see cref="Match"/>: a result on screen is not something to pause over. Online that is the server's
+    /// <see cref="LootopiaPhase.Over"/>; offline it is the island's own <see cref="LootopiaMatch.Finished"/>.
+    /// </remarks>
     public bool CanOpen { get; set; } = true;
+
+    /// <summary>The match whose result closes the menu, if there is one to watch.</summary>
+    public LootopiaMatch? Match { get; set; }
+
+    /// <summary>Whether Esc may pause, given what the match is showing.</summary>
+    /// <param name="finished">The offline match has been won or lost.</param>
+    /// <param name="phase">The server's phase, while a server owns the match.</param>
+    /// <param name="serverOwned">Whether a server owns the match.</param>
+    public static bool CanPause(bool finished, LootopiaPhase phase, bool serverOwned) =>
+        !finished && !(serverOwned && phase == LootopiaPhase.Over);
 
     public override void Start()
     {
         base.Start();
         Player ??= GameObject?.GetComponentInParent<LootopiaPlayerController>();
+        Match ??= GameObject?.GetComponentInParent<LootopiaMatch>();
         EnsureBound();
 
         // The browser build opens at 70%, and this is the page that owns that number — so the match starts there too
@@ -169,6 +185,19 @@ public sealed class LootopiaMenu : Script, Netcode.IClientOnly
     public override void Update(float deltaTime)
     {
         base.Update(deltaTime);
+
+        // A result on screen is not something to pause over: the menu closes if it was open, and Esc stops opening it
+        // until the next match starts. A scene that never binds a match keeps the menu it always had.
+        Match ??= GameObject?.GetComponentInParent<LootopiaMatch>();
+        if (Match is { } match)
+        {
+            CanOpen = CanPause(match.Finished, match.Round.Phase, match.ServerOwned);
+        }
+
+        if (!CanOpen && IsOpen)
+        {
+            Close();
+        }
 
         if (Input.WasKeyPressed(Key.Escape) && (IsOpen || CanOpen))
         {

@@ -80,6 +80,20 @@ public class LootopiaMenuTests : IDisposable
         menu.IsOpen.Should().BeFalse("there is nothing to pause after the result");
     }
 
+    // A server's result is its Over phase; an offline island has no server and says so with Finished. Either way the
+    // result is on screen and Esc has nothing to pause.
+    [Theory]
+    [InlineData(false, LootopiaPhase.Running, true, true)]
+    [InlineData(false, LootopiaPhase.Countdown, true, true)]
+    [InlineData(false, LootopiaPhase.Over, true, false)]
+    [InlineData(false, LootopiaPhase.Over, false, true)]
+    [InlineData(true, LootopiaPhase.Waiting, false, false)]
+    [InlineData(true, LootopiaPhase.Over, false, false)]
+    public void CanPause_StopsAtAResult(bool finished, LootopiaPhase phase, bool serverOwned, bool expected)
+    {
+        LootopiaMenu.CanPause(finished, phase, serverOwned).Should().Be(expected);
+    }
+
     [Fact]
     public void Move_WrapsAroundTheRows()
     {
