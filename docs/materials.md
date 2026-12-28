@@ -26,3 +26,29 @@ The editor exposes a material-slot selector plus the selected slot's PBR factors
 Directional, point, and spot direct lighting use a GGX normal distribution, Smith geometry term, and Schlick Fresnel, with diffuse energy reduced by metalness. A scene skybox supplies split-sum image-based lighting: a cosine-weighted diffuse irradiance cubemap, GGX-prefiltered specular mip chain, and generated BRDF integration LUT are baked from the six source faces when the skybox loads. Local `ReflectionProbe` components can override and blend this environment by priority and box influence. Both resource managers load base-color and emissive maps with sRGB sampling and metallic-roughness, normal, and occlusion maps as linear data. Metallic-roughness uses the glTF channel convention (G = roughness, B = metalness).
 
 Local `ReflectionProbe` components load a baked cubemap by asset name, provide an axis-aligned influence box, priority, and an outside blend shell, and blend diffuse/specular IBL against the scene skybox. Specular lookup uses box-projected parallax correction. The two highest-ranked probes at each indexed submesh-bounds center are blended per fragment against the global skybox; lower-priority probes are excluded. Probe cubemaps are static; runtime capture is not implemented. Transparent sorting is per-submesh camera-space depth of bounds centers in both backends; it still cannot correctly order intersecting transparent geometry. Embedded-image extraction is opt-in through `ModelImporter.ExtractEmbeddedImages`. glTF alpha mode, double-sided state, base-color and metallic-roughness scalar factors are imported; independent KHR_texture_transform values and texture-coordinate selection are imported for all five PBR maps. Both renderers support UV sets 0 and 1; when a material requests a higher set, import reports a warning and rendering falls back to UV0. The Veldrid scene path samples the same five PBR maps, applies per-map transforms and UV0/UV1 selection, evaluates GGX/Smith/Schlick direct lighting for directional, point, and spot lights, and uses baked skybox or local-probe irradiance and GGX-prefiltered maps with the shared BRDF LUT. Both backends now cast and receive directional cascades plus local point (six-face) and spot (perspective) shadows; the current local-shadow budget is four casting local lights at up to 1024 texels per side. Veldrid also CPU-deforms skinned meshes. These paths still require a .NET build, automated tests, and graphics-context validation. Transparent blend factors, per-submesh sorting, depth testing, and disabled depth writes are aligned across backends; intersecting geometry still requires an order-independent transparency technique. OpenGL uses the GPU skinning palette.
+
+## Texture files
+
+Map paths take PNG, JPEG and KTX2. The first two go through StbImage; a KTX2 is recognised by its twelve-byte
+identifier rather than by its extension, so a renamed file is still read as what it is. `ImageLoader` decodes it to
+RGBA8 and the rest of the pipeline — mip generation, wrap modes, sRGB binding, the lightmap baker, the UI — never learns
+otherwise.
+
+| Accepted | Notes |
+| --- | --- |
+| `VK_FORMAT_R8G8B8A8_*`, `B8G8R8A8_*` | Copied, with BGRA put back into RGBA order. |
+| `VK_FORMAT_R8G8B8_*`, `B8G8R8_*` | Alpha filled with 255. |
+| `VK_FORMAT_R8G8_*` | Read as red and green, the two channels of a tangent-space normal; blue is left at 0. |
+| `VK_FORMAT_R8_*` | Read as grey, which is what a mask or a height map wants. |
+| `VK_FORMAT_BC1_RGB/RGBA`, `BC2`, `BC3`, `BC4_UNORM`, `BC5_UNORM` | Unpacked by `BcTexture`. BC1_RGBA keeps its transparent index; BC1_RGB's fourth colour is opaque black. |
+
+A `_SRGB` format is decoded the same way and bound as sRGB by whichever slot names it, because the renderers take their
+colour space from the material rather than from the file.
+
+Refused, with a message naming the reason rather than a guess: BasisLZ and Zstandard supercompression (both need a
+transcoder this build does not carry), BC6H and BC7 (their decode needs the specification's subset-pattern tables), ETC2
+and ASTC (mobile formats neither renderer uploads), BCn `_SNORM`, cubemaps (the cubemap loader takes six files), texture
+arrays. `Ktx2.Supported` lists what is taken, for the message a project sees when it is not.
+
+Only the largest level of a file's mip chain is decoded; `TextureLoader` generates mips from it like it does for a PNG.
+That trades a little load time for the property that every texture in the engine has been through one code path.

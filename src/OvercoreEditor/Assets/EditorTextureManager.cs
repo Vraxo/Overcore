@@ -6,7 +6,7 @@ namespace OvercoreEditor;
 public class EditorTextureManager : IDisposable
 {
     private readonly Dictionary<string, int> _textures = [];
-    public static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga" };
+    public static readonly string[] ImageExtensions = { ".png", ".jpg", ".jpeg", ".bmp", ".tga", ".ktx2" };
     public static readonly string[] PrefabExtensions = { ".prefab" };
     public static readonly string[] AssetExtensions = { ".asset" };
     public static readonly string[] MeshExtensions = { ".obj", ".gltf", ".glb", ".fbx", ".dae" };
