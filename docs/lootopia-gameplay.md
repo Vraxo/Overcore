@@ -179,8 +179,10 @@ the default moved.
 ## Deliberate scope
 
 - **The menu has no `LEAVE MATCH`.** Theirs stops the game and shows the lobby; the template has one scene and no
-  lobby, so the row is left out rather than made to pretend. `LootopiaMenu.CanOpen` is where a result screen would
-  turn the menu off once the match is over.
+  lobby, so the row is left out rather than made to pretend. What it does do is close over a result:
+  `LootopiaMenu.CanPause` puts `CanOpen` down when the match is over — the server's `Over` phase online, the island's
+  own `Finished` offline — and a menu that was open closes itself, so Esc cannot pause a match that has already been
+  decided.
 - **Bots share nothing but the clip set.** Each bot's avatar imports its own copy of the character, so a solo match
   parses ten copies of a four-megabyte model over its first ten frames. A shared parsed rig is the obvious next step —
   the model's clips are addressed by bone path precisely so that it can be — and it is a bigger change than dressing a
