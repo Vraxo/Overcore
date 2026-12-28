@@ -8,9 +8,10 @@ backend, and exposed in a template by two keys.
 > rasteriser state for wireframe, and by the Veldrid scene stage through one uniform in its lighting block plus a
 > wireframe twin of each colour-pass pipeline;
 > `FrameCounters` are counted where the draws happen and published when the colour pass finishes, on either backend;
-> `GL_TIME_ELAPSED` queries publish the GPU's own time per pass on OpenGL, and the frame total as their sum (§3b). The
-> Lootopia template binds **F2**
-> (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is not.
+> `GL_TIME_ELAPSED` queries publish the GPU's own time per pass on OpenGL, and the frame total as their sum (§3b);
+> `SnapshotDiff` turns two captures into the one number a reference-image job can fail on (§3d). The
+> Lootopia template binds **F2** (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is
+> not.
 
 ## 1. Why this is a feature and not a debug leftover
 
@@ -139,6 +140,26 @@ checkout. It forces the extension to `.png` rather than trusting the caller, bec
 opens in one viewer and not the next. And it owns the row order: OpenGL's first row is the bottom of the image and says
 so, while Veldrid's staging copy is top-down and reads the channel order off the staging texture's own format instead of
 assuming BGRA — a red/blue swap is a plausible-looking image that a comparison would blame on the renderer.
+
+## 3d. Two captures, compared
+
+`SnapshotDiff.Compare` takes the two RGBA8 buffers a snapshot produces and answers the only question a reference image
+can answer: **how many pixels moved, and by how much**. `CompareFiles` does the same for two PNGs on disk, and
+`Highlight` paints the answer — changed pixels red, the reference dimmed grey behind them — so a person can see *where*
+rather than only *how much*.
+
+The tolerance is part of the comparison rather than an afterthought. Two renders of one scene are never byte-identical:
+encoders differ, drivers differ in the last bit, and a composite that goes through tone mapping differs by one or two
+counts all over. `DefaultTolerance` is 2, so a channel may move that far and still be the same pixel; anything past it
+counts as changed, and the delta is reported either way. `WorstDelta` and `MeanDelta` are both reported for the same
+reason: a small area of large change averages down to nothing in the mean, and a mean that says "nothing changed" over a
+picture with a missing light in one corner is the failure mode worth designing out.
+
+A size mismatch is refused rather than rescaled. Two captures of different sizes are different cameras; comparing them
+would produce a number that looks like a measurement and is not one.
+
+Nothing in this repository runs it: the tests feed it buffers and files, and a real comparison needs a machine that
+draws. What it gives such a machine is one number to fail on, one string to log (`Describe`) and one image to attach.
 
 ## 4. The benchmark
 
