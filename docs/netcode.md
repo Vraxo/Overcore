@@ -189,16 +189,21 @@ entry for its playlist or stays offline if there is none.
 - **A server bot is not the offline bot.** It aims and closes and fires, but it does not take cover, jump, use the
   storm, pick up loot or drink potions, and it cannot navigate around a mountain: the offline bots are leases on a
   client's perception tree and navigation mesh, and a dedicated server has neither ([gameplay](lootopia-gameplay.md)).
-- **Teams are only slightly visible.** The server plays them — no friendly fire, won by a side — and the client has
-  what it needs to draw them (`LootopiaOnline.Playlist` and `SelfId`, the same arithmetic in `LootopiaTeams`), so the
-  minimap colours a team-mate cyan and the feed and the round result name your side. Avatars are not tinted, since a
-  remote avatar shares the template's materials, and there is no team score or spectator choice of a team-mate.
-- **No choice of whom to watch** after elimination, and the minimap still marks where you fell as yourself.
+- **Teams are visible, and counted, but not a team game.** The server plays them — no friendly fire, won by a side —
+  and the client draws them: the minimap marks a team-mate cyan, `LootopiaTeamMark` tints their body and floats a dot
+  over it (cloning the material first, since every avatar clones one template), the feed and the round result name your
+  side, and the score line counts sides as well as heads (`LootopiaScore`, counted on the client from the snapshot it
+  already has, because a side is arithmetic on the id). What is not there is a team *scoreboard* — nobody's kills or
+  damage are shown — and the count of sides is words in the feed, not a HUD widget.
+- **You watch whoever is left, not whoever you choose.** After elimination the server picks: a team-mate still standing
+  if your side has one, otherwise the chain of who eliminated whom, otherwise the lowest surviving id. There is no
+  cycling through the survivors, and the minimap still marks where you fell as yourself.
 - **The feed shows one line at a time** and only the latest elimination, so in a crowd most are never read. Players
   have numbers, not names, and there is no count of who is left between eliminations. Online there are no messages
   for reloads or pickups.
 - **The storm has one shape.** Its eye is always the island's centre, and at 12 m two players can sit in it forever.
-- **Other players are not animated**, and are seen about 100 ms plus half a round trip in the past.
+- **Other players are animated but not interpolated between poses**: an avatar's clip comes from the flags in the
+  snapshot and its motion from where it has been drawn, so it is seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
 - **Cost at 100 players.** Measured with the older scripted bots, so treat it as a floor now that `--bots` fights

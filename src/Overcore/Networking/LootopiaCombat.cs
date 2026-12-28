@@ -145,6 +145,20 @@ public sealed class LootopiaCombat : IGameRules
                 continue;
             }
 
+            // Your own side first: a team-mate still standing is the body you want to watch, and it is the one that can
+            // still win the match for you. The killer's chain is for when your side is gone.
+            int teamMate = standing
+                .Where(other => LootopiaTeams.Together(Playlist, id, other))
+                .DefaultIfEmpty(0)
+                .Min();
+            if (teamMate != 0)
+            {
+                _watching[id] = teamMate;
+                pawn.Round = pawn.Round with { Watching = teamMate };
+
+                continue;
+            }
+
             int watched = _watching.GetValueOrDefault(id, id);
             for (int i = 0; i < _killers.Count && !standing.Contains(watched); i++)
             {

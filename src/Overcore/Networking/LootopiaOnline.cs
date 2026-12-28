@@ -126,8 +126,11 @@ public class LootopiaOnline : Script, IClientOnly
     public void Apply(ServerSnapshot snapshot, int ownId)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        _interpolation.Observe(snapshot.Tick);
-        ApplyOwn(snapshot, ownId);
+
+        // Decoded once, and before anything is announced: the count of sides belongs in the elimination line that
+        // ApplyOwn is about to raise, which would otherwise describe the snapshot before this one.
+        List<(PlayerSnapshot Player, LootopiaMovementState State, float Yaw, float Pitch, byte Shots)> decoded = [];
+        List<int> standing = [];
         foreach (PlayerSnapshot player in snapshot.Players)
         {
             if (!LootopiaStateCodec.TryRead(
@@ -136,6 +139,24 @@ public class LootopiaOnline : Script, IClientOnly
                 continue;
             }
 
+            decoded.Add((player, state, yaw, pitch, shots));
+            if (!state.Dead)
+            {
+                standing.Add(player.Id);
+            }
+        }
+
+        // A side is arithmetic on the id, so the client counts sides from the snapshot it has already decoded: no byte
+        // on the wire, and the HUD's number cannot disagree with the server's because it is the same sum.
+        if (GameObject?.GetComponent<LootopiaMatch>() is { } score)
+        {
+            score.SidesAlive = LootopiaScore.SidesLeft(Playlist, standing);
+        }
+
+        _interpolation.Observe(snapshot.Tick);
+        ApplyOwn(snapshot, ownId);
+        foreach ((PlayerSnapshot player, LootopiaMovementState state, float yaw, float pitch, byte shots) in decoded)
+        {
             if (player.Id == ownId) continue;
 
             if (!_others.TryGetValue(player.Id, out Remote? other))
