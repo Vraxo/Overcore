@@ -356,15 +356,16 @@ public class LootopiaPlayerController : Script, IClientOnly
             string marker = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
             current.Add(marker);
             bool teamMate = online is { SelfId: > 0 } && LootopiaTeams.Together(online.Playlist, online.SelfId, id);
-            // Cyan for a team-mate, red for anybody else, grey for a player who has left.
-            Vector3 color = new(1f, 0.45f, 0.35f);
+            // Cyan for a team-mate, red for anybody else, grey for a player who has left — one palette, shared with
+            // the tint on the bodies and the markers over their heads.
+            Vector3 color = LootopiaSideColours.Enemy;
             if (!avatar.ActiveSelf)
             {
-                color = new Vector3(0.45f, 0.45f, 0.45f);
+                color = LootopiaSideColours.Left;
             }
             else if (teamMate)
             {
-                color = new Vector3(0.35f, 0.9f, 1f);
+                color = LootopiaSideColours.TeamMate;
             }
 
             _minimap.SetMarker(marker, avatar.Transform.WorldPosition, color);

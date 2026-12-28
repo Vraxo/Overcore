@@ -96,8 +96,18 @@ agree on who is with whom.
 What a side *shows* is deliberately small, because this is a HUD-sized change rather than a team-shaped game: the
 minimap marks team-mates in cyan and everybody else in red (grey once they have left), the feed says `TEAM-MATE` when
 one of yours is eliminated or does the eliminating, and a round won by your side reads `VICTORY ROYALE` even if you
-were not the one left standing. Avatars are not tinted — every remote avatar is a clone that shares the template's
-materials, so a colour would recolour the whole island — and there is no team score.
+were not the one left standing.
+
+The world says it too, in the same cyan: `LootopiaTeamMark` tints a team-mate's body toward the side colour at 45 % —
+enough to answer "is that one of mine" across the island, not so much that the character becomes a silhouette — and
+floats a small emissive dot over their head, which reads at ranges where a 45 % tint does not. Both are per avatar
+because the component clones the materials it touches (`Material.Clone`); every remote avatar is otherwise a clone of
+one template that shares the template's materials, so a tint without the clone would recolour the whole island. Your own
+body is never marked, and offline there are no sides at all (`SelfId` zero), so the island's bots stay untinted. All
+three colours live in one place, `LootopiaSideColours`, so the minimap and the world cannot disagree.
+
+What is still missing is a **team score** — the standings count players surviving, not sides — and a way to watch a
+team-mate after you are eliminated.
 
 Offline that size is the bot count. `LootopiaIslandBuilder` drops that many `LootopiaBotController`s on the island —
 each one an `AIController` running the ported `updateBots` behaviour tree: sight from an `AIPerception`, legs from a
