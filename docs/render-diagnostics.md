@@ -205,9 +205,11 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
   reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
   use it.
-- **Neither backend's output is compared.** All nine channels answer on both backends now — channel 9 on Veldrid
-  through its pipeline twins — but neither implementation is checked by a test that draws: the source pins say the
-  branch exists, not that it shows the right input, and a wireframe pipeline cannot be built without a device.
+- **Each backend's output is compared to itself, not to the other's.** GpuRenderTests draws one scene twice and
+  requires `SnapshotDiff` to call the two pictures the same, then moves a cube and requires it to call them different —
+  which is the two halves a baseline job rests on, run against a real driver. What is still missing is the comparison
+  *across* backends: the two renderers have never been diffed against each other, and all nine channels answer on both
+  — channel 9 on Veldrid through its pipeline twins — without a test that checks they answer with the same picture.
 - **GPU timing is OpenGL's only.** Veldrid exposes no timestamp queries at all, so its readout shows `gpu —` and no
   breakdown; the bookkeeping (`GpuPassTimings`) and the formatting are backend-neutral, so a backend that grows
   queries would only have to publish into them. The numbers themselves are also driver-reported and unvalidated: no

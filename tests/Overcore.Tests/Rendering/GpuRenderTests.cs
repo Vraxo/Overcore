@@ -309,6 +309,55 @@ public class GpuRenderTests
     }
 
     /// <summary>
+    /// The capture comparison against a real driver, both halves of it: two renders of one scene are one picture within
+    /// the noise floor, and the same scene with its sun taken away is not.
+    /// </summary>
+    /// <remarks>
+    /// The change is the light, not a transform: a renderer keeps the state it drew an object with, so a scene
+    /// comparison is entitled to assume two scenes are two scenes and not that moving one object in place of another
+    /// re-uploads everything. Taking the sun away changes every lit pixel, which is the coarsest change there is and the
+    /// one a comparison must never miss.
+    /// </remarks>
+    [GpuFact]
+    public void TwoRendersOfOneSceneCompareEqualAndASceneWithoutItsSunDoesNot()
+    {
+        using Session session = new();
+        Material grey = new(null, "White") { BaseColorFactor = new Vector4(0.5f, 0.5f, 0.5f, 1f) };
+        GameObject cube = Cube(0f, grey);
+        cube.Transform.Position = new Vector3(0f, 1f, 0f);
+        GameObject floor = Actor(Mesh.CreatePlane(20f), new Material(null, "White"), Vector3.Zero, ShadowCastingMode.Off);
+        List<GameObject> scene = [cube, floor];
+
+        // Straight down from above the cube, the view the sun-shadow test uses: the frame is floor and cube, so it is
+        // the lighting that changes and not whether anything is in shot at all.
+        GameObject eye = View(new Vector3(0f, 12f, 0f), pitchDegrees: -90f);
+
+        // The first frame of a session is a warm-up (shader compiles, shadow maps, exposure); a captured reference is
+        // the steady state, so the comparison is too.
+        session.Render(eye, scene);
+        Frame first = session.Render(eye, scene);
+        Frame second = session.Render(eye, scene);
+
+        ImageDiff same = SnapshotDiff.Compare(first.Pixels, second.Pixels, Width, Height);
+        same.Same.Should().BeTrue($"two renders of one scene are one picture: {SnapshotDiff.Describe(same)}");
+
+        session.Lights.Clear();
+        session.Render(eye, scene);
+        Frame unlit = session.Render(eye, scene);
+
+        ImageDiff changed = SnapshotDiff.Compare(first.Pixels, unlit.Pixels, Width, Height);
+        using (new AssertionScope())
+        {
+            changed.Differing.Should().BeGreaterThan(Width * Height / 4, "the sun was on every lit pixel");
+            changed.WorstDelta.Should().BeGreaterThan(16f, "and not by a rounding error");
+            changed.WorstX.Should().BeInRange(0, Width - 1);
+            changed.WorstY.Should().BeInRange(0, Height - 1);
+            SnapshotDiff.Highlight(first.Pixels, unlit.Pixels, Width, Height).Should().HaveCount(Width * Height * 4);
+            session.GlErrors.Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
     /// A spot light 45° up towards +x, seen from straight above. The resting cube's shadow has to reach its foot, which
     /// a bias of centimetres allows and one of half a metre does not.
     /// </summary>
