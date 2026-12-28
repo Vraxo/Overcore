@@ -106,8 +106,14 @@ one template that shares the template's materials, so a tint without the clone w
 body is never marked, and offline there are no sides at all (`SelfId` zero), so the island's bots stay untinted. All
 three colours live in one place, `LootopiaSideColours`, so the minimap and the world cannot disagree.
 
-What is still missing is a **team score** — the standings count players surviving, not sides — and a way to watch a
-team-mate after you are eliminated.
+The count is a side's too: `LootopiaScore` prints `4 ALIVE · 2 DUOS` where it used to print `4 ALIVE`, because in duos
+"3 LEFT" could be three players on one side or a pair and a stranger. The client counts the sides itself — a side is
+arithmetic on the id, and the snapshot already says who is down — so there is no byte on the wire and no way for the
+server and the HUD to disagree. Solo keeps the wording it always had.
+
+Eliminated, you watch your own side: the server hands you the lowest-id team-mate still standing, and only when your
+side is gone does it fall back to the chain of who eliminated whom. In duos and squads that is the body that can still
+win the match for you, which is the one worth looking at.
 
 Offline that size is the bot count. `LootopiaIslandBuilder` drops that many `LootopiaBotController`s on the island —
 each one an `AIController` running the ported `updateBots` behaviour tree: sight from an `AIPerception`, legs from a

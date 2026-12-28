@@ -214,6 +214,72 @@ public sealed class TeamTests : IDisposable
         freeForAll.Should().Contain("PLAYER 3 ELIMINATED PLAYER 2 · 3 LEFT", "in solo player 2 is a stranger");
     }
 
+    [Fact]
+    public void TheEliminatedWatchTheirTeamMate()
+    {
+        World(LootopiaPlaylist.Duos);
+        StartMatch(4);
+
+        // The storm takes player 3, whose duo partner is 4. The body worth watching is the one still playing for the
+        // same side — not whoever the killer chain happens to lead to.
+        Pawn(3).Eliminate();
+        Step();
+
+        Pawn(3).Round.Watching.Should().Be(4);
+        _combat!.ViewOf(3).Should().Be(4);
+    }
+
+    [Fact]
+    public void WithTheSideGoneTheChainTakesOver()
+    {
+        World(LootopiaPlaylist.Duos);
+        StartMatch(4);
+
+        Pawn(3).Eliminate();
+        Step();
+        Pawn(4).Eliminate();
+        Step();
+
+        // Players 3 and 4 were one side and both are down, so there is no team-mate left to watch: the fallback picks
+        // the lowest surviving id, exactly as it did before sides could be watched.
+        Pawn(4).Round.Watching.Should().Be(1);
+        _combat!.ViewOf(4).Should().Be(1);
+    }
+
+    [Fact]
+    public void TheEliminationLineCountsSidesWhenThereAreAny()
+    {
+        List<string> duos = FeedFor(LootopiaPlaylist.Duos, out LootopiaMatch match);
+        match.SidesAlive = 2;
+        match.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 1);
+        match.ShowRound(new LootopiaRound(LootopiaPhase.Running, 2f, 3, 0, 1, 3, 2), selfId: 1);
+
+        duos.Should().Contain("PLAYER 3 ELIMINATED TEAM-MATE 2 · 3 LEFT · 2 DUOS");
+
+        // One side left reads as a singular, and the line we did the killing on says so.
+        match.SidesAlive = 1;
+        match.ShowRound(new LootopiaRound(LootopiaPhase.Running, 3f, 2, 0, 2, 1, 5), selfId: 1);
+        duos.Should().Contain("YOU ELIMINATED PLAYER 5 · 2 LEFT · 1 DUO");
+
+        List<string> solo = FeedFor(LootopiaPlaylist.Solo, out LootopiaMatch freeForAll);
+        freeForAll.SidesAlive = 0;
+        freeForAll.ShowRound(new LootopiaRound(LootopiaPhase.Running, 1f, 4, 0, 0, 0, 0), selfId: 1);
+        freeForAll.ShowRound(new LootopiaRound(LootopiaPhase.Running, 2f, 3, 0, 1, 3, 2), selfId: 1);
+
+        solo.Should().Contain("PLAYER 3 ELIMINATED PLAYER 2 · 3 LEFT");
+    }
+
+    [Fact]
+    public void TheOpeningLineCountsSidesWhenThereAreAny()
+    {
+        List<string> squads = FeedFor(LootopiaPlaylist.Squads, out LootopiaMatch match);
+        match.SidesAlive = 3;
+        match.ShowRound(new LootopiaRound(LootopiaPhase.Countdown, 1f, 12, 0, 0, 0, 0), selfId: 1);
+        match.ShowRound(new LootopiaRound(LootopiaPhase.Running, 0f, 12, 0, 0, 0, 0), selfId: 1);
+
+        squads.Should().Contain("MATCH STARTED · 12 ALIVE · 3 SQUADS");
+    }
+
     private static List<string> FeedFor(LootopiaPlaylist playlist, out LootopiaMatch match)
     {
         List<string> feed = [];

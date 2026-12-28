@@ -146,6 +146,16 @@ public class LootopiaMatch : Script
     /// <summary>The server's match, while <see cref="ServerOwned"/>.</summary>
     public LootopiaRound Round { get; private set; }
 
+    /// <summary>
+    /// How many sides are still standing, or zero when there are none to count — an offline island, or a client that has
+    /// not joined yet.
+    /// </summary>
+    /// <remarks>
+    /// Counted by the client from the snapshot it already receives (<see cref="LootopiaOnline"/>), because a side is
+    /// arithmetic on the player id: no byte on the wire, and no way for the server and the HUD to count differently.
+    /// </remarks>
+    public int SidesAlive { get; set; }
+
     /// <summary>Takes the server's word on the match and announces what changed.</summary>
     /// <param name="selfId">The id the server knows this player by.</param>
     public void ShowRound(in LootopiaRound round, int selfId)
@@ -184,7 +194,7 @@ public class LootopiaMatch : Script
         string news = round.Phase switch
         {
             LootopiaPhase.Countdown => $"MATCH STARTS IN {MathF.Ceiling(round.Seconds)}",
-            LootopiaPhase.Running => $"MATCH STARTED · {round.Alive} ALIVE",
+            LootopiaPhase.Running => $"MATCH STARTED · {LootopiaScore.Alive(Playlist, round.Alive, SidesAlive)}",
             // A side wins together: in duos, a team-mate surviving is your victory too.
             LootopiaPhase.Over when round.Winner == 0 => "NOBODY SURVIVED",
             LootopiaPhase.Over when round.Winner == selfId
@@ -221,7 +231,7 @@ public class LootopiaMatch : Script
             news = $"{killer} ELIMINATED PLAYER {round.Victim}";
         }
 
-        if (running) news += $" · {round.Alive} LEFT";
+        if (running) news += $" · {LootopiaScore.Left(Playlist, round.Alive, SidesAlive)}";
         Messaged?.Invoke(LootopiaEventKind.Elim, news);
     }
 
