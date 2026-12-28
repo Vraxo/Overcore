@@ -206,12 +206,24 @@ entry for its playlist or stays offline if there is none.
   snapshot and its motion from where it has been drawn, so it is seen about 100 ms plus half a round trip in the past.
 - **Players do not collide with each other**, which also keeps prediction from depending on where others are.
 - **At most 100 players**, over IPv4.
-- **Cost at 100 players.** Measured with the older scripted bots, so treat it as a floor now that `--bots` fights
-  back: each server bot adds a nearest-target search over the players and an aim calculation to the tick. In CI,
-  100 bots averaged 7 to 11 ms of a 16.7 ms tick (16 bots: under 2 ms), and 99% of
-  ticks take under 17 ms. The worst of a run, 40 to 140 ms, is the very first: start-up, before anyone is connected.
-  With network clients the next slowest, 15 to 35 ms, included ticks around when they join. No garbage collection ran
-  during any of the slowest, and the real-time run dropped no ticks.
+- **Cost at 100 players.** Measured with `LootopiaServerBot` — the bots that fight back, each with a nearest-target
+  search over the players and an aim calculation per tick — by the `--bots 100 --ticks 1800 --uncapped --deathmatch`
+  step of CI. Two consecutive runs of the same step on the same runner class:
+
+  | Players | Average | 99 % under | Worst | Allocated |
+  | --- | --- | --- | --- | --- |
+  | 100 | 2.99 / 4.61 ms | 15.93 / 24.19 ms | 106.7 / 156.1 ms | 380 KB a tick |
+  | 16 | 0.91 / 1.10 ms | 5.41 / 6.03 ms | 67.7 / 105.7 ms | 88 KB a tick |
+
+  The worst of a run is always among the first frames — start-up, before anyone is connected — and the next slowest
+  are the ticks around joins. Treat the pair as a range rather than a benchmark: it is a shared CI runner, not a
+  quiet machine, and the spread between the two runs is the runner's, not the simulation's. What it does say is that
+  100 fighting bots fit in a 16.7 ms tick with room to spare on average, and that a slow tick is start-up or a join
+  rather than the per-tick cost.
+- **The networked run.** 100 clients against one server over loopback at 150 ms ping and 2 % loss: the server's own
+  ticks averaged 5.2–8.3 ms with 99 % under 12.4–21.2 ms, its worst were start-up and join frames (45–68 ms), and it
+  dropped 0 ticks in one run and 7 in the other out of 1500. Snapshots averaged 1.2 KB. Both runs joined all 100
+  clients and each client heard of at least 98 of the others.
 - **Bandwidth.** With 100 players crowded together a snapshot fills its datagram, about 35 KB/s down for each client
   and 3.5 MB/s up for the server.
 - **A very dense crowd is cut off** at about the 70 nearest: the rest are not drawn, though they can still hit you and be hit.
