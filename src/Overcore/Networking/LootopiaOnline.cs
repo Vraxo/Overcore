@@ -244,6 +244,14 @@ public class LootopiaOnline : Script, IClientOnly
         }
 
         avatar.Name = $"Player {playerId}";
+
+        // Sides are arithmetic on the id, so a clone only needs to be told which id it is and which one is looking:
+        // LootopiaTeamMark decides from those whether to tint the body and hang a marker over it.
+        LootopiaTeamMark mark = avatar.GetComponent<LootopiaTeamMark>() ?? avatar.AddComponent(new LootopiaTeamMark());
+        mark.Playlist = Playlist;
+        mark.SelfId = SelfId;
+        mark.PlayerId = playerId;
+
         avatar.SetActive(true);
         return avatar;
     }

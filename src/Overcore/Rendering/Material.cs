@@ -148,6 +148,24 @@ public class Material
         TextureName = textureName;
     }
 
+    /// <summary>
+    /// A copy of this surface that can be changed without touching the original.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A shallow copy, deliberately: the textures are the uploaded objects and the shader-parameter table is the one a
+    /// shader was compiled against, so both stay shared. The surface itself — base colour, roughness, metalness,
+    /// emissive, transforms, alpha mode — is copied by value, which is what a clone is for: two avatars cloned from one
+    /// template must not take turns recolouring each other.
+    /// </para>
+    /// <para>
+    /// So this is for per-instance <em>appearance</em>, not for per-instance shader parameters. A material whose
+    /// parameters need to differ per instance needs its own <see cref="ShaderParameters"/> table, which this does not
+    /// build.
+    /// </para>
+    /// </remarks>
+    public Material Clone() => (Material)MemberwiseClone();
+
     public void SetShaderParameter(string name, float value) => ShaderParameters[name] = [value];
 
     public void SetShaderParameter(string name, Vector2 value) => ShaderParameters[name] = [value.X, value.Y];
