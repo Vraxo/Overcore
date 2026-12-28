@@ -44,6 +44,23 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
     public string ModelPath { get; set; } = "Assets/ual-armed.glb";
 
     /// <summary>
+    /// Metres within which this avatar imports its model and puts it on, or zero to do it at once.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// A character out of range keeps the builder's capsule body — the fallback — until the viewer comes close, and then
+    /// imports under <see cref="LootopiaAvatarDressing.Budget"/>'s one-import-per-frame rule. Ten bots on a solo island
+    /// would otherwise import four megabytes each in the first frame; the player's own body is always at distance zero,
+    /// so this only ever defers somebody who cannot be seen clearly yet.
+    /// </para>
+    /// <para>
+    /// With no camera in the scene — a dedicated server, or a test that builds an avatar to read its pose machine — there
+    /// is no viewer to wait for, so the avatar dresses at once whatever this says.
+    /// </para>
+    /// </remarks>
+    public float DressWithin { get; set; } = LootopiaAvatarDressing.DefaultDressWithin;
+
+    /// <summary>
     /// Whether to build the aim rig — MultiAim bones at aim.ts's fractions plus a two-bone support arm — over the
     /// imported clips.
     /// </summary>
@@ -100,6 +117,7 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
     private bool _built;
     private bool _capsuleHidden;
     private bool _weaponAttached;
+    private bool _waitingToDress;
 
     /// <summary>True once the model imported and the pose machine was built.</summary>
     [HideInInspector]
@@ -114,47 +132,35 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
         base.Start();
         ResolveDrivers();
 
-        ImportedModel? model = null;
-        try
+        if (IsWaitingToDress())
         {
-            model = ModelImporter.Import(ModelPath);
-        }
-        catch (Exception)
-        {
-            // Missing/unreadable model: stay unrigged and keep the capsule body (the fallback).
-            model = null;
-        }
+            _waitingToDress = true;
 
-        if (model is null || GameObject is null)
-        {
             return;
         }
 
-        foreach (GameObject root in model.Roots)
-        {
-            root.Transform.SetParent(Transform, worldPositionStays: false);
-        }
-
-        _animator = BuildPoseMachine(model);
-        if (_animator is null)
-        {
-            // The model imported but carries none of the clips the pose table names: an empty machine would stand
-            // in a T-pose, which is worse than the capsule it replaced.
-            return;
-        }
-
-        if (AimRig)
-        {
-            BuildAimRig();
-        }
-
-        _built = true;
-        _capsuleHidden = DressCharacter();
+        Dress();
     }
 
     public override void Update(float deltaTime)
     {
         base.Update(deltaTime);
+
+        if (_waitingToDress)
+        {
+            // Still out of range, still nothing to do; only ask the budget once the viewer is close, so a far avatar
+            // never spends a frame's import on itself while a near one waits.
+            if (IsWaitingToDress() || !LootopiaAvatarDressing.Budget.TryTake(Time.FrameCount))
+            {
+                return;
+            }
+
+            _waitingToDress = false;
+            Dress();
+
+            return;
+        }
+
         if (!_built || _animator is null)
         {
             return;
@@ -276,6 +282,67 @@ public sealed class LootopiaRiggedAvatar : Script, Netcode.IClientOnly
         {
             DriveAimRig(aimDirection, aiming, deltaTime);
         }
+    }
+
+    /// <summary>Imports the model and puts it on, once: the work <see cref="Start"/> does unless the avatar is waiting.</summary>
+    private void Dress()
+    {
+        ImportedModel? model = null;
+        try
+        {
+            model = ModelImporter.Import(ModelPath);
+        }
+        catch (Exception)
+        {
+            // Missing/unreadable model: stay unrigged and keep the capsule body (the fallback).
+            model = null;
+        }
+
+        if (model is null || GameObject is null)
+        {
+            return;
+        }
+
+        foreach (GameObject root in model.Roots)
+        {
+            root.Transform.SetParent(Transform, worldPositionStays: false);
+        }
+
+        _animator = BuildPoseMachine(model);
+        if (_animator is null)
+        {
+            // The model imported but carries none of the clips the pose table names: an empty machine would stand
+            // in a T-pose, which is worse than the capsule it replaced.
+            return;
+        }
+
+        if (AimRig)
+        {
+            BuildAimRig();
+        }
+
+        _built = true;
+        _capsuleHidden = DressCharacter();
+    }
+
+    /// <summary>Whether this avatar should wait for the viewer rather than importing now.</summary>
+    private bool IsWaitingToDress()
+    {
+        if (DressWithin <= 0f)
+        {
+            return false;
+        }
+
+        Vector3? viewer = GameObject?.scene?.MainCamera?.GameObject?.Transform.WorldPosition;
+        if (viewer is null)
+        {
+            // Nobody to show anything to: the capsule fallback would be the only thing drawn anyway, and waiting for a
+            // camera that may never exist would leave the rig unbuilt for whoever reads its state.
+            return false;
+        }
+
+        return !LootopiaAvatarDressing.IsNearEnough(
+            Vector3.Distance(viewer.Value, Transform.WorldPosition), DressWithin);
     }
 
     /// <summary>

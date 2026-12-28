@@ -74,8 +74,8 @@ WASD + mouse, Shift sprint, Ctrl crouch/slide, Space jump, RMB aim, LMB fire, R 
 practice dummies. The island top is flat; the player figure is the imported character, the dummies remain capsule
 primitives,
 and in an online match the other players' avatars wear the same character (`LootopiaRemoteActor` animates them from
-the snapshot's flags and the movement measured between the positions they are drawn at). See the template README for
-scope notes.
+the snapshot's flags and the movement measured between the positions they are drawn at). The bots wear it too, but only
+once they are close enough to be looked at: see below.
 
 ## The playlist and the bots
 
@@ -105,6 +105,15 @@ each one an `AIController` running the ported `updateBots` behaviour tree: sight
 cover allows at Lootopia's accuracy curve, and 8–15 shield-first damage. Each bot also carries a
 `LootopiaTargetDummy` with `HideWhenDowned`, which is what makes it shootable by the same offline hit test the
 practice dummies use and what takes it out of the world when it is eliminated.
+
+The bots wear the player's character, which is four megabytes of skinned mesh imported per instance. Ten of those in the
+first frame would be a second of frozen input, so a bot starts as the capsule and its `LootopiaRiggedAvatar` dresses it
+the first time the camera is within `DressWithin` (90 m, `LootopiaAvatarDressing`) — and the imports are handed out one
+per frame by `AvatarDressBudget`, so a wave of bots coming into range costs a frame each rather than all at once. The
+solo island's ten are inside 90 m of the spawn at match start, so in practice the first ten frames dress them; a duel
+across the island's 78 m bound never does. The capsule is the honest fallback under all of it: if the model is missing
+or carries none of the clips the pose table names, the capsule is what stays, armed with the same rifle box the player
+holds.
 
 Online the bots are different animals, because a dedicated server has no navmesh bake, no client match and no
 dummy hit test: `LootopiaServerBot` lives on the server and hands back the `PlayerCommand` a client would have sent —
@@ -156,8 +165,9 @@ the default moved.
 - **The menu has no `LEAVE MATCH`.** Theirs stops the game and shows the lobby; the template has one scene and no
   lobby, so the row is left out rather than made to pretend. `LootopiaMenu.CanOpen` is where a result screen would
   turn the menu off once the match is over.
-- **Bots are capsules.** They are Lootopia's bots by behaviour and by number, but they wear the fallback body: ten
-  rigged avatars would be ten imports of the character model at start (`LootopiaRiggedAvatar`'s remarks say why each
-  avatar imports its own), and the bots' job is to be shot at rather than to be looked at.
+- **Bots share nothing but the clip set.** Each bot's avatar imports its own copy of the character, so a solo match
+  parses ten copies of a four-megabyte model over its first ten frames. A shared parsed rig is the obvious next step —
+  the model's clips are addressed by bone path precisely so that it can be — and it is a bigger change than dressing a
+  bot: it means one skeleton driving several instances, which is where the test suite for it belongs.
 - **Weapon viewmodels are future work on the rig** — `Reloaded`/`Fired` are the hooks where
   the kick/dip animation belongs; effects here cover flashes and tracers only.
