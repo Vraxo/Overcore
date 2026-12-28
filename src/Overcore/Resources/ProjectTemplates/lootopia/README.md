@@ -78,7 +78,10 @@ game runs to change how the grass sways, parts around you and shades. Delete the
 has no grass.
 
 To play with others, start `dotnet run --project src/OvercoreServer` and set the `OVERCORE_SERVER` environment
-variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. With two
+variable (for example `127.0.0.1:7777`), or the builder's **Game Server Address**, before pressing **Play**. A server
+serves one playlist — `--playlist squads` — and turns away clients that ask for another, so with more than one room
+set `OVERCORE_SERVERS="solo=127.0.0.1:7777, squads=127.0.0.1:7778"` instead and the island joins the room its own
+**Playlist** belongs to (it stays offline if there is none). With two
 or more players the server starts a match after 10 seconds. Other players wear the same character you do: the avatar
 template carries a rig, and each one animates from the snapshot's pose flags plus the movement measured off the
 positions it is drawn at — the wire carries no velocity, on purpose (docs/netcode.md). See docs/netcode.md for the rest.

@@ -78,8 +78,11 @@ the room byte of `Connect`; the server has one room (`GameServerOptions.Room`) a
 mode's island.
 
 One room, not many: physics, the active scene and the clock are process-wide (see **Limits**), so a process can only
-hold one world. A deployment therefore runs one server per playlist — `--playlist squads` — and a lobby service that
-routes players by their pick is future work. `overcore-server --playlist` and `LootopiaIslandBuilder.Playlist` are two
+hold one world. A deployment therefore runs one server per playlist — `--playlist squads` — and the client is told
+where each room is by a **directory**: `LootopiaDirectory` reads `solo=host:port, duos=host:port, squads=host:port`
+from `OVERCORE_SERVERS` and joins the entry for the island's playlist. An address typed into the Island Builder, or
+`OVERCORE_SERVER`, wins over the directory; no entry at all means the island stays offline rather than joining a room
+that is serving somebody else's match. `overcore-server --playlist` and `LootopiaIslandBuilder.Playlist` are two
 different properties, so a server warns when the scene it loaded is a different playlist from the room it serves.
 
 ## Hiding the lag
@@ -160,6 +163,7 @@ the local one (`LootopiaAvatarClips`), because the clip is chosen from flags and
 ```bash
 dotnet run --project src/OvercoreServer -- --port 7777
 dotnet run --project src/OvercoreServer -- --port 7777 --playlist squads        # the squads room, and only it
+OVERCORE_SERVERS="solo=127.0.0.1:7777, squads=127.0.0.1:7778" dotnet run --project src/OvercoreRuntime
 dotnet run --project src/OvercoreServer -- --port 7777 --lag 150 --loss 2       # as a distant player would see it
 dotnet run --project src/OvercoreServer -- --connect 127.0.0.1:7777 --bots 8    # scripted clients over the wire
 dotnet run --project src/OvercoreServer -- --bots 16 --ticks 1800 --uncapped --record run.ovcl
@@ -176,7 +180,9 @@ team-mates alone, and with `--bots 10` a client joining finds a match already un
 To join from the game, set the `OVERCORE_SERVER` environment variable (for example `127.0.0.1:7777`), or the Island
 Builder's **Game Server Address**, and enter Play mode on the Lootopia template. The server must be serving the room
 the island is built for: the builder's **Playlist** is what the client asks for, so a solo island needs a server
-started without `--playlist` (or with `--playlist solo`).
+started without `--playlist` (or with `--playlist solo`). With several rooms, set `OVERCORE_SERVERS` instead and let
+the island pick its own — `"solo=127.0.0.1:7777, duos=127.0.0.1:7778, squads=127.0.0.1:7779"` — and it joins the
+entry for its playlist or stays offline if there is none.
 
 ## Limits
 
