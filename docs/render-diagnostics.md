@@ -9,9 +9,9 @@ backend, and exposed in a template by two keys.
 > wireframe twin of each colour-pass pipeline;
 > `FrameCounters` are counted where the draws happen and published when the colour pass finishes, on either backend;
 > `GL_TIME_ELAPSED` queries publish the GPU's own time per pass on OpenGL, and the frame total as their sum (§3b);
-> `SnapshotDiff` turns two captures into the one number a reference-image job can fail on (§3d). The
-> Lootopia template binds **F2** (benchmark) and **F3** (cycle the view) and shows a readout. §6 lists what this is
-> not.
+> `SnapshotDiff` turns two captures into the one number a reference-image job can fail on, and `SnapshotGate` turns
+> that number into a pass or a fail (§3d). The Lootopia template binds **F2** (benchmark) and **F3** (cycle the view)
+> and shows a readout. §6 lists what this is not.
 
 ## 1. Why this is a feature and not a debug leftover
 
@@ -158,8 +158,18 @@ picture with a missing light in one corner is the failure mode worth designing o
 A size mismatch is refused rather than rescaled. Two captures of different sizes are different cameras; comparing them
 would produce a number that looks like a measurement and is not one.
 
-Nothing in this repository runs it: the tests feed it buffers and files, and a real comparison needs a machine that
-draws. What it gives such a machine is one number to fail on, one string to log (`Describe`) and one image to attach.
+A comparison is a measurement, and a build needs a verdict, so the rule is a class rather than a number inside a
+workflow file: `SnapshotGate` judges a diff against two thresholds and says which one tripped. **A tenth of a percent of
+the frame** may differ — a stray pixel or two does not fail a build, a culled object or a light that stopped drawing
+does — and **a quarter of a count** of mean change is allowed across the whole frame. The second rule is the interesting
+one, because a per-pixel tolerance is blind to the failure it catches: a capture that came out one count brighter
+everywhere moved no pixel past the tolerance, so the diff calls the two pictures the same, and the mean still moved a
+whole count, which is not quantisation but the same scene under a different tone curve. `JudgeFiles` does the comparison
+and the judgement in one call and returns the reason as a sentence naming the threshold that was crossed.
+
+`GpuRenderTests` runs the comparison against a real driver, so neither half of it is theory any more (§6). What is still
+missing is the loop around it: a baseline kept in the repository, a machine that draws on every build, and somewhere to
+attach the highlight when it fails.
 
 ## 4. The benchmark
 
@@ -205,11 +215,12 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
   reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
   use it.
-- **Each backend's output is compared to itself, not to the other's.** GpuRenderTests draws one scene twice and
-  requires `SnapshotDiff` to call the two pictures the same, then moves a cube and requires it to call them different —
-  which is the two halves a baseline job rests on, run against a real driver. What is still missing is the comparison
-  *across* backends: the two renderers have never been diffed against each other, and all nine channels answer on both
-  — channel 9 on Veldrid through its pipeline twins — without a test that checks they answer with the same picture.
+- **There is a rule and a test, and still no job.** `SnapshotGate` says whether a comparison passes, `GpuRenderTests`
+  proves the comparison tells two renders of one scene from the same scene without its sun, and nothing stores a
+  baseline: a reference image needs a machine whose driver is pinned, which CI's Mesa is not yet known to be, and an
+  image that fails on every driver update costs more than it catches. The comparison *across* backends is further away
+  still: the two renderers have never been diffed against each other, and all nine channels answer on both — channel 9
+  on Veldrid through its pipeline twins — without a test that checks they answer with the same picture.
 - **GPU timing is OpenGL's only.** Veldrid exposes no timestamp queries at all, so its readout shows `gpu —` and no
   breakdown; the bookkeeping (`GpuPassTimings`) and the formatting are backend-neutral, so a backend that grows
   queries would only have to publish into them. The numbers themselves are also driver-reported and unvalidated: no
