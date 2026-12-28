@@ -313,9 +313,14 @@ public class LootopiaIslandBuilder : Script
         avatarTemplate.AddComponent(new LootopiaRiggedAvatar());
         avatarTemplate.SetActive(false);
 
-        string address = string.IsNullOrWhiteSpace(GameServerAddress)
-            ? Environment.GetEnvironmentVariable("OVERCORE_SERVER") ?? string.Empty
-            : GameServerAddress;
+        // Where to join, in the order that should win: the builder's own address, OVERCORE_SERVER, then the
+        // directory's entry for this island's playlist. Nothing found means offline, which is the default.
+        string address = LootopiaDirectory.Resolve(
+            string.IsNullOrWhiteSpace(GameServerAddress)
+                ? Environment.GetEnvironmentVariable(LootopiaDirectory.ServerVariable)
+                : GameServerAddress,
+            Environment.GetEnvironmentVariable(LootopiaDirectory.Variable),
+            Playlist) ?? string.Empty;
         if (!string.IsNullOrWhiteSpace(address))
         {
             GameObject.AddComponent(new LootopiaOnline
