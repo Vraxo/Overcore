@@ -428,7 +428,7 @@ public partial class ContentBrowserPanel
             ? "M1.5 3.2h4.2l1.3 1.7h7.5v8.4H1.5z"
             : extension switch
             {
-                ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tga" =>
+                ".png" or ".jpg" or ".jpeg" or ".bmp" or ".gif" or ".webp" or ".tga" or ".ktx2" =>
                     "M2 3.2h12v9.6H2zm1.2 1.2v5.2l2.6-2.6 2.2 2.2 2.4-2.9 2.4 2.6V4.4z",
                 ".yaml" or ".yml" => "M3 2.4h7l3 3v8.2H3zm1.2 3.4h6.6M4.2 8h6.6M4.2 9.8h4.4",
                 ".prefab" => "M8 1.8 13.4 4.6v6.8L8 14.2 2.6 11.4V4.6zm0 2.8v6.8m-5.4-9.6L8 7.4l5.4-2.8",
