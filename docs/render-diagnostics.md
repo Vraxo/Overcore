@@ -167,9 +167,17 @@ everywhere moved no pixel past the tolerance, so the diff calls the two pictures
 whole count, which is not quantisation but the same scene under a different tone curve. `JudgeFiles` does the comparison
 and the judgement in one call and returns the reason as a sentence naming the threshold that was crossed.
 
-`GpuRenderTests` runs the comparison against a real driver, so neither half of it is theory any more (§6). What is still
-missing is the loop around it: a baseline kept in the repository, a machine that draws on every build, and somewhere to
-attach the highlight when it fails.
+The loop around the rule is `SnapshotBaseline`: a directory of PNGs named after the view they capture, with `Check` to
+compare a capture against one, `Report` to write the highlight beside it and `Approve` to accept a new picture. It is
+files rather than a database because a reference image should be openable, reviewable as a diff and replaceable in one
+deliberate call — and the `.diff.png` lands next to the `.png` it disagrees with, so a red build arrives with the picture
+that explains it. A missing baseline throws instead of passing, because a first run that is green because nothing was
+ever recorded is worse than no check at all, and approving a capture of a different size is refused: a baseline that
+quietly resized itself compares nothing, so deleting the old one is how a resolution change is agreed to.
+
+`GpuRenderTests` runs the comparison against a real driver, so neither half of it is theory any more (§6). What the
+repository still does not have is the job: a machine whose driver is pinned hard enough to keep a baseline, drawing on
+every build.
 
 ## 4. The benchmark
 
@@ -215,12 +223,14 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
   reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
   use it.
-- **There is a rule and a test, and still no job.** `SnapshotGate` says whether a comparison passes, `GpuRenderTests`
-  proves the comparison tells two renders of one scene from the same scene without its sun, and nothing stores a
-  baseline: a reference image needs a machine whose driver is pinned, which CI's Mesa is not yet known to be, and an
-  image that fails on every driver update costs more than it catches. The comparison *across* backends is further away
-  still: the two renderers have never been diffed against each other, and all nine channels answer on both — channel 9
-  on Veldrid through its pipeline twins — without a test that checks they answer with the same picture.
+- **There is a rule, a store and a test, and still no job.** `SnapshotGate` says whether a comparison passes,
+  `SnapshotBaseline` keeps the reference images and settles disagreements, and `GpuRenderTests` proves the comparison
+  tells two renders of one scene from the same scene without its sun. What no workflow file does is run any of it: that
+  needs a machine whose driver is pinned hard enough for a committed baseline to survive an update, and CI's Mesa is a
+  moving target — a reference image that fails on every driver update costs more than it catches, which is why the job
+  is the last piece rather than the first. The comparison *across* backends is further away still: the two renderers
+  have never been diffed against each other, and all nine channels answer on both — channel 9 on Veldrid through its
+  pipeline twins — without a test that checks they answer with the same picture.
 - **GPU timing is OpenGL's only.** Veldrid exposes no timestamp queries at all, so its readout shows `gpu —` and no
   breakdown; the bookkeeping (`GpuPassTimings`) and the formatting are backend-neutral, so a backend that grows
   queries would only have to publish into them. The numbers themselves are also driver-reported and unvalidated: no
