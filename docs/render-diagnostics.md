@@ -175,6 +175,13 @@ that explains it. A missing baseline throws instead of passing, because a first 
 ever recorded is worse than no check at all, and approving a capture of a different size is refused: a baseline that
 quietly resized itself compares nothing, so deleting the old one is how a resolution change is agreed to.
 
+One capture at a time is not how a template is checked, so `SnapshotSurvey` compares a whole directory of captures
+against the store in one pass. It reports rather than throws: a view with no baseline is an ordinary thing, so it comes
+back as `Unapproved` instead of ending the run, and a capture that could not be compared at all — a different size, a
+file that is not an image — is one `Error` among the others. Captures are read in ordinal order by name, so two surveys
+of one directory read the same way, and `Describe` puts the whole run into one line naming only what did not match:
+`3 of 5 captures match the baseline — market (differs), sky (no baseline)`.
+
 `GpuRenderTests` runs the comparison against a real driver, so neither half of it is theory any more (§6). What the
 repository still does not have is the job: a machine whose driver is pinned hard enough to keep a baseline, drawing on
 every build.
@@ -223,7 +230,7 @@ fine but whose p99 is 40 ms stutters — which is exactly the defect an average 
   time, so a stage that passes there is a stage that builds. It extracts the literals from the renderer sources and
   reflects the composed skinning stages; it does not check that the resulting SPIR-V is *linked* to the pipelines that
   use it.
-- **There is a rule, a store and a test, and still no job.** `SnapshotGate` says whether a comparison passes,
+- **There is a rule, a store, a survey and a test, and still no job.** `SnapshotGate` says whether a comparison passes,
   `SnapshotBaseline` keeps the reference images and settles disagreements, and `GpuRenderTests` proves the comparison
   tells two renders of one scene from the same scene without its sun. What no workflow file does is run any of it: that
   needs a machine whose driver is pinned hard enough for a committed baseline to survive an update, and CI's Mesa is a
