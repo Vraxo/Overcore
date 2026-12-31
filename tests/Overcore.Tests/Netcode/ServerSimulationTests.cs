@@ -310,13 +310,15 @@ public class ServerSimulationTests
             out RaycastHit hit, 60f);
         float pawnY = State(sim, 1).Position.Y;
 
-        Assert.Fail(
+        string dump =
             $"chunks={terrain.ChunkObjects.Count} colliders={colliders.Count} " +
             $"anyRegistered={anyRegistered} anyInActiveWorld={anyInActiveWorld} " +
-            $"physicsSuspended={TerrainRuntime.PhysicsEnabled} " +
+            $"physicsEnabled={TerrainRuntime.PhysicsEnabled} " +
             $"sceneStarted={sim.Scene.IsStarted} activeWorldNull={PhysicsSystem.Active is null} " +
             $"rayHit={rayHit} hitY={(rayHit ? hit.Point.Y : float.NaN)} " +
-            $"summit=({summit.x:F1},{expectedY:F2},{summit.z:F1}) pawnY={pawnY:F2}");
+            $"summit=({summit.x:F1},{expectedY:F2},{summit.z:F1}) pawnY={pawnY:F2}";
+        Assert.True(anyRegistered && anyInActiveWorld, dump);
+        Assert.True(rayHit && Math.Abs(hit.Point.Y - expectedY) < 0.5f, dump);
     }
 
     private static (float x, float z) SummitAbove(float minHeight)

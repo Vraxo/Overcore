@@ -121,7 +121,10 @@ public static class TerrainRuntime
         ArgumentNullException.ThrowIfNull(sceneObjects);
 
         HashSet<Terrain> present = [];
-        foreach (GameObject gameObject in sceneObjects)
+        // Terrains may sit anywhere in the hierarchy, not only on scene roots (the Lootopia island nests
+        // its terrain under the Island root): reconciliation must see nested terrains, or it would read
+        // them as removed, suspend them, and never register their colliders.
+        foreach (GameObject gameObject in sceneObjects.SelectMany(SelfAndDescendants))
         {
             foreach (Terrain terrain in gameObject.GetComponents<Terrain>())
             {
@@ -163,6 +166,21 @@ public static class TerrainRuntime
         if (ReferenceEquals(scene, _activeScene))
         {
             SyncPhysics();
+        }
+    }
+
+
+    /// <summary>Yields an object and everything under it, depth first.</summary>
+    private static IEnumerable<GameObject> SelfAndDescendants(GameObject root)
+    {
+        yield return root;
+
+        foreach (Transform child in root.Transform.Children)
+        {
+            foreach (GameObject descendant in SelfAndDescendants(child.GameObject))
+            {
+                yield return descendant;
+            }
         }
     }
 
