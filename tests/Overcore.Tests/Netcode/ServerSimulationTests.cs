@@ -3,7 +3,6 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Netcode;
 using Overcore.Networking;
-using System.Diagnostics;
 using System.Numerics;
 using Xunit;
 
@@ -296,34 +295,4 @@ public class ServerSimulationTests
     }
 
 
-    /// <summary> TEMPORARY timing probe (removed once the network-step cause is pinned). </summary>
-    [Fact]
-    public void Probe_Timings()
-    {
-        var total = Stopwatch.StartNew();
-        using ServerSimulation sim = Lootopia();
-        long constructMs = total.ElapsedMilliseconds;
-
-        int nodes = 0;
-        void Count(GameObject o)
-        {
-            nodes++;
-            foreach (Transform child in o.Transform.Children) Count(child.GameObject);
-        }
-        foreach (GameObject root in sim.Scene.GameObjects) Count(root);
-        long nodesMs = total.ElapsedMilliseconds;
-
-        for (int i = 1; i <= 100; i++)
-        {
-            sim.AddPlayer(i, LootopiaSpawns.At(i - 1));
-        }
-
-        long t0 = total.ElapsedMilliseconds;
-        Run(sim, 60);
-        long stepsMs = total.ElapsedMilliseconds - t0;
-
-        Assert.Fail(
-            $"construct={constructMs}ms nodes={nodes} walk={nodesMs - constructMs}ms " +
-            $"add100={t0 - nodesMs}ms 60ticks100p={stepsMs}ms perTick={stepsMs / 60.0:F1}ms");
-    }
 }
