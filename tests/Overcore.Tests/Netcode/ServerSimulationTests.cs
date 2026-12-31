@@ -283,7 +283,16 @@ public class ServerSimulationTests
         using ServerSimulation sim = Lootopia();
         sim.Step();
 
-        global::Overcore.Terrain.Terrain? terrain = sim.Scene.GameObjects.Select(go => go.GetComponent<global::Overcore.Terrain.Terrain>())
+        IEnumerable<GameObject> All(GameObject root)
+        {
+            yield return root;
+            foreach (Transform child in root.Transform.Children)
+                foreach (GameObject o in All(child.GameObject))
+                    yield return o;
+        }
+        global::Overcore.Terrain.Terrain? terrain = sim.Scene.GameObjects
+            .SelectMany(All)
+            .Select(go => go.GetComponent<global::Overcore.Terrain.Terrain>())
             .FirstOrDefault(t => t is not null);
         Assert.True(terrain is not null, "terrain missing");
 
