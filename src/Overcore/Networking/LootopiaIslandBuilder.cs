@@ -4,6 +4,7 @@ using Overcore.Navigation;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Terrain;
+using Terrain = Overcore.Terrain.Terrain;
 using Overcore.Utils;
 using System.Numerics;
 using Veldrid;

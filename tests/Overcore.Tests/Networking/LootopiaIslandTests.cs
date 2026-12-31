@@ -6,6 +6,7 @@ using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
 using Overcore.Terrain;
+using Terrain = Overcore.Terrain.Terrain;
 using Overcore.Utils;
 using System.Numerics;
 using Xunit;
