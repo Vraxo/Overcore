@@ -21,8 +21,11 @@ public static class LootopiaGrass
     private const int Blades = 5;
 
     /// <summary>
-    /// The shared tuft mesh and one placement + tint per grown tuft, in island coordinates with the ground
-    /// at height zero. The same seed grows the same meadow. <paramref name="blocked"/> says where nothing grows.
+    /// The shared tuft mesh and one placement + tint per grown tuft, rooted on LootopiaIsland's
+    /// height field. Density follows the meadow mask (off the road, trails, yards and snow,
+    /// thinned under woodland), height swells in the tall-grass drifts, and tints deepen under
+    /// the canopy. The same seed grows the same meadow. <paramref name="blocked"/> says where
+    /// nothing grows on top of the island's own masks.
     /// </summary>
     public static (Mesh Tuft, Matrix4x4[] Placements, Vector4[] Tints) Build(int seed, Func<Vector3, bool> blocked)
     {
@@ -35,18 +38,31 @@ public static class LootopiaGrass
         {
             for (float gridZ = -Radius; gridZ <= Radius; gridZ += Spacing)
             {
-                Vector3 root = new(
-                    gridX + (random.NextSingle() - 0.5f) * Spacing * 0.92f,
-                    0f,
-                    gridZ + (random.NextSingle() - 0.5f) * Spacing * 0.92f);
-                float scale = 0.72f + random.NextSingle() * 0.72f;
-                if (root.Length() > Radius || blocked(root))
+                float x = gridX + (random.NextSingle() - 0.5f) * Spacing * 0.92f;
+                float z = gridZ + (random.NextSingle() - 0.5f) * Spacing * 0.92f;
+                if (MathF.Sqrt((x * x) + (z * z)) > Radius)
                 {
                     continue;
                 }
 
+                float meadow = LootopiaIsland.MeadowGrassFactor(x, z);
+                float woodland = LootopiaIsland.WoodlandFactor(x, z);
+                float density = meadow * (1f - (woodland * 0.55f));
+                if (density <= 0.01f || random.NextSingle() > density)
+                {
+                    continue;
+                }
+
+                Vector3 root = new(x, LootopiaIsland.HeightAt(x, z) - 0.03f, z);
+                if (blocked(root))
+                {
+                    continue;
+                }
+
+                float tall = LootopiaIsland.TallGrassFactor(x, z, meadow);
+                float scale = (0.72f + (random.NextSingle() * 0.72f)) * (1f + (tall * 0.55f));
                 placements.Add(Matrix4x4.CreateScale(scale) * Matrix4x4.CreateTranslation(root));
-                Vector3 color = ColorAt(root);
+                Vector3 color = ColorAt(root) * (1f - (woodland * 0.3f));
                 tints.Add(new Vector4(color, 1f));
             }
         }

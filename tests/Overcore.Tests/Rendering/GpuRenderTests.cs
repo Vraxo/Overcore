@@ -214,8 +214,38 @@ public class GpuRenderTests
         session.Fog = scene.Fog;
         GameObject eye = View(new Vector3(0f, 3f, 7f), pitchDegrees: -18f);
 
-        session.Render(eye, [.. scenes.GameObjects]);
-        Frame island = session.Render(eye, [.. scenes.GameObjects]);
+        // Terrain chunks live outside the authored scene graph: like Engine, submit the roots plus the
+        // runtime chunk objects, after the per-frame terrain sync that registers them.
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(scene, scene.GameObjects);
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
+        List<GameObject> frameObjects =
+        [
+            .. scenes.GameObjects,
+            .. global::Overcore.Terrain.TerrainRuntime.RenderObjectsForFrame(),
+        ];
+
+        session.Render(eye, frameObjects);
+        Frame island = session.Render(eye, frameObjects);
+
+        // TEMPORARY diagnostic (removed once the cause is pinned).
+        {
+            GameObject? chunk44 = frameObjects.FirstOrDefault(o => o.Name == "Terrain Chunk 4,4");
+            string info = "missing";
+            if (chunk44 is not null)
+            {
+                MeshRenderer? mr = chunk44.GetComponent<MeshRenderer>();
+                var culler = Overcore.Rendering.Culling.ViewCuller.FromCamera(
+                    eye.GetComponent<Camera>()!, (float)Width / Height);
+                var reason = culler.Classify(chunk44, mr!.Mesh!.AABB, chunk44.Transform.GetModelMatrix());
+                Frame only = session.Render(eye, [chunk44]);
+                int Bi(int row) => ((row * Width) + Width / 2) * 4;
+                string Px(Frame f, int row) => $"({f.Pixels[Bi(row)]},{f.Pixels[Bi(row) + 1]},{f.Pixels[Bi(row) + 2]})";
+                info = $"cull={reason} onlyGreen={only.Count((r, g, b) => g > r + 8 && g > b + 15)} " +
+                    $"onlyBottom={Px(only, Height - 5)} onlyCenter={Px(only, Height / 2)} onlyTop={Px(only, 5)}";
+            }
+
+            Assert.Fail($"chunk44: {info}");
+        }
 
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
         GameObject player = scene.GameObjects.First(o => o.Name == "Player");
@@ -224,9 +254,9 @@ public class GpuRenderTests
             child.GameObject.SetActive(false);
         }
 
-        Frame withPlayer = session.Render(eye, [.. scenes.GameObjects]);
+        Frame withPlayer = session.Render(eye, frameObjects);
         player.SetActive(false);
-        Frame without = session.Render(eye, [.. scenes.GameObjects]);
+        Frame without = session.Render(eye, frameObjects);
 
         using (new AssertionScope())
         {

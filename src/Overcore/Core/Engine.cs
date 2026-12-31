@@ -242,7 +242,9 @@ public abstract class Engine
             SelectedGameObject,
             _gameWindow.Width,
             _gameWindow.Height,
-            Exposure);
+            Exposure,
+            SceneManager.Storm,
+            SceneManager.ProceduralSky);
 
         Renderer.ProcessSnapshot();
         _gameWindow.SwapBuffers();

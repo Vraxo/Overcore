@@ -84,11 +84,59 @@ uniform vec3 uViewPos;
 uniform vec4 uFogColorDensity;
 uniform vec4 uFogParameters;
 
+uniform vec4 uStorm;        // Storm eye: radius, haze per metre, max haze, time (SceneStorm)
+uniform vec3 uStormColor;
+uniform vec2 uStormCenter;
+
+// Share of a view ray that runs outside the storm eye, in metres (Lootopia's stormPath).
+float StormPath(vec2 from, vec2 ray, float radius)
+{
+    float a = max(dot(ray, ray), 1e-4);
+    float b = dot(from, ray);
+    float d = b * b - a * (dot(from, from) - radius * radius);
+    float inside = 0.0;
+    if (d > 0.0)
+    {
+        float q = sqrt(d);
+        inside = max(0.0, min(1.0, (q - b) / a) - max(0.0, (-b - q) / a));
+    }
+    return length(ray) * (1.0 - inside);
+}
+
+// The storm volume (SceneStorm): overcast shade outside the eye, violet murk along the view ray,
+// and a charged crackling line where the wall meets the ground.
+vec3 ApplyStorm(vec3 color)
+{
+    if (uStorm.x <= 0.0)
+    {
+        return color;
+    }
+
+    vec3 ray = FragPos - uViewPos;
+    vec2 at = FragPos.xz - uStormCenter;
+    float past = length(at) - uStorm.x;
+    vec2 camRel = uViewPos.xz - uStormCenter;
+    if (past < -2.5 && dot(camRel, camRel) < uStorm.x * uStorm.x)
+    {
+        return color;
+    }
+
+    float shade = smoothstep(0.0, 6.0, past);
+    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    color = mix(color, mix(vec3(luma), color, 0.55) * vec3(0.44, 0.45, 0.70), shade * 0.85);
+    color = mix(color, uStormColor, uStorm.z * (1.0 - exp(-StormPath(uViewPos.xz - uStormCenter, ray.xz, uStorm.x) * uStorm.y)));
+
+    float turn = atan(at.y, at.x);
+    float crackle = 0.72 + 0.28 * sin(turn * 41.0 + uStorm.w * 2.3) * sin(turn * 97.0 - uStorm.w * 3.7);
+    float line = exp(-past * past * 26.0) * 1.7 + exp(-abs(past) * 1.5) * 0.36;
+    return color + vec3(0.42, 0.36, 1.0) * line * crackle;
+}
+
 vec3 ApplyFog(vec3 color)
 {
     if (uFogParameters.w < 0.5)
     {
-        return color;
+        return ApplyStorm(color);
     }
 
     float depth = distance(FragPos, uViewPos);
@@ -107,7 +155,7 @@ vec3 ApplyFog(vec3 color)
         factor = clamp((depth - uFogParameters.x) / max(uFogParameters.y - uFogParameters.x, 0.001), 0.0, 1.0);
     }
 
-    return mix(color, uFogColorDensity.rgb, clamp(factor, 0.0, 1.0));
+    return ApplyStorm(mix(color, uFogColorDensity.rgb, clamp(factor, 0.0, 1.0)));
 }
 uniform vec3 uEmissive;
 uniform float uEmissiveStrength;

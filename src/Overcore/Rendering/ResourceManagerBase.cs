@@ -1,5 +1,6 @@
 using Overcore.Components;
 using Overcore.Rendering;
+using StbImageSharp;
 
 namespace Overcore.Core;
 
@@ -40,6 +41,12 @@ public abstract class ResourceManagerBase : IResourceManager
     public virtual ITexture GetTexture(string name, TextureColorSpace colorSpace) => GetTexture(name);
     public virtual ITexture GetTexture(ReadOnlyMemory<byte> encodedImage, TextureColorSpace colorSpace) => GetTexture("White");
     public abstract Skybox GetSkybox(string name);
+
+    /// <summary>
+    /// Builds a skybox from six already-decoded faces. The default answers null ("no environment");
+    /// backends that can upload a cubemap override it and cache under <paramref name="name"/>.
+    /// </summary>
+    public virtual Skybox? GetSkybox(ImageResult[] faces, string name) => null;
     public abstract AudioClip GetAudioClip(string name);
     public abstract void Dispose();
 }

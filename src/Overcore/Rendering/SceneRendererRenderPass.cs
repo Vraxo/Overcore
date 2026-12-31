@@ -47,7 +47,9 @@ internal sealed class SceneRendererRenderPass
         TextureView? shadowMap,
         TextureView? localShadowMap,
         ViewCuller? culler = null,
-        OcclusionGrid? occlusion = null)
+        OcclusionGrid? occlusion = null,
+        SceneStorm? storm = null,
+        float stormTime = 0f)
     {
         ViewCuller visible = culler ?? ViewCuller.Everything;
         // The colour pass's counts, reset with the pass and published when it finishes — the OpenGL backend's
@@ -69,7 +71,7 @@ internal sealed class SceneRendererRenderPass
         // before the lighting upload because the Forward+ assignment reads it.
         RenderList renderList = RenderList.BuildOpaqueStatic(sceneObjects, visible, Graphics.PendingInstances, occlusion);
         Vector4 tiledHeader = UploadTiledLights(commandList, renderList, sceneObjects, litLights, view, projection, visible, shadowFrame);
-        UploadLighting(commandList, litLights, cameraPosition, fog, tiledHeader);
+        UploadLighting(commandList, litLights, cameraPosition, fog, tiledHeader, storm, stormTime);
         _renderer.Shadows.UploadShadowProperties(commandList, shadowFrame, cameraForward);
         _renderer.Shadows.UploadLocalShadowProperties(commandList, shadowFrame);
         commandList.SetGraphicsResourceSet(4, _renderer._shadowSet!);
@@ -559,9 +561,9 @@ internal sealed class SceneRendererRenderPass
             "[Forward+] Tiled light data exceeds the structured-buffer capacity; some tiles will miss local lights this frame.");
     }
 
-    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog, Vector4 tiledHeader)
+    internal void UploadLighting(CommandList commandList, IEnumerable<Light> lights, Vector3 cameraPosition, SceneFog? fog, Vector4 tiledHeader, SceneStorm? storm = null, float stormTime = 0f)
     {
-        Vector4[] data = new Vector4[8];
+        Vector4[] data = new Vector4[11];
         data[0] = new Vector4(cameraPosition, 1f);
         Light[] activeLights = lights.Where(light => light.Enabled && light.GameObject is { ActiveInHierarchy: true }).ToArray();
         Light? directional = activeLights.FirstOrDefault(light => light.Type == LightType.Directional);
@@ -588,6 +590,15 @@ internal sealed class SceneRendererRenderPass
         // The debug channel rides the lighting buffer's last vec4 (x = the DebugView value): one compare per
         // fragment in the shader, and a frame drawn in any channel shows the input it names instead of the lit colour.
         data[7] = new Vector4((float)RenderDiagnostics.View, 0f, 0f, 0f);
+
+        // The storm rides the lighting buffer's three vec4s after the debug channel: colour+density,
+        // centre+eye radius+max haze, then the crackle clock — the OpenGL path's twin upload.
+        if (storm is { IsActive: true })
+        {
+            data[8] = new Vector4(storm.Color, storm.Density);
+            data[9] = new Vector4(storm.Center, storm.EyeRadius, storm.MaxHaze);
+            data[10] = new Vector4(stormTime, 0f, 0f, 0f);
+        }
 
         commandList.UpdateBuffer(_renderer._lightingBuffer, 0, data);
     }

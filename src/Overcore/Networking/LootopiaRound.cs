@@ -45,6 +45,11 @@ public static class LootopiaSpawns
         // A golden-angle spiral from 8 m to 28 m out: the first few are far apart, and a hundred still fit.
         float angle = place * 2.399963f;
         float radius = 8f + (20f * MathF.Sqrt((place + 0.5f) / Places));
-        return new Vector3(MathF.Sin(angle) * radius, 0f, MathF.Cos(angle) * radius);
+        float x = MathF.Sin(angle) * radius;
+        float z = MathF.Cos(angle) * radius;
+
+        // On the island surface, not the old flat world: the heightfield stands up to metres proud of
+        // y=0 inside the playable disc, and a pawn spawned there starts buried in the terrain mesh.
+        return new Vector3(x, LootopiaIsland.HeightAt(x, z), z);
     }
 }

@@ -59,6 +59,9 @@ internal static class SceneRendererShaders
                     // The debug channel, by value from Overcore.Rendering.DebugView (docs/render-diagnostics.md):
                     // one uniform compare per fragment when off, and the input it names written out when on.
                     vec4 DebugSettings;
+                    vec4 StormColorDensity;
+                    vec4 StormCenterRadius;
+                    vec4 StormTime;
                 };
                 // Forward+ locals (docs/render-pipeline.md §4.3): table rows, per-tile (offset, count) entries
                 // and flattened tile lists in one structured buffer. TiledLightsHeader is (tile cols, tile rows,
@@ -340,11 +343,49 @@ internal static class SceneRendererShaders
                     mapNormal.xy *= PbrFactors.z;
                     return normalize(mat3(tangent, bitangent, normal) * mapNormal);
                 }
+                float StormPath(vec2 from, vec2 ray, float radius)
+                {
+                    float a = max(dot(ray, ray), 1e-4);
+                    float b = dot(from, ray);
+                    float d = b * b - a * (dot(from, from) - radius * radius);
+                    float inside = 0.0;
+                    if (d > 0.0)
+                    {
+                        float q = sqrt(d);
+                        inside = max(0.0, min(1.0, (q - b) / a) - max(0.0, (-b - q) / a));
+                    }
+                    return length(ray) * (1.0 - inside);
+                }
+                vec3 ApplyStorm(vec3 color)
+                {
+                    float eyeRadius = StormCenterRadius.z;
+                    if (eyeRadius <= 0.0)
+                    {
+                        return color;
+                    }
+                    vec3 ray = fsin_WorldPosition - CameraPosition.xyz;
+                    vec2 center = StormCenterRadius.xy;
+                    vec2 at = fsin_WorldPosition.xz - center;
+                    float past = length(at) - eyeRadius;
+                    vec2 camRel = CameraPosition.xz - center;
+                    if (past < -2.5 && dot(camRel, camRel) < eyeRadius * eyeRadius)
+                    {
+                        return color;
+                    }
+                    float shade = smoothstep(0.0, 6.0, past);
+                    float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+                    color = mix(color, mix(vec3(luma), color, 0.55) * vec3(0.44, 0.45, 0.70), shade * 0.85);
+                    color = mix(color, StormColorDensity.rgb, StormCenterRadius.w * (1.0 - exp(-StormPath(CameraPosition.xz - center, ray.xz, eyeRadius) * StormColorDensity.w)));
+                    float turn = atan(at.y, at.x);
+                    float crackle = 0.72 + 0.28 * sin(turn * 41.0 + StormTime.x * 2.3) * sin(turn * 97.0 - StormTime.x * 3.7);
+                    float line = exp(-past * past * 26.0) * 1.7 + exp(-abs(past) * 1.5) * 0.36;
+                    return color + vec3(0.42, 0.36, 1.0) * line * crackle;
+                }
                 vec3 ApplyFog(vec3 color)
                 {
                     if (FogParameters.w < 0.5)
                     {
-                        return color;
+                        return ApplyStorm(color);
                     }
 
                     float depth = distance(fsin_WorldPosition, CameraPosition.xyz);
@@ -363,7 +404,7 @@ internal static class SceneRendererShaders
                         factor = clamp((depth - FogParameters.x) / max(FogParameters.y - FogParameters.x, 0.001), 0.0, 1.0);
                     }
 
-                    return mix(color, FogColorDensity.rgb, clamp(factor, 0.0, 1.0));
+                    return ApplyStorm(mix(color, FogColorDensity.rgb, clamp(factor, 0.0, 1.0)));
                 }
                 void main()
                 {

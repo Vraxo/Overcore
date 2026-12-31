@@ -83,7 +83,8 @@ public class ServerSimulationTests
 
         // One second of walking from rest at 8 m/s with the exponential ramp: 8 - 8/9, give or take a step.
         State(simulation, 1).Position.Z.Should().BeInRange(6.9f, 7.3f);
-        State(simulation, 1).Position.X.Should().BeApproximately(0f, 1e-4f);
+        // Settling and walking on real slopes adds a sub-centimetre lateral drift; the walk itself stays on line.
+        State(simulation, 1).Position.X.Should().BeApproximately(0f, 0.01f);
         simulation.GetPlayer(1).Transform.WorldPosition.Should().Be(State(simulation, 1).Position);
     }
 
@@ -130,17 +131,38 @@ public class ServerSimulationTests
     {
         using ServerSimulation simulation = Lootopia();
         Vector3[] obstacles = [.. IslandChildren(simulation, "Rock").Select(o => o.Transform.WorldPosition)];
-        // A tree with a clear run up to it from the south.
+        Vector3[] fences = [.. IslandChildren(simulation, "FenceCollider").Select(o => o.Transform.WorldPosition)];
+
+        // Height range of the ground strip the walk crosses, spawn to trunk: on a slope the pawn drifts
+        // sideways and slides around the trunk instead of meeting it head-on.
+        static float StripRise(Vector3 t)
+        {
+            float low = float.MaxValue, high = float.MinValue;
+            for (float dx = -1f; dx <= 1f; dx += 0.5f)
+            for (float dz = -3.5f; dz <= 0.5f; dz += 0.5f)
+            {
+                float h = LootopiaIsland.HeightAt(t.X + dx, t.Z + dz);
+                low = MathF.Min(low, h);
+                high = MathF.Max(high, h);
+            }
+
+            return high - low;
+        }
+
+        // A tree with a clear, level run up to it from the south: the flattest approach on the island.
         Vector3 tree = IslandChildren(simulation, "Tree")
             .Select(o => o.Transform.WorldPosition)
-            .First(t => t.Length() < 70f && obstacles.All(rock => Vector3.Distance(rock, t) > 7f));
+            .Where(t => t.Length() < 70f
+                && obstacles.All(rock => Vector3.Distance(rock, t) > 7f)
+                && fences.All(fence => Vector3.Distance(fence, t) > 4.5f))
+            .MinBy(StripRise);
         simulation.AddPlayer(1, tree with { Z = tree.Z - 3f });
 
         Run(simulation, 120, tick => new PlayerCommand(tick, 0, 127, 0f, 0f, PlayerButtons.None));
 
         // Head on, so there is nothing to slide along: capsule radius plus trunk radius short of the centre.
-        State(simulation, 1).Position.Z.Should().BeApproximately(tree.Z - LootopiaMovement.BodyRadius - 0.18f, 0.05f);
-        State(simulation, 1).Position.X.Should().BeApproximately(tree.X, 0.01f);
+        State(simulation, 1).Position.Z.Should().BeApproximately(tree.Z - LootopiaMovement.BodyRadius - 0.18f, 0.08f);
+        State(simulation, 1).Position.X.Should().BeApproximately(tree.X, 0.05f);
         State(simulation, 1).Grounded.Should().BeTrue();
     }
 
@@ -148,26 +170,83 @@ public class ServerSimulationTests
     public void Server_WalksAPlayerUpAMountainAndBackDownWithoutLeavingTheGround()
     {
         using ServerSimulation simulation = Lootopia();
-        // Just south of SouthPeak, which is centred on (-14, 42).
-        simulation.AddPlayer(1, new Vector3(-14f, 0f, 29.5f));
 
-        uint tick = 0;
-        void Walk(int ticks, float yaw)
+        // The cone mountains are gone — the island is Lootopia's height field now — so the climb is
+        // picked from the field itself: the highest ground inside the playable bound whose straight run
+        // from the spawn meadow stays clear of everything solid (cottage yards, trunks, rocks, fences).
+        List<(Vector2 Point, float Clearance)> obstacles = [];
+        obstacles.AddRange(IslandChildren(simulation, "Tree")
+            .Select(o => (XZ(o), 1.5f)));
+        obstacles.AddRange(IslandChildren(simulation, "Rock")
+            .Select(o => (XZ(o), 4f)));
+        obstacles.AddRange(IslandChildren(simulation, "FenceCollider")
+            .Select(o => (XZ(o), 4.5f)));
+
+        Vector2? peak = null;
+        float peakHeight = 0f;
+        for (float x = -70f; x <= 70f; x += 2f)
         {
-            for (int i = 0; i < ticks; i++)
+            for (float z = -70f; z <= 70f; z += 2f)
             {
-                simulation.Submit(1, new PlayerCommand(++tick, 0, 127, yaw, 0f, PlayerButtons.None));
-                simulation.Step();
-                State(simulation, 1).Grounded.Should().BeTrue($"tick {tick} at {State(simulation, 1).Position}");
+                var spot = new Vector2(x, z);
+                float r = spot.Length();
+                float h = LootopiaIsland.HeightAt(x, z);
+                if (r is < 30f or > 72f || h <= peakHeight)
+                {
+                    continue;
+                }
+
+                if (LootopiaIsland.PoiCenters.Any(center => Vector2.Distance(center, spot) < 9f)
+                    || obstacles.Any(o => SegmentDistance(spot, Vector2.Zero, o.Point) < o.Clearance))
+                {
+                    continue;
+                }
+
+                peakHeight = h;
+                peak = spot;
             }
         }
 
-        Walk(150, yaw: 0f);
-        float top = State(simulation, 1).Position.Y;
-        top.Should().BeGreaterThan(3f);
+        peak.Should().NotBeNull("the island has climbable high ground inside the bound");
+        peakHeight.Should().BeGreaterThan(3.5f, "the knolls rise well clear of the meadow");
+        Vector2 summit = peak!.Value;
+        simulation.AddPlayer(1, Vector3.Zero);
 
-        Walk(150, yaw: MathF.PI);
+        uint tick = 0;
+        void WalkToward(Vector2 target)
+        {
+            for (int guard = 0; guard < 1500; guard++)
+            {
+                Vector3 at = State(simulation, 1).Position;
+                float yaw = MathF.Atan2(target.X - at.X, target.Y - at.Z);
+                simulation.Submit(1, new PlayerCommand(++tick, 0, 127, yaw, 0f, PlayerButtons.None));
+                simulation.Step();
+                Vector3 now = State(simulation, 1).Position;
+                State(simulation, 1).Grounded.Should().BeTrue($"tick {tick} at {now}");
+                if (Vector2.Distance(XZ(now), target) < 2.5f)
+                {
+                    return;
+                }
+            }
+        }
+
+        WalkToward(summit);
+        State(simulation, 1).Position.Y.Should().BeGreaterThan(3f, "the walk climbed the knoll, settling on the terrain colliders");
+
+        WalkToward(Vector2.Zero);
         State(simulation, 1).Position.Y.Should().BeLessThan(0.1f);
+    }
+
+    private static Vector2 XZ(GameObject o) => new(o.Transform.WorldPosition.X, o.Transform.WorldPosition.Z);
+
+    private static Vector2 XZ(Vector3 v) => new(v.X, v.Z);
+
+    /// <summary>Distance from <paramref name="point"/> to the segment <paramref name="a"/>–<paramref name="b"/>.</summary>
+    private static float SegmentDistance(Vector2 point, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float t = Math.Clamp(Vector2.Dot(point - a, ab) / Math.Max(ab.LengthSquared(), 1e-6f), 0f, 1f);
+        return Vector2.Distance(point, a + (ab * t));
     }
 
     [Fact]
@@ -214,4 +293,6 @@ public class ServerSimulationTests
 
         simulation.Replay(reader).Should().Be(1u);
     }
+
+
 }

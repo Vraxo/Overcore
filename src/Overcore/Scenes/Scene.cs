@@ -63,6 +63,15 @@ public class Scene : IDisposable
 
     /// <summary>The scene's fog (the first enabled <see cref="SceneFog"/> found), or null for clear air.</summary>
     public SceneFog? Fog { get; private set; }
+
+    /// <summary>The scene's storm volume (the first enabled <see cref="SceneStorm"/> found), or null for no storm.</summary>
+    public SceneStorm? Storm { get; private set; }
+
+    /// <summary>
+    /// The scene's procedural sky (the first enabled <see cref="ProceduralSky"/> found), drawn when the
+    /// scene has no <see cref="Skybox"/> cubemap and baked for image-based lighting either way when it does not.
+    /// </summary>
+    public ProceduralSky? ProceduralSky { get; private set; }
     public bool IsDirty { get; set; }
 
     /// <summary>True once the scene has been started: its components woken and its scripts started.</summary>
@@ -323,6 +332,8 @@ public class Scene : IDisposable
         MainCamera = null;
         Skybox = null;
         Fog = null;
+        Storm = null;
+        ProceduralSky = null;
         Lights.Clear();
 
         foreach (GameObject gameObject in GameObjects)
@@ -338,6 +349,8 @@ public class Scene : IDisposable
             MainCamera ??= gameObject.GetComponents<Camera>().FirstOrDefault(camera => camera.Enabled);
             Skybox ??= gameObject.GetComponents<Skybox>().FirstOrDefault(skybox => skybox.Enabled);
             Fog ??= gameObject.GetComponents<SceneFog>().FirstOrDefault(fog => fog.Enabled);
+            Storm ??= gameObject.GetComponents<SceneStorm>().FirstOrDefault(storm => storm.Enabled);
+            ProceduralSky ??= gameObject.GetComponents<ProceduralSky>().FirstOrDefault(sky => sky.Enabled);
             Lights.AddRange(gameObject.GetComponents<Light>().Where(light => light.Enabled));
         }
     }
@@ -374,6 +387,8 @@ public class Scene : IDisposable
         MainCamera = null;
         Skybox = null;
         Fog = null;
+        Storm = null;
+        ProceduralSky = null;
         _physicsSystem = null;
         _audioSystem = null;
 

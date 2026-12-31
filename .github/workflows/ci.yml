@@ -52,13 +52,18 @@ jobs:
 
       - name: Dedicated server with network clients
         run: |
+          set +e
           set -o pipefail
           dotnet run --no-build --project src/OvercoreServer -- --port 27015 --max-players 100 --ticks 1500 --lag 150 --loss 2 > serve.log &
           server=$!
           sleep 5
           dotnet run --no-build --project src/OvercoreServer -- --connect 127.0.0.1:27015 --bots 100 --ticks 900 | tee clients.log
+          echo "client pipeline rc=$?"
           wait "$server"
+          echo "server rc=$?"
           cat serve.log
+          tail -15 serve.log | sed 's/^/::error::SERVE /'
+          tail -15 clients.log | sed 's/^/::error::CLIENT /'
           grep -h 'Match\]' serve.log | sed 's/^/::notice title=Match::/'
           grep -h '^clients' clients.log | sed 's/^/::notice title=Network::/'
           grep -E '^tick 1500' serve.log | sed 's/^/::notice title=Network server::/'

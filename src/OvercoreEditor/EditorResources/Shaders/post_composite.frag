@@ -17,6 +17,11 @@ uniform float vignetteSmoothness;
 uniform float grainIntensity;
 uniform float grainTime;
 uniform float chromaAberration;
+uniform float vibrance;
+uniform float sharpness;
+uniform vec3 shadowTint;
+uniform vec3 highlightTint;
+uniform vec2 texelSize;
 
 vec3 tonemap_reinhard(vec3 color) {
     return color / (color + vec3(1.0));
@@ -59,6 +64,24 @@ vec3 gamma_correct(vec3 linear) {
     return pow(linear, vec3(1.0 / gamma));
 }
 
+// Contrast-adaptive sharpening on the linear image (Lootopia's SharpenEffect): backs off where
+// contrast is already high, so edges the upscale softened return without haloing the rest.
+float lumaOf(vec3 c) { return dot(min(c, vec3(4.0)), vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 sharpenCas(vec3 center)
+{
+    vec3 n = texture(image, TexCoords + vec2(0.0, texelSize.y)).rgb;
+    vec3 s = texture(image, TexCoords - vec2(0.0, texelSize.y)).rgb;
+    vec3 e = texture(image, TexCoords + vec2(texelSize.x, 0.0)).rgb;
+    vec3 w = texture(image, TexCoords - vec2(texelSize.x, 0.0)).rgb;
+    float c = lumaOf(center), a = lumaOf(n), b = lumaOf(s), d = lumaOf(e), f = lumaOf(w);
+    float lo = min(c, min(min(a, b), min(d, f))), hi = max(c, max(max(a, b), max(d, f)));
+    float amount = sharpness * sqrt(clamp(1.0 - (hi - lo) / max(hi + lo, 1e-4), 0.0, 1.0));
+    float sharp = c + (c * 4.0 - a - b - d - f) * amount * 0.25;
+    sharp = clamp(sharp, lo * 0.92, hi * 1.08);
+    return center * (sharp / max(c, 1e-4));
+}
+
 float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
@@ -74,14 +97,16 @@ void main()
         return;
     }
 
+    color = texture(image, TexCoords).rgb;
+    if (sharpness > 0.0) {
+        color = sharpenCas(color);
+    }
+
     if (chromaAberration > 0.0) {
         vec2 dir = TexCoords - vec2(0.5);
         vec2 offset = dir * chromaAberration;
         color.r = texture(image, TexCoords + offset).r;
-        color.g = texture(image, TexCoords).g;
         color.b = texture(image, TexCoords - offset).b;
-    } else {
-        color = texture(image, TexCoords).rgb;
     }
 
     // Uber composite order (§4.5): exposure -> tonemapper -> grading (LUT + saturation/contrast/gain)
@@ -93,6 +118,14 @@ void main()
     color = mix(vec3(luma), color, saturation);
     color = (color - vec3(0.5)) * contrast + vec3(0.5);
     color *= gain;
+    // Vibrance: stretch saturation where it is low, leave saturated colours alone.
+    {
+        float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+        float satAmt = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+        color = mix(vec3(gradedLuma), color, 1.0 + vibrance * (1.0 - clamp(satAmt, 0.0, 1.0)));
+        // Split tone: cool/warm shadows into warm/cool highlights by display luma.
+        color *= mix(shadowTint, highlightTint, smoothstep(0.08, 0.75, gradedLuma));
+    }
     if (lutIntensity > 0.0) {
         color = mix(color, apply_lut(lutTex, color, lutSize), lutIntensity);
     }

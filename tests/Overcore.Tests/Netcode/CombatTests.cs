@@ -113,7 +113,10 @@ public sealed class CombatTests : IDisposable
 
         for (int i = 0; i < LootopiaCombat.RespawnTicks; i++) Step();
         Target.State.Dead.Should().BeFalse();
-        Target.State.Position.Should().Be(spawn);
+        // Back at spawn, settled on the heightfield there rather than the old flat-world origin.
+        Target.State.Position.X.Should().BeApproximately(spawn.X, 0.01f);
+        Target.State.Position.Y.Should().BeApproximately(LootopiaIsland.HeightAt(spawn.X, spawn.Z), 0.05f);
+        Target.State.Position.Z.Should().BeApproximately(spawn.Z, 0.01f);
         Target.Vitals.Health.Should().Be(100);
         Shooter.Vitals.Elims.Should().Be(1);
     }

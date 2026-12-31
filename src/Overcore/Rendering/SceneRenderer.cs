@@ -170,7 +170,7 @@ public class SceneRenderer : IDisposable
         _mvpBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         // Seven vec4s of lighting and one of debug settings (docs/render-diagnostics.md): the block the fragment
         // stage declares, in the order it declares them.
-        _lightingBuffer = factory.CreateBuffer(new BufferDescription(8 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
+        _lightingBuffer = factory.CreateBuffer(new BufferDescription(11 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
         _tiledLightBuffer = factory.CreateBuffer(new BufferDescription(TiledLightCapacity * 16,
             BufferUsage.StructuredBufferReadOnly | BufferUsage.Dynamic));
         _shadowPropertiesBuffer = factory.CreateBuffer(new BufferDescription(22 * 16, BufferUsage.UniformBuffer | BufferUsage.Dynamic));
@@ -288,9 +288,11 @@ public class SceneRenderer : IDisposable
         TextureView? shadowMap,
         TextureView? localShadowMap,
         ViewCuller? culler = null,
-        OcclusionGrid? occlusion = null) =>
+        OcclusionGrid? occlusion = null,
+        SceneStorm? storm = null,
+        float stormTime = 0f) =>
         RenderPass.Render(commandList, view, projection, scene, backendDataProvider, lights, cameraPosition, cameraForward,
-            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler, occlusion);
+            resources, sampler, skybox, fog, shadowFrame, shadowMap, localShadowMap, culler, occlusion, storm, stormTime);
 
     /// <summary>
     /// Draws the §4.4 prepass (depth + world normal) for the frame's opaque geometry into whatever
