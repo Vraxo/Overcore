@@ -281,6 +281,7 @@ public class ServerSimulationTests
     public void Probe_TerrainCollidersSettleThePawn()
     {
         using ServerSimulation sim = Lootopia();
+        sim.AddPlayer(1, Vector3.Zero);
         sim.Step();
 
         IEnumerable<GameObject> All(GameObject root)
