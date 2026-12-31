@@ -117,6 +117,15 @@ internal class OpenGLSkyboxRenderer : IDisposable
             GL.Uniform1(_samplerLoc, 0);
         }
 
+        // Both samplers name their units even on the gradient path: uClouds is statically used by the
+        // procedural branch, and a sampler left pointing at an incomplete texture invalidates the draw
+        // on strict drivers (Mesa reports INVALID_OPERATION for the whole skybox draw).
+        GL.Uniform1(_samplerLoc, 0);
+        GL.ActiveTexture(TextureUnit.Texture1);
+        GL.BindTexture(TextureTarget.Texture2D, _whiteTexture);
+        GL.Uniform1(_cloudsLoc, 1);
+        GL.ActiveTexture(TextureUnit.Texture0);
+
         GL.Uniform1(_hasSkyboxLoc, hasSkybox ? 1 : 0);
         GL.Uniform3(_skyZenithLoc, SkyZenith.X, SkyZenith.Y, SkyZenith.Z);
         GL.Uniform3(_skyHorizonLoc, SkyHorizon.X, SkyHorizon.Y, SkyHorizon.Z);
@@ -168,10 +177,8 @@ internal class OpenGLSkyboxRenderer : IDisposable
             }
         }
 
-        OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox-presetup");
         GL.BindVertexArray(_cubeData.VaoHandle);
         GL.DrawElements(PrimitiveType.Triangles, _cubeData.IndexCount, DrawElementsType.UnsignedInt, 0);
-        OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox-drawn");
 
         GL.BindVertexArray(0);
         GL.BindTexture(TextureTarget.TextureCubeMap, 0);

@@ -114,7 +114,6 @@ public class OpenTKRenderer : IRenderer, IDisposable
     [Obsolete]
     public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure, SceneStorm? storm = null, ProceduralSky? proceduralSky = null)
     {
-        OpenGLSceneRendererUtilities.CheckGLError("PHASE frame-entry");
         bool isRuntimeMode = !_viewportConfiguredThisFrame;
         if (isRuntimeMode)
         {
@@ -272,14 +271,12 @@ public class OpenTKRenderer : IRenderer, IDisposable
             GL.Disable(EnableCap.Blend);
             // Drawn whether or not the scene brought a skybox: without this the background is a cleared buffer, and an
             // empty scene reads as a black void with a grid floating in it, in the editor and at runtime alike.
-            OpenGLSceneRendererUtilities.CheckGLError("PHASE pre-skybox");
             {
                 (ProceduralSky? proceduralSky, SceneStorm? storm) = ResolveSkyAndStorm(sceneObjects);
                 float skyTime = (Environment.TickCount64 / 1000f) % 3600f;
                 var eye = view.Inverted().Row3.Xyz;
                 _skyboxRenderer.Render(skybox, proceduralSky, storm, _resourceManager, view, projection, skyTime,
                     new System.Numerics.Vector3(eye.X, eye.Y, eye.Z));
-                OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox");
             }
             if (!isRuntimeMode && ShowGrid)
             {
