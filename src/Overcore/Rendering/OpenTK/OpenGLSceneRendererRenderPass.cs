@@ -126,6 +126,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         _renderer._static.Use();
         _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
+        OpenGLSceneRendererUtilities.CheckGLError("PHASE upload-static");
         _renderer._static.UploadDebugView(debugView);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
         _renderer._static.UploadTiledLights(tiledHeader);
@@ -135,6 +136,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         // program's uniforms belong to it, and a run must never find another program's matrices in its slots.
         _renderer._staticInstanced.Use();
         _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
+        OpenGLSceneRendererUtilities.CheckGLError("PHASE upload-instanced");
         _renderer._staticInstanced.UploadDebugView(debugView);
         _renderer._staticInstanced.UploadLights(lit, encodeBakeFlags: true);
         _renderer._staticInstanced.UploadTiledLights(tiledHeader);
@@ -154,6 +156,7 @@ internal sealed class OpenGLSceneRendererRenderPass
 
         _renderer._skinned.Use();
         _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
+        OpenGLSceneRendererUtilities.CheckGLError("PHASE upload-skinned");
         _renderer._skinned.UploadDebugView(debugView);
         _renderer._skinned.UploadLights(lit);
         _renderer._skinned.UploadTiledLights(tiledHeader);

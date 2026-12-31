@@ -277,6 +277,7 @@ public class OpenTKRenderer : IRenderer, IDisposable
                 var eye = view.Inverted().Row3.Xyz;
                 _skyboxRenderer.Render(skybox, proceduralSky, storm, _resourceManager, view, projection, skyTime,
                     new System.Numerics.Vector3(eye.X, eye.Y, eye.Z));
+                OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox");
             }
             if (!isRuntimeMode && ShowGrid)
             {

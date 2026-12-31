@@ -514,8 +514,19 @@ internal sealed class OpenGLSceneProgram : IDisposable
             GL.Uniform4(_fog.Parameters, 0f, 0f, 0f, 0f);
         }
 
-        // BISECT-TEMP: storm uploads disabled to isolate a GL error.
-        _ = storm; _ = stormTime;
+        // The storm rides beside the fog: eye radius, haze per metre, max haze, and the crackle clock.
+        if (storm is { IsActive: true })
+        {
+            GL.Uniform4(_fog.Storm, storm.EyeRadius, storm.Density, storm.MaxHaze, stormTime);
+            GL.Uniform3(_fog.StormColor, storm.Color.X, storm.Color.Y, storm.Color.Z);
+            GL.Uniform2(_fog.StormCenter, storm.Center.X, storm.Center.Y);
+        }
+        else
+        {
+            GL.Uniform4(_fog.Storm, 0f, 0f, 0f, stormTime);
+            GL.Uniform3(_fog.StormColor, 0f, 0f, 0f);
+            GL.Uniform2(_fog.StormCenter, 0f, 0f);
+        }
     }
 
     public void UploadLocalShadowData(ShadowFrame frame)
