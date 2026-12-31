@@ -72,8 +72,15 @@ vec4 islFetch(sampler2D tex, float id, vec2 uv)
     vec2 tile = vec2(fract(uv.x), fract(uv.y)) * ISL_TILE + ISL_PAD;
     vec2 at = (origin + tile) / ISL_ATLAS;
     float k = ISL_TILE / ISL_ATLAS;
+    // Derivatives exist only in the fragment stage; the shared helpers compile into the vertex
+    // stage too (nothing calls them there), where constant gradients keep textureGrad legal.
+#ifdef OVERCORE_FRAGMENT_STAGE
     vec2 dx = vec2(dFdx(uv.x), dFdx(uv.y)) * k;
     vec2 dy = vec2(dFdy(uv.x), dFdy(uv.y)) * k;
+#else
+    vec2 dx = vec2(k, 0.0);
+    vec2 dy = vec2(0.0, k);
+#endif
     return textureGrad(tex, at, dx, dy);
 }
 

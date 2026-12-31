@@ -227,24 +227,6 @@ public class GpuRenderTests
         session.Render(eye, frameObjects);
         Frame island = session.Render(eye, frameObjects);
 
-        // TEMPORARY diagnostic (removed once the cause is pinned).
-        {
-            var hist = new Dictionary<(byte, byte, byte), int>();
-            for (int i = 0; i < island.Pixels.Length; i += 4)
-            {
-                var k = (island.Pixels[i], island.Pixels[i + 1], island.Pixels[i + 2]);
-                hist[k] = hist.GetValueOrDefault(k) + 1;
-            }
-
-            string top = string.Join(", ", hist.OrderByDescending(kv => kv.Value).Take(6)
-                .Select(kv => $"{kv.Key}={kv.Value}"));
-            int chunkCount = global::Overcore.Terrain.TerrainRuntime.RenderObjectsForFrame().Count;
-            Assert.Fail(
-                $"frameObjects={frameObjects.Count} chunks={chunkCount} " +
-                $"glErrors=[{string.Join(" | ", session.GlErrors.Take(3))}] " +
-                $"errors=[{string.Join(" | ", session.Errors.Take(3))}] top=[{top}]");
-        }
-
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
         GameObject player = scene.GameObjects.First(o => o.Name == "Player");
         foreach (Transform child in player.Transform.Children.Where(c => c.GameObject.Name is "Body" or "Gun"))
