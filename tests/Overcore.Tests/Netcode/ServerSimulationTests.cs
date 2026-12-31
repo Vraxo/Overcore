@@ -3,6 +3,8 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Netcode;
 using Overcore.Networking;
+using Overcore.Core.Physics;
+using Overcore.Terrain;
 using System.Numerics;
 using Xunit;
 
@@ -272,3 +274,53 @@ public class ServerSimulationTests
         simulation.Replay(reader).Should().Be(1u);
     }
 }
+
+    /// <summary> TEMPORARY diagnostic probe (removed once the cause is pinned):
+    /// proves terrain chunk colliders exist, are registered with the active world, and are
+    /// raycast-visible, and that stepping settles the pawn on the heightfield. </summary>
+    [Fact]
+    public void Probe_TerrainCollidersSettleThePawn()
+    {
+        using var sim = new ServerSimulation(
+            new ServerSimulationOptions(Seed: 1, PlayerCount: 1, Bots: 0, Playlist: "Solo"));
+        sim.Step();
+
+        Terrain? terrain = sim.Scene.GameObjects.Select(go => go.GetComponent<Terrain>())
+            .FirstOrDefault(t => t is not null);
+        Assert.True(terrain is not null, "terrain missing");
+
+        var colliders = terrain!.ChunkObjects
+            .Select(go => go.GetComponent<MeshCollider>())
+            .Where(c => c is not null).Cast<MeshCollider>().ToList();
+        var summit = SummitAbove(3f);
+        float expectedY = LootopiaIsland.HeightAt(summit.x, summit.z);
+
+        bool anyRegistered = colliders.Any(c => c.IsRegistered);
+        bool anyInActiveWorld = colliders.Any(c => c.RegisteredWorld == PhysicsSystem.Active);
+        bool rayHit = Physics.Raycast(
+            new Vector3(summit.x, expectedY + 30f, summit.z), new Vector3(0f, -1f, 0f),
+            out RaycastHit hit, 60f);
+        float pawnY = sim.State.PlayerState.Position.Y;
+
+        Assert.Fail(
+            $"chunks={terrain.ChunkObjects.Count} colliders={colliders.Count} " +
+            $"anyRegistered={anyRegistered} anyInActiveWorld={anyInActiveWorld} " +
+            $"physicsSuspended={TerrainRuntime.PhysicsEnabled} " +
+            $"sceneStarted={sim.Scene.IsStarted} activeWorldNull={PhysicsSystem.Active is null} " +
+            $"rayHit={rayHit} hitY={(rayHit ? hit.Point.Y : float.NaN)} " +
+            $"summit=({summit.x:F1},{expectedY:F2},{summit.z:F1}) pawnY={pawnY:F2}");
+    }
+
+    private static (float x, float z) SummitAbove(float minHeight)
+    {
+        float best = float.NegativeInfinity; var at = (0f, 0f);
+        for (float x = -72f; x <= 72f; x += 2f)
+        for (float z = -72f; z <= 72f; z += 2f)
+        {
+            float r = MathF.Sqrt(x * x + z * z);
+            if (r < 30f || r > 72f) continue;
+            float h = LootopiaIsland.HeightAt(x, z);
+            if (h > best) { best = h; at = (x, z); }
+        }
+        return at;
+    }
