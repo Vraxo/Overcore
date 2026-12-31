@@ -169,7 +169,7 @@ public class LootopiaIslandTests
             {
                 if (MathF.Sqrt((x * x) + (z * z)) <= 78f)
                 {
-                    LootopiaIsland.HeightAt(x, z).Should().BeGreaterOrEqualTo(-0.001f, $"({x}, {z}) is inside IslandBound");
+                    LootopiaIsland.HeightAt(x, z).Should().BeGreaterThanOrEqualTo(-0.001f, $"({x}, {z}) is inside IslandBound");
                 }
             }
         }
