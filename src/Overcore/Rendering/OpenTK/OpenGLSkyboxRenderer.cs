@@ -118,9 +118,9 @@ internal class OpenGLSkyboxRenderer : IDisposable
         }
 
         GL.Uniform1(_hasSkyboxLoc, hasSkybox ? 1 : 0);
-        GL.Uniform3(_skyZenithLoc, SkyZenith);
-        GL.Uniform3(_skyHorizonLoc, SkyHorizon);
-        GL.Uniform3(_skyGroundLoc, SkyGround);
+        GL.Uniform3(_skyZenithLoc, SkyZenith.X, SkyZenith.Y, SkyZenith.Z);
+        GL.Uniform3(_skyHorizonLoc, SkyHorizon.X, SkyHorizon.Y, SkyHorizon.Z);
+        GL.Uniform3(_skyGroundLoc, SkyGround.X, SkyGround.Y, SkyGround.Z);
 
         bool procedural = proceduralSky is not null && proceduralSky.Enabled && !hasSkybox;
         GL.Uniform1(_proceduralLoc, procedural ? 1 : 0);
@@ -128,16 +128,16 @@ internal class OpenGLSkyboxRenderer : IDisposable
         {
             ProceduralSky sky = proceduralSky!;
             Vector3 sunDir = Vector3.Normalize(sky.SunDirection);
-            GL.Uniform3(_skyZenithLoc, sky.Zenith);
-            GL.Uniform3(_skyHorizonLoc, sky.Haze);
-            GL.Uniform3(_skyUpperLoc, sky.Upper);
-            GL.Uniform3(_skyMiddleLoc, sky.Middle);
-            GL.Uniform3(_sunDirLoc, sunDir);
-            GL.Uniform3(_sunTintLoc, sky.SunTint);
-            GL.Uniform3(_groundBounceLoc, sky.Ground);
+            GL.Uniform3(_skyZenithLoc, sky.Zenith.X, sky.Zenith.Y, sky.Zenith.Z);
+            GL.Uniform3(_skyHorizonLoc, sky.Haze.X, sky.Haze.Y, sky.Haze.Z);
+            GL.Uniform3(_skyUpperLoc, sky.Upper.X, sky.Upper.Y, sky.Upper.Z);
+            GL.Uniform3(_skyMiddleLoc, sky.Middle.X, sky.Middle.Y, sky.Middle.Z);
+            GL.Uniform3(_sunDirLoc, sunDir.X, sunDir.Y, sunDir.Z);
+            GL.Uniform3(_sunTintLoc, sky.SunTint.X, sky.SunTint.Y, sky.SunTint.Z);
+            GL.Uniform3(_groundBounceLoc, sky.Ground.X, sky.Ground.Y, sky.Ground.Z);
             GL.Uniform1(_cloudCoverageLoc, sky.CloudCoverage);
             GL.Uniform1(_timeLoc, time);
-            GL.Uniform3(_cameraPosLoc, cameraPosition);
+            GL.Uniform3(_cameraPosLoc, cameraPosition.X, cameraPosition.Y, cameraPosition.Z);
 
             ITexture? clouds = !string.IsNullOrWhiteSpace(sky.CloudTextureName)
                 ? resources?.GetTexture(sky.CloudTextureName, TextureColorSpace.Linear)
@@ -159,8 +159,8 @@ internal class OpenGLSkyboxRenderer : IDisposable
             if (storm is { IsActive: true })
             {
                 GL.Uniform4(_stormLoc, storm.EyeRadius, storm.Density, storm.MaxHaze, time);
-                GL.Uniform3(_stormColorLoc, storm.Color);
-                GL.Uniform2(_stormCenterLoc, storm.Center);
+                GL.Uniform3(_stormColorLoc, storm.Color.X, storm.Color.Y, storm.Color.Z);
+                GL.Uniform2(_stormCenterLoc, storm.Center.X, storm.Center.Y);
             }
             else
             {

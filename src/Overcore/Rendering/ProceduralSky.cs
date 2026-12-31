@@ -148,7 +148,14 @@ public class ProceduralSky : Component
                 }
             }
 
-            faces[face] = new ImageResult(data, size, size, 4);
+            faces[face] = new ImageResult
+            {
+                Data = data,
+                Width = size,
+                Height = size,
+                SourceComp = ColorComponents.RedGreenBlueAlpha,
+                Comp = ColorComponents.RedGreenBlueAlpha,
+            };
         }
 
         _faces = faces;
@@ -199,7 +206,7 @@ public class ProceduralSky : Component
         Vector3 lit = new Vector3(1.22f, 1.10f, 0.92f) * (0.10f + (density * 1.25f));
         Vector3 cloud = (lit * 0.92f) + (new Vector3(0.150f, 0.215f, 0.345f) * 0.62f);
         cloud += new Vector3(1.3f, 1.05f, 0.70f) * MathF.Pow(sunAmt, 9f) * (1f - alpha) * 0.75f;
-        sky = Vector3.Lerp(sky, cloud, alpha * MathF.Lerp(0.55f, 1.0f, Smoothstep(0f, 0.10f, direction.Y)));
+        sky = Vector3.Lerp(sky, cloud, alpha * (0.55f + (0.45f * Smoothstep(0f, 0.10f, direction.Y))));
         return sky;
     }
 
@@ -225,7 +232,7 @@ public class ProceduralSky : Component
         Vector3 p3 = new(p.X * 0.1031f, p.Y * 0.1031f, p.X * 0.1031f);
         p3 = new Vector3(p3.X - MathF.Floor(p3.X), p3.Y - MathF.Floor(p3.Y), p3.Z - MathF.Floor(p3.Z));
         float dot = (p3.X * (p3.Y + 33.33f)) + (p3.Y * (p3.Z + 33.33f)) + (p3.Z * (p3.X + 33.33f));
-        p3 += dot;
+        p3 += new Vector3(dot, dot, dot);
         float v = (p3.X + p3.Y) * p3.Z;
         return v - MathF.Floor(v);
     }
@@ -234,7 +241,7 @@ public class ProceduralSky : Component
     {
         Vector2 i = new(MathF.Floor(p.X), MathF.Floor(p.Y));
         Vector2 f = p - i;
-        f = f * f * (3f - (2f * f));
+        f = f * f * (new Vector2(3f, 3f) - (2f * f));
         float a = WHash(i);
         float b = WHash(i + new Vector2(1f, 0f));
         float c = WHash(i + new Vector2(0f, 1f));

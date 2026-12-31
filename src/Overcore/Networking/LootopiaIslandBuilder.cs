@@ -375,7 +375,7 @@ public class LootopiaIslandBuilder : Script
                 continue;
             }
 
-            Vector3 centre = mesh.AABB.Center - localCentre;
+            Vector3 centre = ((mesh.AABB.Min + mesh.AABB.Max) * 0.5f) - localCentre;
             if (MathF.Sqrt((centre.X * centre.X) + (centre.Z * centre.Z)) < 118f)
             {
                 bakeObjects.Add(chunk);
@@ -728,7 +728,7 @@ public class LootopiaIslandBuilder : Script
     private global::Overcore.Terrain.Terrain BuildTerrain(GameObject island, Material material)
     {
         GameObject terrainObject = Child("Terrain", island);
-        global::Overcore.Terrain.Terrain terrain = terrainObject.AddComponent(new Terrain
+        global::Overcore.Terrain.Terrain terrain = terrainObject.AddComponent(new global::Overcore.Terrain.Terrain
         {
             ChunkSize = 64f,
             GenerateCollider = true,

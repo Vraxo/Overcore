@@ -264,7 +264,7 @@ public static class LootopiaIsland
         for (int pass = 0; pass < 14; pass++)
         {
             float[] next = new float[heights.Length];
-            for (int i = 0; i < heights.length; i++)
+            for (int i = 0; i < heights.Length; i++)
             {
                 float left = heights[(i - 1 + heights.Length) % heights.Length];
                 float right = heights[(i + 1) % heights.Length];

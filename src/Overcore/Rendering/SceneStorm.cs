@@ -83,7 +83,7 @@ public class SceneStorm : Component
 
         // Fully inside the eye, and the camera inside too: a ray can only exit the far wall, which
         // Lootopia still shades — the shortcut is only for the whole segment being comfortably in.
-        Vector2 camRel = new(cameraPosition.X, cameraPosition.Z) - Center;
+        Vector2 camRel = new Vector2(cameraPosition.X, cameraPosition.Z) - Center;
         if (past < -2.5f && Vector2.Dot(camRel, camRel) < EyeRadius * EyeRadius)
         {
             return color;
