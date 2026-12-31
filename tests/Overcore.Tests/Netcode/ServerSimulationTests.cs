@@ -273,7 +273,6 @@ public class ServerSimulationTests
 
         simulation.Replay(reader).Should().Be(1u);
     }
-}
 
     /// <summary> TEMPORARY diagnostic probe (removed once the cause is pinned):
     /// proves terrain chunk colliders exist, are registered with the active world, and are
@@ -324,3 +323,5 @@ public class ServerSimulationTests
         }
         return at;
     }
+
+}
