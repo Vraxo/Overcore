@@ -280,11 +280,10 @@ public class ServerSimulationTests
     [Fact]
     public void Probe_TerrainCollidersSettleThePawn()
     {
-        using var sim = new ServerSimulation(
-            new ServerSimulationOptions(Seed: 1, PlayerCount: 1, Bots: 0, Playlist: "Solo"));
+        using ServerSimulation sim = Lootopia();
         sim.Step();
 
-        Terrain? terrain = sim.Scene.GameObjects.Select(go => go.GetComponent<Terrain>())
+        global::Overcore.Terrain.Terrain? terrain = sim.Scene.GameObjects.Select(go => go.GetComponent<global::Overcore.Terrain.Terrain>())
             .FirstOrDefault(t => t is not null);
         Assert.True(terrain is not null, "terrain missing");
 
@@ -299,7 +298,7 @@ public class ServerSimulationTests
         bool rayHit = Physics.Raycast(
             new Vector3(summit.x, expectedY + 30f, summit.z), new Vector3(0f, -1f, 0f),
             out RaycastHit hit, 60f);
-        float pawnY = sim.State.PlayerState.Position.Y;
+        float pawnY = State(sim, 1).Position.Y;
 
         Assert.Fail(
             $"chunks={terrain.ChunkObjects.Count} colliders={colliders.Count} " +
