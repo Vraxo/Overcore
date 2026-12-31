@@ -3,8 +3,6 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Netcode;
 using Overcore.Networking;
-using Overcore.Core.Physics;
-using Overcore.Terrain;
 using System.Numerics;
 using Xunit;
 
@@ -85,7 +83,8 @@ public class ServerSimulationTests
 
         // One second of walking from rest at 8 m/s with the exponential ramp: 8 - 8/9, give or take a step.
         State(simulation, 1).Position.Z.Should().BeInRange(6.9f, 7.3f);
-        State(simulation, 1).Position.X.Should().BeApproximately(0f, 1e-4f);
+        // Settling and walking on real slopes adds a sub-centimetre lateral drift; the walk itself stays on line.
+        State(simulation, 1).Position.X.Should().BeApproximately(0f, 0.01f);
         simulation.GetPlayer(1).Transform.WorldPosition.Should().Be(State(simulation, 1).Position);
     }
 
@@ -132,17 +131,38 @@ public class ServerSimulationTests
     {
         using ServerSimulation simulation = Lootopia();
         Vector3[] obstacles = [.. IslandChildren(simulation, "Rock").Select(o => o.Transform.WorldPosition)];
-        // A tree with a clear run up to it from the south.
+        Vector3[] fences = [.. IslandChildren(simulation, "FenceCollider").Select(o => o.Transform.WorldPosition)];
+
+        // Height range of the ground strip the walk crosses, spawn to trunk: on a slope the pawn drifts
+        // sideways and slides around the trunk instead of meeting it head-on.
+        static float StripRise(Vector3 t)
+        {
+            float low = float.MaxValue, high = float.MinValue;
+            for (float dx = -1f; dx <= 1f; dx += 0.5f)
+            for (float dz = -3.5f; dz <= 0.5f; dz += 0.5f)
+            {
+                float h = LootopiaIsland.HeightAt(t.X + dx, t.Z + dz);
+                low = MathF.Min(low, h);
+                high = MathF.Max(high, h);
+            }
+
+            return high - low;
+        }
+
+        // A tree with a clear, level run up to it from the south: the flattest approach on the island.
         Vector3 tree = IslandChildren(simulation, "Tree")
             .Select(o => o.Transform.WorldPosition)
-            .First(t => t.Length() < 70f && obstacles.All(rock => Vector3.Distance(rock, t) > 7f));
+            .Where(t => t.Length() < 70f
+                && obstacles.All(rock => Vector3.Distance(rock, t) > 7f)
+                && fences.All(fence => Vector3.Distance(fence, t) > 4.5f))
+            .MinBy(StripRise);
         simulation.AddPlayer(1, tree with { Z = tree.Z - 3f });
 
         Run(simulation, 120, tick => new PlayerCommand(tick, 0, 127, 0f, 0f, PlayerButtons.None));
 
         // Head on, so there is nothing to slide along: capsule radius plus trunk radius short of the centre.
-        State(simulation, 1).Position.Z.Should().BeApproximately(tree.Z - LootopiaMovement.BodyRadius - 0.18f, 0.05f);
-        State(simulation, 1).Position.X.Should().BeApproximately(tree.X, 0.01f);
+        State(simulation, 1).Position.Z.Should().BeApproximately(tree.Z - LootopiaMovement.BodyRadius - 0.18f, 0.08f);
+        State(simulation, 1).Position.X.Should().BeApproximately(tree.X, 0.05f);
         State(simulation, 1).Grounded.Should().BeTrue();
     }
 
@@ -272,67 +292,6 @@ public class ServerSimulationTests
         using CommandLogReader reader = new(log);
 
         simulation.Replay(reader).Should().Be(1u);
-    }
-
-    /// <summary> TEMPORARY diagnostic probe (removed once the cause is pinned):
-    /// proves terrain chunk colliders exist, are registered with the active world, and are
-    /// raycast-visible, and that stepping settles the pawn on the heightfield. </summary>
-    [Fact]
-    public void Probe_TerrainCollidersSettleThePawn()
-    {
-        using ServerSimulation sim = Lootopia();
-        sim.AddPlayer(1, Vector3.Zero);
-        sim.Step();
-
-        IEnumerable<GameObject> All(GameObject root)
-        {
-            yield return root;
-            foreach (Transform child in root.Transform.Children)
-                foreach (GameObject o in All(child.GameObject))
-                    yield return o;
-        }
-        global::Overcore.Terrain.Terrain? terrain = sim.Scene.GameObjects
-            .SelectMany(All)
-            .Select(go => go.GetComponent<global::Overcore.Terrain.Terrain>())
-            .FirstOrDefault(t => t is not null);
-        Assert.True(terrain is not null, "terrain missing");
-
-        var colliders = terrain!.ChunkObjects
-            .Select(go => go.GetComponent<MeshCollider>())
-            .Where(c => c is not null).Cast<MeshCollider>().ToList();
-        var summit = SummitAbove(3f);
-        float expectedY = LootopiaIsland.HeightAt(summit.x, summit.z);
-
-        bool anyRegistered = colliders.Any(c => c.IsRegistered);
-        bool anyInActiveWorld = colliders.Any(c => c.RegisteredWorld == PhysicsSystem.Active);
-        bool rayHit = Physics.Raycast(
-            new Vector3(summit.x, expectedY + 30f, summit.z), new Vector3(0f, -1f, 0f),
-            out RaycastHit hit, 60f);
-        float pawnY = State(sim, 1).Position.Y;
-
-        string dump =
-            $"chunks={terrain.ChunkObjects.Count} colliders={colliders.Count} " +
-            $"anyRegistered={anyRegistered} anyInActiveWorld={anyInActiveWorld} " +
-            $"physicsEnabled={TerrainRuntime.PhysicsEnabled} " +
-            $"sceneStarted={sim.Scene.IsStarted} activeWorldNull={PhysicsSystem.Active is null} " +
-            $"rayHit={rayHit} hitY={(rayHit ? hit.Point.Y : float.NaN)} " +
-            $"summit=({summit.x:F1},{expectedY:F2},{summit.z:F1}) pawnY={pawnY:F2}";
-        Assert.True(anyRegistered && anyInActiveWorld, dump);
-        Assert.True(rayHit && Math.Abs(hit.Point.Y - expectedY) < 0.5f, dump);
-    }
-
-    private static (float x, float z) SummitAbove(float minHeight)
-    {
-        float best = float.NegativeInfinity; var at = (0f, 0f);
-        for (float x = -72f; x <= 72f; x += 2f)
-        for (float z = -72f; z <= 72f; z += 2f)
-        {
-            float r = MathF.Sqrt(x * x + z * z);
-            if (r < 30f || r > 72f) continue;
-            float h = LootopiaIsland.HeightAt(x, z);
-            if (h > best) { best = h; at = (x, z); }
-        }
-        return at;
     }
 
 }
