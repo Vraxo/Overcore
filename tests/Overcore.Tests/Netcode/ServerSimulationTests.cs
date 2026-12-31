@@ -148,26 +148,83 @@ public class ServerSimulationTests
     public void Server_WalksAPlayerUpAMountainAndBackDownWithoutLeavingTheGround()
     {
         using ServerSimulation simulation = Lootopia();
-        // Just south of SouthPeak, which is centred on (-14, 42).
-        simulation.AddPlayer(1, new Vector3(-14f, 0f, 29.5f));
 
-        uint tick = 0;
-        void Walk(int ticks, float yaw)
+        // The cone mountains are gone — the island is Lootopia's height field now — so the climb is
+        // picked from the field itself: the highest ground inside the playable bound whose straight run
+        // from the spawn meadow stays clear of everything solid (cottage yards, trunks, rocks, fences).
+        List<(Vector2 Point, float Clearance)> obstacles = [];
+        obstacles.AddRange(IslandChildren(simulation, "Tree")
+            .Select(o => (XZ(o), 1.5f)));
+        obstacles.AddRange(IslandChildren(simulation, "Rock")
+            .Select(o => (XZ(o), 4f)));
+        obstacles.AddRange(IslandChildren(simulation, "FenceCollider")
+            .Select(o => (XZ(o), 4.5f)));
+
+        Vector2? peak = null;
+        float peakHeight = 0f;
+        for (float x = -70f; x <= 70f; x += 2f)
         {
-            for (int i = 0; i < ticks; i++)
+            for (float z = -70f; z <= 70f; z += 2f)
             {
-                simulation.Submit(1, new PlayerCommand(++tick, 0, 127, yaw, 0f, PlayerButtons.None));
-                simulation.Step();
-                State(simulation, 1).Grounded.Should().BeTrue($"tick {tick} at {State(simulation, 1).Position}");
+                var spot = new Vector2(x, z);
+                float r = spot.Length();
+                float h = LootopiaIsland.HeightAt(x, z);
+                if (r is < 30f or > 72f || h <= peakHeight)
+                {
+                    continue;
+                }
+
+                if (LootopiaIsland.PoiCenters.Any(center => Vector2.Distance(center, spot) < 9f)
+                    || obstacles.Any(o => SegmentDistance(spot, Vector2.Zero, o.Point) < o.Clearance))
+                {
+                    continue;
+                }
+
+                peakHeight = h;
+                peak = spot;
             }
         }
 
-        Walk(150, yaw: 0f);
-        float top = State(simulation, 1).Position.Y;
-        top.Should().BeGreaterThan(3f);
+        peak.Should().NotBeNull("the island has climbable high ground inside the bound");
+        peakHeight.Should().BeGreaterThan(3.5f, "the knolls rise well clear of the meadow");
+        Vector2 summit = peak!.Value;
+        simulation.AddPlayer(1, Vector3.Zero);
 
-        Walk(150, yaw: MathF.PI);
+        uint tick = 0;
+        void WalkToward(Vector2 target)
+        {
+            for (int guard = 0; guard < 1500; guard++)
+            {
+                Vector3 at = State(simulation, 1).Position;
+                float yaw = MathF.Atan2(target.X - at.X, target.Y - at.Z);
+                simulation.Submit(1, new PlayerCommand(++tick, 0, 127, yaw, 0f, PlayerButtons.None));
+                simulation.Step();
+                Vector3 now = State(simulation, 1).Position;
+                State(simulation, 1).Grounded.Should().BeTrue($"tick {tick} at {now}");
+                if (Vector2.Distance(XZ(now), target) < 2.5f)
+                {
+                    return;
+                }
+            }
+        }
+
+        WalkToward(summit);
+        State(simulation, 1).Position.Y.Should().BeGreaterThan(3f, "the walk climbed the knoll, settling on the terrain colliders");
+
+        WalkToward(Vector2.Zero);
         State(simulation, 1).Position.Y.Should().BeLessThan(0.1f);
+    }
+
+    private static Vector2 XZ(GameObject o) => new(o.Transform.WorldPosition.X, o.Transform.WorldPosition.Z);
+
+    private static Vector2 XZ(Vector3 v) => new(v.X, v.Z);
+
+    /// <summary>Distance from <paramref name="point"/> to the segment <paramref name="a"/>–<paramref name="b"/>.</summary>
+    private static float SegmentDistance(Vector2 point, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float t = Math.Clamp(Vector2.Dot(point - a, ab) / Math.Max(ab.LengthSquared(), 1e-6f), 0f, 1f);
+        return Vector2.Distance(point, a + (ab * t));
     }
 
     [Fact]

@@ -26,10 +26,12 @@ public class VeldridRenderDiagnosticsSourceTests
     {
         string source = RendererUnit.Veldrid(RepositoryRoot());
 
-        // The uniform rides the lighting block, which the upload sizes to match.
+        // The uniform rides the lighting block, which the upload sizes to match: eight vec4s through the
+        // debug channel, then the storm's three (colour+density, centre+radius, clock) after it.
         source.Should().Contain("vec4 DebugSettings;");
+        source.Should().Contain("vec4 StormColorDensity;");
         source.Should().Contain("data[7] = new Vector4((float)RenderDiagnostics.View, 0f, 0f, 0f);");
-        source.Should().Contain("new Vector4[8]");
+        source.Should().Contain("new Vector4[11]");
 
         // Channels 1-8 answer in the fragment stage; 9 is the wireframe view, which is a fill mode rather than a
         // branch, so the shading path is left alone for it (see the pipeline test below).

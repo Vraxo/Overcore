@@ -41,6 +41,7 @@ public sealed class ServerSimulation : IDisposable
     private readonly SceneManager _scenes;
     private readonly string? _previousProjectRoot;
     private readonly bool _previousRole;
+    private readonly bool _previousTerrainPhysics;
     private bool _disposed;
 
     public ServerSimulation(ServerSimulationOptions options)
@@ -51,8 +52,14 @@ public sealed class ServerSimulation : IDisposable
 
         _previousRole = RuntimeRole.IsDedicatedServer;
         _previousProjectRoot = ProjectFiles.ProjectRoot;
+        _previousTerrainPhysics = global::Overcore.Terrain.TerrainRuntime.PhysicsEnabled;
         RuntimeRole.IsDedicatedServer = true;
         ProjectFiles.ProjectRoot = Path.GetFullPath(options.ProjectDirectory);
+
+        // The dedicated server collides with the same terrain the client renders: generated chunk
+        // colliders only enter the physics world while terrain physics is enabled (the client runtime
+        // enables it the same way), and the per-tick sync in Step keeps them registered.
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(true);
 
         _scenes = new SceneManager(enableAudioOutput: false);
         try
@@ -148,6 +155,12 @@ public sealed class ServerSimulation : IDisposable
     public void Step()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        // Mirror the engine's frame: terrain chunks are appended to the submission list and their
+        // colliders synced into the physics world before anything moves, so a pawn settles on the
+        // same surface the client draws.
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(Scene, Scene.GameObjects);
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
 
         foreach ((int id, Player player) in _players)
         {
@@ -255,5 +268,6 @@ public sealed class ServerSimulation : IDisposable
         _resources.Dispose();
         ProjectFiles.ProjectRoot = _previousProjectRoot;
         RuntimeRole.IsDedicatedServer = _previousRole;
+        global::Overcore.Terrain.TerrainRuntime.SetPhysicsEnabled(_previousTerrainPhysics);
     }
 }
