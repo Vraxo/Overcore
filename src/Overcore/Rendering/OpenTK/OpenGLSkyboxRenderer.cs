@@ -168,8 +168,10 @@ internal class OpenGLSkyboxRenderer : IDisposable
             }
         }
 
+        OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox-presetup");
         GL.BindVertexArray(_cubeData.VaoHandle);
         GL.DrawElements(PrimitiveType.Triangles, _cubeData.IndexCount, DrawElementsType.UnsignedInt, 0);
+        OpenGLSceneRendererUtilities.CheckGLError("PHASE skybox-drawn");
 
         GL.BindVertexArray(0);
         GL.BindTexture(TextureTarget.TextureCubeMap, 0);
