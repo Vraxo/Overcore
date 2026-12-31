@@ -230,24 +230,21 @@ public class GpuRenderTests
         // TEMPORARY diagnostic (removed once the cause is pinned).
         {
             GameObject? chunk44 = frameObjects.FirstOrDefault(o => o.Name == "Terrain Chunk 4,4");
-            string chunkInfo = "missing";
+            string info = "missing";
             if (chunk44 is not null)
             {
                 MeshRenderer? mr = chunk44.GetComponent<MeshRenderer>();
-                Material? mat = mr?.Material;
-                chunkInfo = $"active={chunk44.ActiveInHierarchy} enabled={mr?.Enabled} " +
-                    $"shader={mat?.ShaderName} textures=[{string.Join(",", mat?.ShaderTextures.Select(kv => kv.Key + "=" + kv.Value) ?? [])}] " +
-                    $"localBounds={mr?.Mesh?.AABB.Min}..{mr?.Mesh?.AABB.Max}";
+                var culler = Overcore.Rendering.Culling.ViewCuller.FromCamera(
+                    eye.GetComponent<Camera>()!, (float)Width / Height);
+                var reason = culler.Classify(chunk44, mr!.Mesh!.AABB, chunk44.Transform.GetModelMatrix());
+                Frame only = session.Render(eye, [chunk44]);
+                int Bi(int row) => ((row * Width) + Width / 2) * 4;
+                string Px(Frame f, int row) => $"({f.Pixels[Bi(row)]},{f.Pixels[Bi(row) + 1]},{f.Pixels[Bi(row) + 2]})";
+                info = $"cull={reason} onlyGreen={only.Count((r, g, b) => g > r + 8 && g > b + 15)} " +
+                    $"onlyBottom={Px(only, Height - 5)} onlyCenter={Px(only, Height / 2)} onlyTop={Px(only, 5)}";
             }
 
-            var profile = new List<string>();
-            for (int row = 0; row < Height; row += 20)
-            {
-                int i = ((row * Width) + Width / 2) * 4;
-                profile.Add($"r{row}=({island.Pixels[i]},{island.Pixels[i + 1]},{island.Pixels[i + 2]})");
-            }
-
-            Assert.Fail($"chunk44: {chunkInfo} profile=[{string.Join(" ", profile)}]");
+            Assert.Fail($"chunk44: {info}");
         }
 
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
