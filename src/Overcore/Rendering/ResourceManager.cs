@@ -117,6 +117,24 @@ public class ResourceManager : IResourceManager
         return newSkybox;
     }
 
+    public Skybox? GetSkybox(ImageResult[] faces, string name)
+    {
+        ArgumentNullException.ThrowIfNull(faces);
+        if (_skyboxes.TryGetValue(name, out var cached))
+        {
+            return cached;
+        }
+
+        if (faces.Length != 6)
+        {
+            return null;
+        }
+
+        var newSkybox = new Skybox(CreateCubemapTexture(faces), name);
+        _skyboxes.Add(name, newSkybox);
+        return newSkybox;
+    }
+
     private Texture CreateCubemapTexture(ImageResult[] images)
     {
         ImageResult firstImage = images[0];

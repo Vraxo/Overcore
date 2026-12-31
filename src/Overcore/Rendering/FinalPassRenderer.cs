@@ -8,7 +8,7 @@ namespace Overcore.Core;
 public class FinalPassRenderer : IDisposable
 {
     /// <summary>
-    /// The composite shader's uniform block (§4.5): sixteen floats in declaration order — scalars pack
+    /// The composite shader's uniform block (§4.5): twenty-six floats in declaration order — scalars pack
     /// sequentially under std140, so the C# layout and the GLSL block stay byte-identical. The bloom
     /// additive pass reuses the same block with <see cref="IsMainPass"/> 0 (passthrough × bloom intensity).
     /// </summary>
@@ -19,8 +19,12 @@ public class FinalPassRenderer : IDisposable
         public float GainR, GainG, GainB, Saturation;
         public float Contrast, LutIntensity, LutSize, VignetteIntensity;
         public float VignetteSmoothness, GrainIntensity, GrainTime, ChromaAberration;
+        public float Vibrance, Sharpness;
+        public float ShadowTintR, ShadowTintG, ShadowTintB;
+        public float HighlightTintR, HighlightTintG, HighlightTintB;
+        public float TexelSizeX, TexelSizeY;
 
-        public static UberParams FromSettings(UberSettings settings, bool isMainPass) => new()
+        public static UberParams FromSettings(UberSettings settings, bool isMainPass, float texelSizeX = 0f, float texelSizeY = 0f) => new()
         {
             Exposure = settings.Exposure,
             IsMainPass = isMainPass ? 1f : 0f,
@@ -38,6 +42,16 @@ public class FinalPassRenderer : IDisposable
             GrainIntensity = settings.GrainIntensity,
             GrainTime = settings.GrainTime,
             ChromaAberration = settings.ChromaticAberration,
+            Vibrance = settings.Vibrance,
+            Sharpness = settings.Sharpness,
+            ShadowTintR = settings.ShadowTint?.X ?? 1f,
+            ShadowTintG = settings.ShadowTint?.Y ?? 1f,
+            ShadowTintB = settings.ShadowTint?.Z ?? 1f,
+            HighlightTintR = settings.HighlightTint?.X ?? 1f,
+            HighlightTintG = settings.HighlightTint?.Y ?? 1f,
+            HighlightTintB = settings.HighlightTint?.Z ?? 1f,
+            TexelSizeX = texelSizeX,
+            TexelSizeY = texelSizeY,
         };
     }
 
@@ -69,7 +83,7 @@ public class FinalPassRenderer : IDisposable
             new ResourceLayoutElementDescription("LutSampler", ResourceKind.Sampler, ShaderStages.Fragment)));
         _paramsLayout = factory.CreateResourceLayout(new ResourceLayoutDescription(
             new ResourceLayoutElementDescription("Params", ResourceKind.UniformBuffer, ShaderStages.Fragment)));
-        _paramsBuffer = factory.CreateBuffer(new BufferDescription(64, BufferUsage.UniformBuffer));
+        _paramsBuffer = factory.CreateBuffer(new BufferDescription(128, BufferUsage.UniformBuffer));
         _clampSampler = factory.CreateSampler(new SamplerDescription
         {
             AddressModeU = SamplerAddressMode.Clamp,
@@ -119,7 +133,8 @@ public class FinalPassRenderer : IDisposable
     public void Render(CommandList cl, TextureView sourceView, UberSettings settings, TextureView? lutView)
     {
         UberSettings effective = lutView is null ? settings with { LutIntensity = 0f } : settings;
-        cl.UpdateBuffer(_paramsBuffer, 0, UberParams.FromSettings(effective, isMainPass: true)); // IsMainPass=1
+        cl.UpdateBuffer(_paramsBuffer, 0, UberParams.FromSettings(effective, isMainPass: true,
+            1f / Math.Max(1, (int)sourceView.Target.Width), 1f / Math.Max(1, (int)sourceView.Target.Height))); // IsMainPass=1
         ResourceSet textureSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
             _textureLayout, sourceView, _graphicsDevice.LinearSampler, lutView ?? sourceView, _clampSampler)); // Main scene can wrap
         ResourceSet paramsSet = _graphicsDevice.ResourceFactory.CreateResourceSet(new ResourceSetDescription(
@@ -172,6 +187,10 @@ float Exposure; float IsMainPass; float TonemapperMode; float BloomIntensity;
 float GainR; float GainG; float GainB; float Saturation;
 float Contrast; float LutIntensity; float LutSize; float VignetteIntensity;
 float VignetteSmoothness; float GrainIntensity; float GrainTime; float ChromaAberration;
+float Vibrance; float Sharpness;
+float ShadowTintR; float ShadowTintG; float ShadowTintB;
+float HighlightTintR; float HighlightTintG; float HighlightTintB;
+float TexelSizeX; float TexelSizeY;
 };
 vec3 tonemap_reinhard(vec3 color) {
 return color / (color + vec3(1.0));
@@ -201,6 +220,21 @@ vec2 uv0 = vec2((b0 + 0.5 + c.r * maxCoord) / denom, (c.g * maxCoord + 0.5) / si
 vec2 uv1 = vec2((b1 + 0.5 + c.r * maxCoord) / denom, (c.g * maxCoord + 0.5) / size);
 return mix(texture(sampler2D(lutTex, lutSamp), uv0).rgb, texture(sampler2D(lutTex, lutSamp), uv1).rgb, f);
 }
+float lumaOf(vec3 c) {
+return dot(min(c, vec3(4.0)), vec3(0.2126, 0.7152, 0.0722));
+}
+vec3 sharpenCas(vec3 center, vec2 uv) {
+vec3 n = texture(sampler2D(SourceTexture, SourceSampler), uv + vec2(0.0, TexelSizeY)).rgb;
+vec3 s = texture(sampler2D(SourceTexture, SourceSampler), uv - vec2(0.0, TexelSizeY)).rgb;
+vec3 e = texture(sampler2D(SourceTexture, SourceSampler), uv + vec2(TexelSizeX, 0.0)).rgb;
+vec3 w = texture(sampler2D(SourceTexture, SourceSampler), uv - vec2(TexelSizeX, 0.0)).rgb;
+float c = lumaOf(center), a = lumaOf(n), b = lumaOf(s), d = lumaOf(e), f = lumaOf(w);
+float lo = min(c, min(min(a, b), min(d, f))), hi = max(c, max(max(a, b), max(d, f)));
+float amount = Sharpness * sqrt(clamp(1.0 - (hi - lo) / max(hi + lo, 1e-4), 0.0, 1.0));
+float sharp = c + (c * 4.0 - a - b - d - f) * amount * 0.25;
+sharp = clamp(sharp, lo * 0.92, hi * 1.08);
+return center * (sharp / max(c, 1e-4));
+}
 float hash12(vec2 p) {
 vec3 p3 = fract(vec3(p.xyx) * 0.1031);
 p3 += dot(p3, p3.yzx + 33.33);
@@ -214,13 +248,14 @@ color = texture(sampler2D(SourceTexture, SourceSampler), uv).rgb * BloomIntensit
 fsout_Color = vec4(color, 1.0);
 return;
 }
+color = texture(sampler2D(SourceTexture, SourceSampler), uv).rgb;
+if (Sharpness > 0.0 && TexelSizeX > 0.0) {
+color = sharpenCas(color, uv);
+}
 if (ChromaAberration > 0.0) {
 vec2 offset = (uv - vec2(0.5)) * ChromaAberration;
 color.r = texture(sampler2D(SourceTexture, SourceSampler), uv + offset).r;
-color.g = texture(sampler2D(SourceTexture, SourceSampler), uv).g;
 color.b = texture(sampler2D(SourceTexture, SourceSampler), uv - offset).b;
-} else {
-color = texture(sampler2D(SourceTexture, SourceSampler), uv).rgb;
 }
 color *= Exposure;
 color = tonemap(color);
@@ -228,6 +263,12 @@ float luma = dot(color, vec3(0.2126, 0.7152, 0.0722));
 color = mix(vec3(luma), color, Saturation);
 color = (color - vec3(0.5)) * Contrast + vec3(0.5);
 color *= vec3(GainR, GainG, GainB);
+{
+float gradedLuma = dot(color, vec3(0.2126, 0.7152, 0.0722));
+float satAmt = max(color.r, max(color.g, color.b)) - min(color.r, min(color.g, color.b));
+color = mix(vec3(gradedLuma), color, 1.0 + Vibrance * (1.0 - clamp(satAmt, 0.0, 1.0)));
+color *= mix(vec3(ShadowTintR, ShadowTintG, ShadowTintB), vec3(HighlightTintR, HighlightTintG, HighlightTintB), smoothstep(0.08, 0.75, gradedLuma));
+}
 if (LutIntensity > 0.0) {
 color = mix(color, apply_lut(LutTexture, LutSampler, color, LutSize), LutIntensity);
 }

@@ -2,6 +2,7 @@ using Overcore.Components;
 using Overcore.Core;
 using Overcore.Core.Logging;
 using OpenTK.Graphics.OpenGL4;
+using StbImageSharp;
 
 namespace Overcore.Rendering.OpenTK;
 
@@ -127,6 +128,27 @@ public class OpenTKResourceManager : ResourceManagerBase
             return null;
         }
 
+        return UploadSkybox(faceImages, name);
+    }
+
+    public override Skybox? GetSkybox(ImageResult[] faces, string name)
+    {
+        ArgumentNullException.ThrowIfNull(faces);
+        if (_skyboxes.TryGetValue(name, out var cached))
+        {
+            return cached;
+        }
+
+        if (faces.Length != 6)
+        {
+            return null;
+        }
+
+        return UploadSkybox(faces, name);
+    }
+
+    private Skybox UploadSkybox(ImageResult[] faceImages, string name)
+    {
         int handle = GL.GenTexture();
         GL.BindTexture(TextureTarget.TextureCubeMap, handle);
 

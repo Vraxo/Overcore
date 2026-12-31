@@ -277,6 +277,15 @@ internal sealed class OpenGLPostProcessor : IDisposable
         GL.Uniform1(_compositeShader.GetUniformLocation("grainIntensity"), settings.GrainIntensity);
         GL.Uniform1(_compositeShader.GetUniformLocation("grainTime"), settings.GrainTime);
         GL.Uniform1(_compositeShader.GetUniformLocation("chromaAberration"), settings.ChromaticAberration);
+        GL.Uniform1(_compositeShader.GetUniformLocation("vibrance"), settings.Vibrance);
+        GL.Uniform1(_compositeShader.GetUniformLocation("sharpness"), settings.Sharpness);
+        // UberSettings tints are Numerics vectors; this file's Vector3 is OpenTK's, so read the components directly.
+        GL.Uniform3(_compositeShader.GetUniformLocation("shadowTint"),
+            settings.ShadowTint?.X ?? 1f, settings.ShadowTint?.Y ?? 1f, settings.ShadowTint?.Z ?? 1f);
+        GL.Uniform3(_compositeShader.GetUniformLocation("highlightTint"),
+            settings.HighlightTint?.X ?? 1f, settings.HighlightTint?.Y ?? 1f, settings.HighlightTint?.Z ?? 1f);
+        GL.Uniform2(_compositeShader.GetUniformLocation("texelSize"),
+            1f / Math.Max(1, _outputWidth), 1f / Math.Max(1, _outputHeight));
         DrawQuad();
 
         GL.Enable(EnableCap.Blend);

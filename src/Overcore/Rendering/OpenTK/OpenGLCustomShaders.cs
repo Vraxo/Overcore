@@ -248,6 +248,7 @@ internal sealed record OpenGLSceneFrame(
     bool HasEnvironment,
     float EnvironmentMaxLod,
     SceneFog? Fog,
+    SceneStorm? Storm,
     IReadOnlyList<Light> Lights,
     ShadowFrame Shadows,
     System.Numerics.Vector3 CameraPosition,

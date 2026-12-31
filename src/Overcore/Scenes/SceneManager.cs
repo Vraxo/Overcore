@@ -53,6 +53,10 @@ public class SceneManager : IDisposable
         ?? _openScenes.Select(s => s.Skybox).FirstOrDefault(s => s is not null);
     public SceneFog? Fog => ActiveScene?.Fog
         ?? _openScenes.Select(s => s.Fog).FirstOrDefault(f => f is not null);
+    public SceneStorm? Storm => ActiveScene?.Storm
+        ?? _openScenes.Select(s => s.Storm).FirstOrDefault(s => s is not null);
+    public ProceduralSky? ProceduralSky => ActiveScene?.ProceduralSky
+        ?? _openScenes.Select(s => s.ProceduralSky).FirstOrDefault(s => s is not null);
     public IEnumerable<GameObject> GameObjects => _openScenes.SelectMany(s => s.GameObjects);
     public IEnumerable<Light> Lights => _openScenes.SelectMany(s => s.Lights);
 

@@ -150,6 +150,9 @@ internal sealed class OpenGLSceneProgram : IDisposable
     {
         public int ColorDensity;
         public int Parameters;
+        public int Storm;
+        public int StormColor;
+        public int StormCenter;
     }
 
     private readonly FogUniforms _fog;
@@ -210,6 +213,9 @@ internal sealed class OpenGLSceneProgram : IDisposable
         {
             ColorDensity = Location("uFogColorDensity"),
             Parameters = Location("uFogParameters"),
+            Storm = Location("uStorm"),
+            StormColor = Location("uStormColor"),
+            StormCenter = Location("uStormCenter"),
         };
 
         _matrices = new()
@@ -464,7 +470,7 @@ internal sealed class OpenGLSceneProgram : IDisposable
     /// not draws. The render-pipeline increment-2 gate, readable by a GPU test.</summary>
     internal int MaterialConstantUploadsThisFrame => _materialConstants.UploadsThisFrame;
 
-    public void UploadGlobals(Matrix4 view, Matrix4 projection, bool hasEnvironment, float environmentMaxLod, SceneFog? fog = null)
+    public void UploadGlobals(Matrix4 view, Matrix4 projection, bool hasEnvironment, float environmentMaxLod, SceneFog? fog = null, SceneStorm? storm = null, float stormTime = 0f)
     {
         // UploadGlobals is each program's once-per-frame door (the frame upload in Render, PrepareVariant for
         // custom-shader variants), so the material cache's frame ends here: from the next draw, each material's
@@ -506,6 +512,20 @@ internal sealed class OpenGLSceneProgram : IDisposable
         {
             GL.Uniform4(_fog.ColorDensity, 0f, 0f, 0f, 0f);
             GL.Uniform4(_fog.Parameters, 0f, 0f, 0f, 0f);
+        }
+
+        // The storm rides beside the fog: eye radius, haze per metre, max haze, and the crackle clock.
+        if (storm is { IsActive: true })
+        {
+            GL.Uniform4(_fog.Storm, storm.EyeRadius, storm.Density, storm.MaxHaze, stormTime);
+            GL.Uniform3(_fog.StormColor, storm.Color.X, storm.Color.Y, storm.Color.Z);
+            GL.Uniform2(_fog.StormCenter, storm.Center.X, storm.Center.Y);
+        }
+        else
+        {
+            GL.Uniform4(_fog.Storm, 0f, 0f, 0f, stormTime);
+            GL.Uniform3(_fog.StormColor, 0f, 0f, 0f);
+            GL.Uniform2(_fog.StormCenter, 0f, 0f);
         }
     }
 

@@ -56,6 +56,27 @@ internal sealed class OpenGLSceneRendererRenderPass
             .Select(skybox => skybox.CubeMapTexture)
             .OfType<OpenTKTexture>()
             .FirstOrDefault();
+
+        // No authored cubemap? A procedural sky bakes into one for the lighting, through the same
+        // cache a loaded skybox uses, so ambient light and reflections match the drawn dome.
+        if (environment is null && resourceManager is not null)
+        {
+            ProceduralSky? proceduralSky = objects
+                .Where(gameObject => gameObject.ActiveInHierarchy)
+                .SelectMany(gameObject => gameObject.GetComponents<ProceduralSky>())
+                .FirstOrDefault(sky => sky.Enabled);
+            if (proceduralSky is not null)
+            {
+                environment = resourceManager.GetSkybox(proceduralSky.BakeFaces(), proceduralSky.CacheName)?.CubeMapTexture
+                    as OpenTKTexture;
+            }
+        }
+
+        // The storm volume is scene state like the fog: resolved once per frame, first enabled wins.
+        SceneStorm? storm = objects
+            .Where(gameObject => gameObject.ActiveInHierarchy)
+            .SelectMany(gameObject => gameObject.GetComponents<SceneStorm>())
+            .FirstOrDefault(candidate => candidate.Enabled);
         _renderer._globalEnvironment = environment;
         if (environment is not null)
         {
@@ -89,6 +110,7 @@ internal sealed class OpenGLSceneRendererRenderPass
             environment is not null,
             environment?.SpecularMaxLod ?? 0f,
             fog,
+            storm,
             lit,
             shadows,
             new System.Numerics.Vector3(eye.X, eye.Y, eye.Z),
@@ -103,7 +125,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         DebugView debugView = RenderDiagnostics.View;
 
         _renderer._static.Use();
-        _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._static.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
         _renderer._static.UploadDebugView(debugView);
         _renderer._static.UploadLights(lit, encodeBakeFlags: true);
         _renderer._static.UploadTiledLights(tiledHeader);
@@ -112,7 +134,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         // The instanced twin gets the same frame state as the static program, for the same reason it does: a
         // program's uniforms belong to it, and a run must never find another program's matrices in its slots.
         _renderer._staticInstanced.Use();
-        _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._staticInstanced.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
         _renderer._staticInstanced.UploadDebugView(debugView);
         _renderer._staticInstanced.UploadLights(lit, encodeBakeFlags: true);
         _renderer._staticInstanced.UploadTiledLights(tiledHeader);
@@ -131,7 +153,7 @@ internal sealed class OpenGLSceneRendererRenderPass
         DrawScriptRuns(list, shadows, shadowTexture, cameraForward, resourceManager);
 
         _renderer._skinned.Use();
-        _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog);
+        _renderer._skinned.UploadGlobals(view, projection, environment is not null, environment?.SpecularMaxLod ?? 0f, fog, storm, Time.ElapsedTime);
         _renderer._skinned.UploadDebugView(debugView);
         _renderer._skinned.UploadLights(lit);
         _renderer._skinned.UploadTiledLights(tiledHeader);
@@ -705,7 +727,7 @@ internal sealed class OpenGLSceneRendererRenderPass
     /// <summary>Gives a variant what the pass's own program was given at the start of the frame.</summary>
     private static void PrepareVariant(OpenGLSceneVariant variant, OpenGLSceneFrame frame, bool skinned)
     {
-        variant.Program.UploadGlobals(frame.View, frame.Projection, frame.HasEnvironment, frame.EnvironmentMaxLod, frame.Fog);
+        variant.Program.UploadGlobals(frame.View, frame.Projection, frame.HasEnvironment, frame.EnvironmentMaxLod, frame.Fog, frame.Storm, frame.Time);
         variant.Program.UploadLights(frame.Lights, encodeBakeFlags: !skinned);
         variant.Program.UploadTiledLights(frame.TiledLightHeader);
         variant.Program.UploadLocalShadowData(frame.Shadows);

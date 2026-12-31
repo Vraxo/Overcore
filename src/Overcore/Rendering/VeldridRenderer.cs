@@ -111,8 +111,16 @@ public partial class VeldridRenderer : IRenderer
         mr.BackendData = newData;
         return newData;
     }
-    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
+    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure, SceneStorm? storm = null, ProceduralSky? proceduralSky = null)
     {
+        // No authored cubemap? The procedural sky bakes its six faces once (cached by parameter hash) and
+        // the cubemap upload bakes the IBL from them — the same fallback the OpenGL backend resolves.
+        Skybox? effectiveSkybox = skybox;
+        if (effectiveSkybox is null && proceduralSky is { Enabled: true })
+        {
+            effectiveSkybox = _resourceManager.GetSkybox(proceduralSky.BakeFaces(), proceduralSky.CacheName);
+        }
+
         List<GameObject> sceneObjects = DrawList.WithDescendants(gameObjects);
         List<Light> frameLights = [.. lights];
         // The unfiltered originals: the main camera's layer filter below replaces frameLights, while
@@ -221,14 +229,14 @@ public partial class VeldridRenderer : IRenderer
             cl.SetViewport(0, new Viewport(0, 0, renderWidth, renderHeight, 0, 1));
             cl.ClearColorTarget(0, RgbaFloat.Black);
             cl.ClearDepthStencil(1f, 0);
-            if (skybox is not null)
+            if (effectiveSkybox is not null)
             {
-                _skyboxRenderer.Render(cl, skybox, view, projection);
+                _skyboxRenderer.Render(cl, effectiveSkybox, view, projection);
             }
 
             _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, frameLights,
-                mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
-                shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid);
+                mainCamera.Transform.WorldPosition, mainCamera.Transform.Forward, _resourceManager, _sampler, effectiveSkybox, fog,
+                shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid, storm, Time.ElapsedTime);
             if (selectedObject?.GetComponent<MeshRenderer>() is not null)
             {
                 _sceneRenderer.RenderOutline(cl, view, projection, selectedObject, GetOrCreateBackendData(selectedObject.GetComponent<MeshRenderer>()));
@@ -365,7 +373,7 @@ public partial class VeldridRenderer : IRenderer
                 continue;
             }
 
-            RenderExtraCamera(cl, extraCamera, targetTexture, sceneObjects, allLights, skybox, fog);
+            RenderExtraCamera(cl, extraCamera, targetTexture, sceneObjects, allLights, effectiveSkybox, fog, storm, Time.ElapsedTime);
         }
 
         frameGraph.Graph.Execute(_graphExecutor, context);
@@ -424,8 +432,10 @@ public partial class VeldridRenderer : IRenderer
         RenderTexture texture,
         List<GameObject> sceneObjects,
         List<Light> allLights,
-        Skybox skybox,
-        SceneFog? fog)
+        Skybox? skybox,
+        SceneFog? fog,
+        SceneStorm? storm = null,
+        float stormTime = 0f)
     {
         ExtraRenderTextureTarget target = GetOrCreateExtraRenderTextureTarget(texture);
         float aspect = (float)texture.Width / Math.Max(1f, texture.Height);
@@ -453,7 +463,7 @@ public partial class VeldridRenderer : IRenderer
 
         _sceneRenderer.Render(cl, view, projection, sceneObjects, GetOrCreateBackendData, extraLights,
             camera.Transform.WorldPosition, camera.Transform.Forward, _resourceManager, _sampler, skybox, fog,
-            shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid);
+            shadowFrame, shadowMap, localShadowMap, culler, occlusionGrid, storm, stormTime);
 
         cl.SetFramebuffer(target.ResolvedFramebuffer);
         cl.SetViewport(0, new Viewport(0, 0, texture.Width, texture.Height, 0, 1));

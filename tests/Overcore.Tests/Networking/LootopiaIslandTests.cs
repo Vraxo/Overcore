@@ -5,6 +5,7 @@ using Overcore.Networking;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
+using Overcore.Terrain;
 using Overcore.Utils;
 using System.Numerics;
 using Xunit;
@@ -84,14 +85,25 @@ public class LootopiaIslandTests
 
         FindDescendant(hud, "Minimap")!.GetComponent<Minimap>().Should().NotBeNull();
 
-        // The island's surfaces are generated, not flat: the ground carries an albedo, a normal and an ORM map
-        // (docs/procedural-textures.md), which is the gap the textured comparison target had over this template.
+        // The island is Lootopia's height field on the shared lattice, dressed with the shipped splat
+        // (four shader textures: the albedo, normal and ORM atlases plus the control map), the road
+        // ribbon, and a cottage on each POI pad — the textured island in the comparison target.
         GameObject islandRoot = FindRoot(scene, "Island")!;
-        Material groundMaterial = FindDescendant(islandRoot, "Ground")!.GetComponent<MeshRenderer>()!.Material;
-        groundMaterial.TextureData.Should().NotBeNull();
-        groundMaterial.NormalTextureData.Should().NotBeNull();
-        groundMaterial.MetallicRoughnessTextureData.Should().NotBeNull();
-        groundMaterial.TextureTiling.Should().NotBe(Vector2.One, "a 553 m disc needs a tiled tile");
+        Terrain terrain = FindDescendant(islandRoot, "Terrain")!.GetComponent<Terrain>()!;
+        terrain.TerrainData!.Width.Should().Be(LootopiaIsland.Samples);
+        terrain.Material.ShaderName.Should().Be("Shaders/terrain.glsl");
+        terrain.Material.ShaderTextures.Should().HaveCount(4, "seven splat layers ride in four textures");
+        terrain.Material.ShaderTextures.Values.Should().OnlyContain(name => name.StartsWith("Textures/"));
+        FindDescendant(islandRoot, "Road")!.GetComponent<MeshRenderer>().Should().NotBeNull();
+        CountNamed(islandRoot, "Cottage").Should().Be(5, "a cottage on every POI pad");
+        FindDescendant(islandRoot, "Tree").Should().NotBeNull("the groves are planted");
+
+        // The sky, storm volume and grade the target is graded through: resolved onto the scene like the fog.
+        scene.ProceduralSky.Should().NotBeNull();
+        scene.ProceduralSky!.CloudTextureName.Should().Be("Textures/clouds_l.png");
+        scene.Storm.Should().NotBeNull();
+        scene.Storm!.EyeRadius.Should().Be(LootopiaMatch.StormRadiusStart);
+        FindRoot(scene, "PostProcess")!.GetComponent<Volume>()!.Tonemapper.Should().Be(TonemapperMode.AgX);
     }
 
     [Fact]
@@ -145,6 +157,33 @@ public class LootopiaIslandTests
         tuft.Vertices.Should().OnlyContain(vertex => vertex.TexCoord.Y >= 0f && vertex.TexCoord.Y <= 1f);
         LootopiaGrass.Build(7, spot => spot.X < 0f).Placements
             .Should().HaveCount(placements.Length, "the same seed grows the same meadow");
+    }
+
+    [Fact]
+    public void Island_HeightFieldKeepsThePlayableDiscDryAndPadsThePois()
+    {
+        // The headless movement fallback stands at y=0, so the whole playable bound must lie at or above it:
+        // the shore blend only reaches in by a fraction of a percent at the rim.
+        for (float x = -78f; x <= 78f; x += 2f)
+        {
+            for (float z = -78f; z <= 78f; z += 2f)
+            {
+                if (MathF.Sqrt((x * x) + (z * z)) <= 78f)
+                {
+                    LootopiaIsland.HeightAt(x, z).Should().BeGreaterOrEqualTo(-0.001f, $"({x}, {z}) is inside IslandBound");
+                }
+            }
+        }
+
+        LootopiaIsland.HeightAt(0f, 0f).Should().BeApproximately(0f, 0.01f, "spawn is the flat meadow");
+        foreach (Vector2 center in LootopiaIsland.PoiCenters)
+        {
+            LootopiaIsland.HeightAt(center.X, center.Y)
+                .Should().BeApproximately(0f, 0.05f, "POI pads are graded flat for their buildings");
+        }
+
+        Vector2 onRoad = LootopiaIsland.RoadSamples[0];
+        LootopiaIsland.RoadDistance(onRoad.X, onRoad.Y).Should().BeApproximately(0f, 0.01f);
     }
 
     [Fact]
@@ -257,6 +296,17 @@ public class LootopiaIslandTests
 
     private static GameObject? FindRoot(Scene scene, string name) =>
         scene.GameObjects.FirstOrDefault(go => go.Name == name);
+
+    private static int CountNamed(GameObject root, string name)
+    {
+        int count = root.Name == name ? 1 : 0;
+        foreach (Transform child in root.Transform.Children)
+        {
+            count += CountNamed(child.GameObject, name);
+        }
+
+        return count;
+    }
 
     private static GameObject? FindDescendant(GameObject root, string name)
     {

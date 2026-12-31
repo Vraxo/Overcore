@@ -140,6 +140,7 @@ public class LootopiaPlayerController : Script, IClientOnly
     private GameObject? _cameraObject;
     private Minimap? _minimap;
     private LootopiaStormWall? _stormWall;
+    private SceneStorm? _storm;
     private List<LootopiaTarget> _targets = [];
     private readonly HashSet<string> _markerIds = [];
 
@@ -248,6 +249,11 @@ public class LootopiaPlayerController : Script, IClientOnly
         if (_stormWall is not null)
         {
             _stormWall.Radius = _match.StormRadius;
+        }
+        if (_storm is not null)
+        {
+            _storm.EyeRadius = _match.StormRadius;
+            _storm.Center = new Vector2(LootopiaMatch.StormCenter.X, LootopiaMatch.StormCenter.Z);
         }
     }
 
@@ -393,6 +399,7 @@ public class LootopiaPlayerController : Script, IClientOnly
 
         _minimap ??= FindSceneObject<Minimap>(null);
         _stormWall ??= FindSceneObject<LootopiaStormWall>(null);
+        _storm ??= FindSceneObject<SceneStorm>(null);
 
         if (_targets.Count == 0 && GameObject?.scene is { } scene)
         {

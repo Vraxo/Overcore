@@ -59,6 +59,43 @@ public class Volume : Component
     [Range(0f, 5f, 0.01f)]
     public float BloomIntensity { get; set; } = 1f;
 
+    /// <summary>
+    /// Whether <see cref="Vibrance"/> overrides. Vibrance stretches saturation where a colour is
+    /// unsaturated and leaves already-saturated colours alone — the display-referred grade's
+    /// "vivid but not sunburnt" knob, on top of the plain <see cref="Saturation"/> multiplier.
+    /// </summary>
+    public bool VibranceOverride { get; set; }
+
+    /// <summary>Vibrance amount: 0 leaves saturation as-is, 0.42 is Lootopia's grade. Default 0.</summary>
+    [Range(-1f, 2f, 0.01f)]
+    public float Vibrance { get; set; }
+
+    /// <summary>
+    /// Whether the split-tone pair overrides: <see cref="ShadowTint"/> multiplied into the shadows and
+    /// <see cref="HighlightTint"/> into the highlights, blended by display luma (cool shadows against
+    /// warm highlights and the like). White tints are the identity.
+    /// </summary>
+    public bool SplitToneOverride { get; set; }
+
+    /// <summary>Per-channel tint multiplied into shadow values. Default white (no tint).</summary>
+    [ColorUsage]
+    public Vector3 ShadowTint { get; set; } = Vector3.One;
+
+    /// <summary>Per-channel tint multiplied into highlight values. Default white (no tint).</summary>
+    [ColorUsage]
+    public Vector3 HighlightTint { get; set; } = Vector3.One;
+
+    /// <summary>
+    /// Whether <see cref="Sharpness"/> overrides: the contrast-adaptive sharpening (CAS) the composite
+    /// applies to the linear image before tone mapping — it backs off where contrast is already high,
+    /// so it restores the edge the upscale softened without haloing the ones that were never lost.
+    /// </summary>
+    public bool SharpnessOverride { get; set; }
+
+    /// <summary>Sharpening strength, 0 (off) to 1. Lootopia's post uses 0.34. Default 0.</summary>
+    [Range(0f, 1f, 0.01f)]
+    public float Sharpness { get; set; }
+
     /// <summary>Whether <see cref="Saturation"/> overrides.</summary>
     public bool SaturationOverride { get; set; }
 
@@ -200,6 +237,10 @@ public class Volume : Component
 /// <param name="DepthOfField">Whether the DOF node exists this frame (top-volume switch, not blended).</param>
 /// <param name="FocusDistance">DOF focus plane, metres from the camera.</param>
 /// <param name="Aperture">DOF circle-of-confusion gain.</param>
+/// <param name="Vibrance">Saturation stretch that fades out on already-saturated colours (0 = off).</param>
+/// <param name="Sharpness">Contrast-adaptive sharpening strength on the linear image (0 = off).</param>
+/// <param name="ShadowTint">Split-tone multiplier for shadow values; resolved settings always carry a value (white = none).</param>
+/// <param name="HighlightTint">Split-tone multiplier for highlight values; resolved settings always carry a value (white = none).</param>
 public readonly record struct UberSettings(
     TonemapperMode Tonemapper,
     float Exposure,
@@ -219,7 +260,11 @@ public readonly record struct UberSettings(
     float AmbientOcclusion,
     bool DepthOfField,
     float FocusDistance,
-    float Aperture)
+    float Aperture,
+    float Vibrance = 0f,
+    float Sharpness = 0f,
+    Vector3? ShadowTint = null,
+    Vector3? HighlightTint = null)
 {
     /// <summary>Today's finish at the given frame exposure: the compatibility default §4.5 promises.</summary>
     public static UberSettings Default(float exposure = 1f, float grainTime = 0f) => new(
@@ -241,7 +286,11 @@ public readonly record struct UberSettings(
         AmbientOcclusion: 0f,
         DepthOfField: false,
         FocusDistance: 10f,
-        Aperture: 0.5f);
+        Aperture: 0.5f,
+        Vibrance: 0f,
+        Sharpness: 0f,
+        ShadowTint: Vector3.One,
+        HighlightTint: Vector3.One);
 
     /// <summary>Whether a LUT is in play at all (name present and intensity above zero).</summary>
     public bool HasLut => LutTextureName is not null && LutIntensity > 0f;
@@ -301,7 +350,8 @@ public static class VolumeStack
             if (!volume.ExposureOverride && !volume.BloomThresholdOverride && !volume.BloomIntensityOverride
                 && !volume.SaturationOverride && !volume.ContrastOverride && !volume.GainOverride
                 && !volume.VignetteOverride && !volume.GrainOverride && !volume.ChromaticAberrationOverride
-                && !volume.AmbientOcclusionOverride && !volume.FocusDistanceOverride && !volume.ApertureOverride)
+                && !volume.AmbientOcclusionOverride && !volume.FocusDistanceOverride && !volume.ApertureOverride
+                && !volume.VibranceOverride && !volume.SharpnessOverride && !volume.SplitToneOverride)
             {
                 continue;
             }
@@ -321,6 +371,14 @@ public static class VolumeStack
                 AmbientOcclusion = volume.AmbientOcclusionOverride ? Lerp(result.AmbientOcclusion, volume.AmbientOcclusion, w) : result.AmbientOcclusion,
                 FocusDistance = volume.FocusDistanceOverride ? Lerp(result.FocusDistance, volume.FocusDistance, w) : result.FocusDistance,
                 Aperture = volume.ApertureOverride ? Lerp(result.Aperture, volume.Aperture, w) : result.Aperture,
+                Vibrance = volume.VibranceOverride ? Lerp(result.Vibrance, volume.Vibrance, w) : result.Vibrance,
+                Sharpness = volume.SharpnessOverride ? Lerp(result.Sharpness, volume.Sharpness, w) : result.Sharpness,
+                ShadowTint = volume.SplitToneOverride
+                    ? Vector3.Lerp(result.ShadowTint ?? Vector3.One, volume.ShadowTint, w)
+                    : result.ShadowTint,
+                HighlightTint = volume.SplitToneOverride
+                    ? Vector3.Lerp(result.HighlightTint ?? Vector3.One, volume.HighlightTint, w)
+                    : result.HighlightTint,
             };
         }
 

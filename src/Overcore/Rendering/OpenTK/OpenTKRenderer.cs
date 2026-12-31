@@ -88,8 +88,31 @@ public class OpenTKRenderer : IRenderer, IDisposable
     /// <summary>Sets the viewport's top-left point in window coordinates for local UI pointer mapping.</summary>
     public void SetViewportPosition(System.Numerics.Vector2 screenOrigin) => _viewportScreenOrigin = screenOrigin;
 
+    /// <summary>The scene's procedural sky and storm volume (first enabled wins, as the scene pass resolves them).</summary>
+    private static (ProceduralSky? Sky, SceneStorm? Storm) ResolveSkyAndStorm(IEnumerable<GameObject> objects)
+    {
+        ProceduralSky? sky = null;
+        SceneStorm? storm = null;
+        foreach (GameObject gameObject in objects)
+        {
+            if (!gameObject.ActiveInHierarchy)
+            {
+                continue;
+            }
+
+            sky ??= gameObject.GetComponents<ProceduralSky>().FirstOrDefault(candidate => candidate.Enabled);
+            storm ??= gameObject.GetComponents<SceneStorm>().FirstOrDefault(candidate => candidate.Enabled);
+            if (sky is not null && storm is not null)
+            {
+                break;
+            }
+        }
+
+        return (sky, storm);
+    }
+
     [Obsolete]
-    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure)
+    public void RenderFrame(Camera mainCamera, Skybox skybox, SceneFog? fog, IEnumerable<GameObject> gameObjects, IEnumerable<Light> lights, GameObject selectedObject, float windowWidth, float windowHeight, float exposure, SceneStorm? storm = null, ProceduralSky? proceduralSky = null)
     {
         bool isRuntimeMode = !_viewportConfiguredThisFrame;
         if (isRuntimeMode)
@@ -248,7 +271,13 @@ public class OpenTKRenderer : IRenderer, IDisposable
             GL.Disable(EnableCap.Blend);
             // Drawn whether or not the scene brought a skybox: without this the background is a cleared buffer, and an
             // empty scene reads as a black void with a grid floating in it, in the editor and at runtime alike.
-            _skyboxRenderer.Render(skybox, view, projection);
+            {
+                (ProceduralSky? proceduralSky, SceneStorm? storm) = ResolveSkyAndStorm(sceneObjects);
+                float skyTime = (Environment.TickCount64 / 1000f) % 3600f;
+                var eye = view.Inverted().Row3.Xyz;
+                _skyboxRenderer.Render(skybox, proceduralSky, storm, _resourceManager, view, projection, skyTime,
+                    new System.Numerics.Vector3(eye.X, eye.Y, eye.Z));
+            }
             if (!isRuntimeMode && ShowGrid)
             {
                 var cameraPos = view.Inverted().Row3.Xyz;
@@ -529,7 +558,11 @@ public class OpenTKRenderer : IRenderer, IDisposable
         GL.Enable(EnableCap.CullFace);
         GL.CullFace(CullFaceMode.Back);
         GL.Disable(EnableCap.Blend);
-        _skyboxRenderer.Render(skybox, state.View, state.Projection);
+        {
+            (ProceduralSky? proceduralSky, SceneStorm? storm) = ResolveSkyAndStorm(sceneObjects);
+            float skyTime = (Environment.TickCount64 / 1000f) % 3600f;
+            _skyboxRenderer.Render(skybox, proceduralSky, storm, _resourceManager, state.View, state.Projection, skyTime, state.EyePosition);
+        }
         _sceneRenderer.Render(sceneObjects, extraLights, state.View, state.Projection, state.ShadowFrame,
             _shadowRenderer.Texture, _shadowRenderer.LocalTexture, _resourceManager, state.Culler, fog, state.Occlusion);
         _particleRenderer.Render(sceneObjects, state.View, state.Projection, _resourceManager, state.Culler);

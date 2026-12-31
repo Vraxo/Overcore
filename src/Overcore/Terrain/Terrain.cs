@@ -256,6 +256,21 @@ public sealed class Terrain : Component
         }
     }
 
+    /// <summary>
+    /// The generated chunk objects, row-major like <see cref="Chunks"/>. The chunks live outside the
+    /// scene graph (the runtime bridge appends them to the frame's submission list), so a bake that
+    /// walks scene objects — <c>Overcore.Navigation.NavMeshSurface.BuildNavMesh</c> — needs them handed
+    /// to it directly. Empty until the terrain is built.
+    /// </summary>
+    public IReadOnlyList<GameObject> ChunkObjects
+    {
+        get
+        {
+            EnsureBuilt();
+            return _chunks;
+        }
+    }
+
     /// <summary>Number of generated chunks along X.</summary>
     public int ChunkCountX { get; internal set; }
 

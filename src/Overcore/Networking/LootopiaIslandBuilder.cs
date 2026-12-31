@@ -3,15 +3,17 @@ using Overcore.Core;
 using Overcore.Navigation;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
+using Overcore.Terrain;
 using Overcore.Utils;
 using System.Numerics;
+using Veldrid;
 
 namespace Overcore.Networking;
 
 /// <summary>
-/// Builds the playable Lootopia island around the player object it sits on: flat island disc
-/// and ocean, cone mountains (the snowy Frosty Peaks included), deterministic tree/rock
-/// scatter, the three Lootopia pickups, the storm wall, match fog, a sun, and the full HUD
+/// Builds the playable Lootopia island around the player object it sits on: the heightfield
+/// island (POI pads, graded trails, the scenic road, cottages, meadow, shore) and ocean,
+/// deterministic tree/rock scatter, the three Lootopia pickups, the storm wall, match fog, a sun, and the full HUD
 /// (bars, ammo, feed, hitmarker, prompt, storm warning, minimap) — then wires the player:
 /// capsule body, <see cref="LootopiaMatch"/> +
 /// <see cref="LootopiaEffects"/>, an inactive remote-avatar template, and three practice-target dummies for
@@ -48,7 +50,11 @@ public class LootopiaIslandBuilder : Script
     /// </remarks>
     public int Bots { get; set; }
 
+    private const string TerrainShader = "Shaders/terrain.glsl";
+    private const string RoadShader = "Shaders/road.glsl";
+
     private bool _built;
+    private Terrain? _terrain;
     private Material? _grass;
     private Mesh? _tuft;
     private Matrix4x4[] _tuftPlacements = [];
@@ -92,77 +98,20 @@ public class LootopiaIslandBuilder : Script
         // with it, and a collider that never wakes is not in the physics world.
         GameObject island = new("Island");
 
-        // Surfaces before geometry: four generated tileable PBR sets on a client, flat colours on a dedicated
-        // server, which draws nothing and would pay ~a quarter second to generate textures it never samples.
+        // Surfaces before geometry: the shipped terrain splat and prop sets on a client, flat colours on a
+        // dedicated server, which draws nothing.
         IslandSurfaces surfaces = BuildSurfaces(textured: !RuntimeRole.IsDedicatedServer);
 
-        MeshActor(island, "Ground", Mesh.CreateCylinder(88f, 4f, radialSegments: 48),
-            surfaces.Ground, new Vector3(0f, -2f, 0f));
-        MeshActor(island, "Ocean", Mesh.CreatePlane(500f),
-            new Material(null, string.Empty)
-            {
-                BaseColorFactor = new Vector4(0.23f, 0.47f, 0.75f, 0.85f),
-                AlphaMode = MaterialAlphaMode.Blend,
-            },
-            new Vector3(0f, -0.6f, 0f));
-
-        // The walkable top of the island disc, as a box: flat, and past the movement bound on every side.
-        Child("GroundCollider", island).AddComponent(
-            new BoxCollider
-            {
-                Size = new Vector3(176f, 4f, 176f), Center = new Vector3(0f, -2f, 0f), IsStationary = true,
-            });
-
-        Mountain(island, "FrostyPeaks", new Vector3(36f, 0f, -32f), radius: 13f, height: 14f, surfaces.Snow);
-        Mountain(island, "WestPeak", new Vector3(-40f, 0f, -18f), radius: 15f, height: 17f, surfaces.Rock);
-        Mountain(island, "SouthPeak", new Vector3(-14f, 0f, 42f), radius: 11f, height: 12f, surfaces.Rock);
-
-        Material trunk = surfaces.Trunk;
-        Material leaf = surfaces.Foliage;
-        Material leafDark = surfaces.FoliageDark;
-        Material rock = surfaces.Rock;
-
-        for (int i = 0; i < 44; i++)
-        {
-            Vector3 spot = ScatterSpot(random);
-            if (spot.Length() < 7f || NearMountain(spot))
-            {
-                continue;
-            }
-
-            GameObject tree = Child("Tree", island);
-            tree.Transform.Position = spot;
-            tree.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
-            GameObject trunkObject = MeshActor(
-                tree, "Trunk", Mesh.CreateCylinder(0.18f, 1.6f, radialSegments: 8), trunk, new Vector3(0f, 0.8f, 0f));
-            // Only the trunk is solid; the canopy hangs low enough that colliding with it would snag heads.
-            trunkObject.AddComponent(new CapsuleCollider { Radius = 0.18f, Height = 2f, IsStationary = true });
-            if (random.NextDouble() < 0.35)
-            {
-                MeshActor(tree, "Canopy", Mesh.CreateCone(1.2f, 2.6f, radialSegments: 10), leafDark, new Vector3(0f, 2.6f, 0f));
-            }
-            else
-            {
-                MeshActor(tree, "Canopy", Mesh.CreateSphere(1.15f, radialSegments: 10, heightSegments: 7),
-                    random.NextDouble() < 0.5 ? leaf : leafDark, new Vector3(0f, 2.3f, 0f));
-            }
-        }
-
-        for (int i = 0; i < 16; i++)
-        {
-            Vector3 spot = ScatterSpot(random);
-            if (spot.Length() < 5f || NearMountain(spot))
-            {
-                continue;
-            }
-
-            float scale = 0.8f + random.NextSingle() * 1.2f;
-            GameObject rockObject = MeshActor(island, "Rock", Mesh.CreateSphere(1f, radialSegments: 9, heightSegments: 6),
-                rock, spot + new Vector3(0f, scale * 0.3f, 0f));
-            rockObject.Transform.Scale = new Vector3(scale, scale * 0.62f, scale * (0.8f + random.NextSingle() * 0.4f));
-            rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
-            AddMeshCollider(rockObject);
-        }
+        // The island itself: Lootopia's height field (POI pads, graded trails, the road bed, rolling
+        // meadow, shore and scenery) sampled into the lattice that placement below also reads, so
+        // everything sits on the rendered surface.
+        _terrain = BuildTerrain(island, surfaces.Terrain);
+        MeshActor(island, "Ocean", Mesh.CreatePlane(1600f), surfaces.Ocean,
+            new Vector3(0f, LootopiaIsland.SeaLevel, 0f));
+        BuildRoad(island, surfaces);
+        BuildFences(island, surfaces);
+        BuildVegetation(island, surfaces, random);
+        BuildCottages(island, surfaces, random);
 
         AddToScene(scene, island);
 
@@ -180,7 +129,7 @@ public class LootopiaIslandBuilder : Script
         })
         {
             GameObject pickupObject = Root(scene, "Pickup");
-            pickupObject.Transform.Position = spot;
+            pickupObject.Transform.Position = new Vector3(spot.X, GroundHeight(spot.X, spot.Z) + 1f, spot.Z);
             Pickup pickup = pickupObject.AddComponent(new Pickup { Kind = kind });
             match?.Pickups.Add(pickup);
         }
@@ -191,10 +140,22 @@ public class LootopiaIslandBuilder : Script
         GameObject fogObject = Root(scene, "Fog");
         fogObject.AddComponent(new SceneFog());
 
+        // The painted sky (gradient, sun, cloud deck) and the storm volume the shaders grade the
+        // island through; the player controller keeps the storm's eye on the match's shrinking circle.
+        GameObject skyObject = Root(scene, "Sky");
+        ProceduralSky proceduralSky = skyObject.AddComponent(new ProceduralSky
+        {
+            CloudTextureName = "Textures/clouds_l.png",
+        });
+
+        GameObject stormObject = Root(scene, "Storm");
+        stormObject.AddComponent(new SceneStorm { EyeRadius = LootopiaMatch.StormRadiusStart });
+
+        BuildPostProcess(scene);
+
         GameObject sunObject = Root(scene, "Sun");
-        sunObject.Transform.Rotation =
-            Quaternion.CreateFromAxisAngle(Vector3.UnitY, -30f * MathF.PI / 180f)
-            * Quaternion.CreateFromAxisAngle(Vector3.UnitX, -48f * MathF.PI / 180f);
+        sunObject.Transform.Rotation = QuaternionFromUnitVectors(
+            new Vector3(0f, 0f, -1f), -proceduralSky.SunDirection);
         sunObject.AddComponent(new Light
         {
             Type = LightType.Directional,
@@ -221,7 +182,7 @@ public class LootopiaIslandBuilder : Script
         })
         {
             GameObject dummy = Root(scene, "Dummy");
-            dummy.Transform.Position = spot;
+            dummy.Transform.Position = new Vector3(spot.X, GroundHeight(spot.X, spot.Z), spot.Z);
             GameObject dummyBody = Child("Body", dummy);
             dummyBody.Transform.Position = new Vector3(0f, 0.85f, 0f);
             dummyBody.AddComponent(new MeshRenderer
@@ -238,7 +199,7 @@ public class LootopiaIslandBuilder : Script
             });
         }
 
-        BuildBots(scene, match, island);
+        BuildBots(scene, match);
 
         // The scene noted its lights and fog before these existed, so it has to look again.
         scene?.FindMainComponents();
@@ -355,9 +316,9 @@ public class LootopiaIslandBuilder : Script
         try
         {
             GameObject probeObject = Root(scene, "LightProbes");
-            // The disc is 88 m across, the probe block 120; the three heights sit above the ground rather than on
+            // The probe block spans the island's middle; the three heights sit above the ground rather than on
             // it, because a probe resting on a surface sees only that surface from below.
-            probeObject.Transform.Position = new Vector3(0f, 4f, 0f);
+            probeObject.Transform.Position = new Vector3(0f, 6f, 0f);
             LightProbeGroup group = probeObject.AddComponent(new LightProbeGroup());
             group.GenerateGrid(4, 3, 4, new Vector3(40f, 3f, 40f));
 
@@ -393,19 +354,35 @@ public class LootopiaIslandBuilder : Script
     /// logged, and everything else in the match is unaffected.
     /// </para>
     /// </remarks>
-    private void BuildBots(Scene? scene, LootopiaMatch? match, GameObject island)
+    private void BuildBots(Scene? scene, LootopiaMatch? match)
     {
-        if (Bots <= 0 || scene is null || match is null || GameObject is null)
+        if (Bots <= 0 || scene is null || match is null || GameObject is null || _terrain is null)
         {
             // A dedicated server has no local player for a bot to hunt, and its matches are other people's.
             return;
         }
 
-        GameObject? ground = island.Transform.Children
-            .Select(child => child.GameObject)
-            .FirstOrDefault(child => child is { Name: "Ground" });
+        // The bake reads the terrain's generated chunks directly: they live outside the scene graph (the
+        // runtime bridge appends them per frame), and only the centre ones are walkable island — the outer
+        // chunks are scenery and shore the slope limit would mostly reject anyway.
+        List<GameObject> bakeObjects = [];
+        Vector3 localCentre = new(LootopiaIsland.WorldSize * 0.5f, 0f, LootopiaIsland.WorldSize * 0.5f);
+        foreach (GameObject chunk in _terrain.ChunkObjects)
+        {
+            MeshRenderer? renderer = chunk.GetComponent<MeshRenderer>();
+            if (renderer?.Mesh is not { } mesh)
+            {
+                continue;
+            }
 
-        if (ground is null)
+            Vector3 centre = mesh.AABB.Center - localCentre;
+            if (MathF.Sqrt((centre.X * centre.X) + (centre.Z * centre.Z)) < 118f)
+            {
+                bakeObjects.Add(chunk);
+            }
+        }
+
+        if (bakeObjects.Count == 0)
         {
             return;
         }
@@ -417,8 +394,8 @@ public class LootopiaIslandBuilder : Script
                 CellSize = 0.5f,
                 AgentRadius = 0.4f,
             });
-            surface.BuildNavMesh([ground]);
-            Log($"Baked navigation for the island disc ({Bots} bots).");
+            surface.BuildNavMesh(bakeObjects);
+            Log($"Baked navigation for the island ({Bots} bots).");
         }
         catch (Exception exception)
         {
@@ -428,9 +405,9 @@ public class LootopiaIslandBuilder : Script
 
         for (int index = 0; index < Bots; index++)
         {
-            Vector3 spot = LootopiaSpawns.At(index + 1);
+            Vector3 spawn = LootopiaSpawns.At(index + 1);
             GameObject bot = Root(scene, $"BOT {index + 1}");
-            bot.Transform.Position = spot;
+            bot.Transform.Position = new Vector3(spawn.X, GroundHeight(spawn.X, spawn.Z), spawn.Z);
 
             GameObject body = Child("Body", bot);
             body.Transform.Position = new Vector3(0f, 0.85f, 0f);
@@ -493,7 +470,7 @@ public class LootopiaIslandBuilder : Script
         // One material for the whole meadow. White, so the per-instance tints are what shows. The tufts draw
         // as script instances from Update; there is no Meadow object to find in the hierarchy.
         _grass = new Material(null, "White") { ShaderName = GrassShader, DoubleSided = true };
-        (_tuft, _tuftPlacements, _tuftTints) = LootopiaGrass.Build(Seed, NearMountain);
+        (_tuft, _tuftPlacements, _tuftTints) = LootopiaGrass.Build(Seed, static _ => false);
     }
 
     private void BuildHud(Scene? scene, LootopiaMatch match)
@@ -721,12 +698,529 @@ public class LootopiaIslandBuilder : Script
         return go;
     }
 
-    private static GameObject Mountain(GameObject parent, string name, Vector3 position, float radius, float height, Material material)
+    /// <summary>The rendered island surface's height at (x, z) — the same lattice the terrain mesh is built from.</summary>
+    private static float GroundHeight(float x, float z) => LootopiaIsland.HeightAt(x, z);
+
+    /// <summary>The rotation that turns <paramref name="from"/> into <paramref name="to"/> (both unit length).</summary>
+    private static Quaternion QuaternionFromUnitVectors(Vector3 from, Vector3 to)
     {
-        GameObject mountain = MeshActor(parent, name, Mesh.CreateCone(radius, height, radialSegments: 24),
-            material, position + new Vector3(0f, height / 2f - 1f, 0f));
-        AddMeshCollider(mountain);
-        return mountain;
+        float dot = Math.Clamp(Vector3.Dot(from, to), -1f, 1f);
+        if (dot > 0.9999f)
+        {
+            return Quaternion.Identity;
+        }
+
+        if (dot < -0.9999f)
+        {
+            Vector3 axis = Math.Abs(from.X) < 0.9f ? Vector3.UnitX : Vector3.UnitY;
+            return Quaternion.CreateFromAxisAngle(axis, MathF.PI);
+        }
+
+        Vector3 rotationAxis = Vector3.Normalize(Vector3.Cross(from, to));
+        return Quaternion.CreateFromAxisAngle(rotationAxis, MathF.Acos(dot));
+    }
+
+    /// <summary>
+    /// The heightfield terrain: LootopiaIsland's lattice in a <see cref="TerrainData"/> (corner-origin
+    /// local space, heights normalized into the terrain's range), offset so the lattice sits centred on
+    /// the island origin. Chunks carry colliders, so the player's capsule settles on the rendered surface.
+    /// </summary>
+    private Terrain BuildTerrain(GameObject island, Material material)
+    {
+        GameObject terrainObject = Child("Terrain", island);
+        Terrain terrain = terrainObject.AddComponent(new Terrain
+        {
+            ChunkSize = 64f,
+            GenerateCollider = true,
+        });
+
+        TerrainData data = new()
+        {
+            Width = LootopiaIsland.Samples,
+            Length = LootopiaIsland.Samples,
+            WorldSize = new Vector3(LootopiaIsland.WorldSize, LootopiaIsland.HeightRange, LootopiaIsland.WorldSize),
+        };
+        float[] grid = LootopiaIsland.HeightGrid;
+        float[] normalized = new float[grid.Length];
+        for (int i = 0; i < grid.Length; i++)
+        {
+            normalized[i] = Math.Clamp(
+                (grid[i] - LootopiaIsland.HeightOffset) / LootopiaIsland.HeightRange, 0f, 1f);
+        }
+
+        data.SetHeights(normalized);
+        terrain.TerrainData = data;
+        terrain.Material = material;
+        terrainObject.Transform.Position = new Vector3(
+            -LootopiaIsland.WorldSize * 0.5f, LootopiaIsland.HeightOffset, -LootopiaIsland.WorldSize * 0.5f);
+        terrain.Rebuild();
+        return terrain;
+    }
+
+    /// <summary>The cambered asphalt ribbon, graded into the terrain a couple of centimetres proud of the bed.</summary>
+    private void BuildRoad(GameObject island, IslandSurfaces surfaces)
+    {
+        GameObject road = MeshActor(island, "Road", BuildRoadRibbon(), surfaces.Road, Vector3.Zero);
+        road.GetComponent<MeshRenderer>()!.CastShadows = ShadowCastingMode.Off;
+    }
+
+    private static Mesh BuildRoadRibbon()
+    {
+        Vector2[] samples = LootopiaIsland.RoadSamplesAt(480);
+        int count = samples.Length;
+        const float half = 3.05f;
+        const int across = 12;
+
+        float total = 0f;
+        for (int i = 0; i < count; i++)
+        {
+            Vector2 a = samples[i];
+            Vector2 b = samples[(i + 1) % count];
+            total += Vector2.Distance(a, b);
+        }
+
+        // Whole number of dash periods so the loop closes without a jump in the markings.
+        float stretch = (MathF.Round(total / 5.6f) * 5.6f) / total;
+
+        Vertex[] vertices = new Vertex[(count + 1) * (across + 1)];
+        uint[] indices = new uint[count * across * 6];
+        float along = 0f;
+        for (int i = 0; i <= count; i++)
+        {
+            Vector2 prev = samples[(i - 1 + count) % count];
+            Vector2 curr = samples[i % count];
+            Vector2 next = samples[(i + 1) % count];
+            if (i > 0)
+            {
+                along += Vector2.Distance(curr, prev) * stretch;
+            }
+
+            Vector2 tangent = next - prev;
+            float tangentLength = tangent.Length();
+            float inverse = tangentLength > 0f ? 1f / tangentLength : 1f;
+            Vector2 normal2 = new(-tangent.Y * inverse, tangent.X * inverse);
+
+            for (int j = 0; j <= across; j++)
+            {
+                float lat = -half + ((2f * half * j) / across);
+                float x = curr.X + (normal2.X * lat);
+                float z = curr.Y + (normal2.Y * lat);
+                float camber = 0.034f * Math.Max(0f, 1f - ((lat / 2.7f) * (lat / 2.7f)));
+                float y = GroundHeight(x, z) + 0.02f + camber;
+                vertices[(i * (across + 1)) + j] = new Vertex(
+                    new Vector3(x, y, z),
+                    LootopiaIsland.NormalAt(x, z),
+                    RgbaFloat.White,
+                    new Vector2(lat, along));
+            }
+
+            if (i < count)
+            {
+                for (int j = 0; j < across; j++)
+                {
+                    uint a = (uint)((i * (across + 1)) + j);
+                    uint c = a + (uint)(across + 1);
+                    int t = ((i * across) + j) * 6;
+                    indices[t] = a;
+                    indices[t + 1] = c;
+                    indices[t + 2] = a + 1;
+                    indices[t + 3] = a + 1;
+                    indices[t + 4] = c;
+                    indices[t + 5] = c + 1;
+                }
+            }
+        }
+
+        return new Mesh(vertices, indices);
+    }
+
+    /// <summary>Split-rail fences along the scenic road's intermittent runs, after roads.ts.</summary>
+    private void BuildFences(GameObject island, IslandSurfaces surfaces)
+    {
+        Vector2[] samples = LootopiaIsland.RoadSamplesAt(240);
+        int count = samples.Length;
+        Random rng = new(5150);
+        Mesh postMesh = Mesh.CreateCylinder(0.055f, 1.52f, radialSegments: 7);
+        Mesh railMesh = Mesh.CreateCylinder(0.05f, 1f, radialSegments: 7);
+        (int Start, int End)[] runs = [(12, 34), (52, 74), (98, 122), (142, 166), (188, 214)];
+        float offset = LootopiaIsland.RoadWidth * 0.84f;
+
+        foreach ((int start, int end) in runs)
+        {
+            Vector3? previousPoint = null;
+            for (int i = start; i <= end; i += 4)
+            {
+                int index = i % count;
+                Vector2 prevSample = samples[(index - 1 + count) % count];
+                Vector2 curr = samples[index];
+                Vector2 next = samples[(index + 1) % count];
+                Vector2 tangent = next - prevSample;
+                float tangentLength = tangent.Length() > 0f ? tangent.Length() : 1f;
+                Vector2 side = new(-tangent.Y / tangentLength, tangent.X / tangentLength);
+                float fx = curr.X + (side.X * offset);
+                float fz = curr.Y + (side.Y * offset);
+
+                // Skip posts that clip trails or the snow pond.
+                if (LootopiaIsland.TrailDistance(fx, fz) < 2.2f || LootopiaIsland.SnowFactor(fx, fz) > 0.3f)
+                {
+                    previousPoint = null;
+                    continue;
+                }
+
+                float fy = GroundHeight(fx, fz);
+                float yaw = MathF.Atan2(tangent.X, tangent.Y) + ((rng.NextSingle() - 0.5f) * 0.3f);
+                GameObject post = MeshActor(island, "FencePost", postMesh, surfaces.Wood,
+                    new Vector3(fx, fy + 0.38f, fz));
+                post.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+
+                Vector3 currentPoint = new(fx, fy, fz);
+                if (previousPoint is { } prevPoint)
+                {
+                    Vector3 delta = currentPoint - prevPoint;
+                    float segmentLength = delta.Length();
+                    if (segmentLength > 0.5f && segmentLength < 6.5f)
+                    {
+                        float segmentYaw = MathF.Atan2(delta.X, delta.Z);
+                        foreach (float level in new[] { 0.36f, 0.68f, 1.0f })
+                        {
+                            Vector3 a = prevPoint + new Vector3(0f, level + ((rng.NextSingle() - 0.5f) * 0.09f), 0f);
+                            Vector3 b = currentPoint + new Vector3(0f, level + ((rng.NextSingle() - 0.5f) * 0.09f), 0f);
+                            Vector3 dir = b - a;
+                            float len = dir.Length();
+                            dir /= len;
+                            // Rails overlap past the posts, staggered to alternating faces.
+                            float lateral = (level == 0.68f ? 0.05f : -0.035f) + ((rng.NextSingle() - 0.5f) * 0.02f);
+                            Vector3 sideOffset = new(MathF.Cos(segmentYaw) * lateral, 0f, -MathF.Sin(segmentYaw) * lateral);
+                            Vector3 centre = a + (dir * (len * 0.5f)) + sideOffset;
+                            GameObject rail = MeshActor(island, "FenceRail", railMesh, surfaces.Wood, centre);
+                            rail.Transform.Rotation = QuaternionFromUnitVectors(Vector3.UnitY, dir);
+                            rail.Transform.Scale = new Vector3(1f, len + 0.32f, 1f);
+                        }
+
+                        float midY = (currentPoint.Y + prevPoint.Y) * 0.5f;
+                        GameObject colliderObject = Child("FenceCollider", island);
+                        colliderObject.Transform.Position = new Vector3(
+                            (currentPoint.X + prevPoint.X) * 0.5f, midY, (currentPoint.Z + prevPoint.Z) * 0.5f);
+                        colliderObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(
+                            Vector3.UnitY, segmentYaw);
+                        colliderObject.AddComponent(new BoxCollider
+                        {
+                            Size = new Vector3(0.28f, 1.15f, segmentLength),
+                            Center = new Vector3(0f, 0.475f, 0f),
+                            IsStationary = true,
+                        });
+                    }
+                }
+
+                previousPoint = currentPoint;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Deterministic scatter: groves follow the woodland field and species the conifer field,
+    /// rocks favour steep ground — the ecology masks the splat and the meadow read as well.
+    /// </summary>
+    private void BuildVegetation(GameObject island, IslandSurfaces surfaces, Random random)
+    {
+        Mesh oakTrunk = Mesh.CreateCylinder(0.17f, 2.1f, radialSegments: 8);
+        Mesh birchTrunk = Mesh.CreateCylinder(0.13f, 2.4f, radialSegments: 8);
+        Mesh pineTrunk = Mesh.CreateCylinder(0.15f, 2.8f, radialSegments: 8);
+        Mesh canopyBall = Mesh.CreateSphere(1.15f, radialSegments: 10, heightSegments: 7);
+        Mesh canopyCone = Mesh.CreateCone(1.3f, 2.2f, radialSegments: 10);
+        Mesh[] rockMeshes = [DisplacedRockMesh(11), DisplacedRockMesh(37), DisplacedRockMesh(71)];
+
+        int trees = 0;
+        for (int attempt = 0; attempt < 1600 && trees < 150; attempt++)
+        {
+            float angle = random.NextSingle() * MathF.Tau;
+            float radius = MathF.Sqrt(random.NextSingle()) * 112f;
+            if (radius < 7f)
+            {
+                continue;
+            }
+
+            float x = MathF.Sin(angle) * radius;
+            float z = MathF.Cos(angle) * radius;
+            float groundY = GroundHeight(x, z);
+            if (groundY < 0.15f || LootopiaIsland.NormalAt(x, z).Y < 0.72f)
+            {
+                continue;
+            }
+
+            float woodland = LootopiaIsland.WoodlandFactor(x, z);
+            if (random.NextSingle() > 0.16f + (woodland * 0.84f))
+            {
+                continue;
+            }
+
+            if (LootopiaIsland.RoadDistance(x, z) < 4.3f
+                || LootopiaIsland.TrailDistance(x, z) < 1.8f
+                || LootopiaIsland.PoiYardFactor(x, z) > 0.35f)
+            {
+                continue;
+            }
+
+            bool snowy = LootopiaIsland.SnowFactor(x, z) > 0.35f;
+            bool conifer = snowy || random.NextSingle() < LootopiaIsland.ConiferFactor(x, z);
+            GameObject tree = Child("Tree", island);
+            tree.Transform.Position = new Vector3(x, groundY - 0.08f, z);
+            tree.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+            float scale = 0.85f + (random.NextSingle() * 0.5f);
+            tree.Transform.Scale = new Vector3(scale, scale * (0.9f + (random.NextSingle() * 0.35f)), scale);
+
+            if (conifer)
+            {
+                GameObject trunkObject = MeshActor(tree, "Trunk", pineTrunk, surfaces.BarkPine, new Vector3(0f, 1.4f, 0f));
+                // Only the trunk is solid; the canopy hangs clear of the wayfinding eye line.
+                trunkObject.AddComponent(new CapsuleCollider { Radius = 0.16f, Height = 2.6f, IsStationary = true });
+                MeshActor(tree, "Canopy", canopyCone, surfaces.FoliageDark, new Vector3(0f, 2.3f, 0f));
+                MeshActor(tree, "Canopy", canopyCone, surfaces.FoliageDark, new Vector3(0f, 3.3f, 0f))
+                    .Transform.Scale = new Vector3(0.72f, 0.85f, 0.72f);
+                MeshActor(tree, "Canopy", canopyCone, surfaces.FoliageDark, new Vector3(0f, 4.2f, 0f))
+                    .Transform.Scale = new Vector3(0.45f, 0.7f, 0.45f);
+            }
+            else
+            {
+                bool birch = random.NextDouble() < 0.18;
+                GameObject trunkObject = MeshActor(tree, "Trunk", birch ? birchTrunk : oakTrunk,
+                    birch ? surfaces.BarkBirch : surfaces.BarkOak,
+                    new Vector3(0f, birch ? 1.2f : 1.05f, 0f));
+                trunkObject.AddComponent(new CapsuleCollider { Radius = 0.17f, Height = 2.2f, IsStationary = true });
+                Material leaf = birch || random.NextDouble() < 0.5 ? surfaces.Foliage : surfaces.FoliageDark;
+                MeshActor(tree, "Canopy", canopyBall, leaf, new Vector3(0f, 2.7f, 0f));
+                MeshActor(tree, "Canopy", canopyBall, leaf, new Vector3(0.65f, 2.2f, 0.3f))
+                    .Transform.Scale = new Vector3(0.68f, 0.6f, 0.68f);
+            }
+
+            trees++;
+        }
+
+        int rocks = 0;
+        for (int attempt = 0; attempt < 800 && rocks < 44; attempt++)
+        {
+            float angle = random.NextSingle() * MathF.Tau;
+            float radius = 5f + (MathF.Sqrt(random.NextSingle()) * 145f);
+            float x = MathF.Sin(angle) * radius;
+            float z = MathF.Cos(angle) * radius;
+            float groundY = GroundHeight(x, z);
+            if (groundY < -1.2f)
+            {
+                continue;
+            }
+
+            bool steep = LootopiaIsland.NormalAt(x, z).Y < 0.86f;
+            if (!steep && random.NextDouble() > 0.3)
+            {
+                continue;
+            }
+
+            if (LootopiaIsland.RoadDistance(x, z) < 3.8f
+                || LootopiaIsland.TrailDistance(x, z) < 1.5f
+                || LootopiaIsland.PoiYardFactor(x, z) > 0.5f)
+            {
+                continue;
+            }
+
+            float rockScale = 0.5f + (random.NextSingle() * random.NextSingle() * 2.4f);
+            GameObject rockObject = MeshActor(island, "Rock", rockMeshes[random.Next(3)], surfaces.Rock,
+                new Vector3(x, groundY + (rockScale * 0.22f), z));
+            rockObject.Transform.Scale = new Vector3(
+                rockScale,
+                rockScale * (0.65f + (random.NextSingle() * 0.4f)),
+                rockScale * (0.8f + (random.NextSingle() * 0.4f)));
+            rockObject.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+            AddMeshCollider(rockObject);
+            rocks++;
+        }
+    }
+
+    /// <summary>A sphere crumpled by two sine fields, flat-shaded from its own faces — three variants, shared.</summary>
+    private static Mesh DisplacedRockMesh(int seed)
+    {
+        Mesh source = Mesh.CreateSphere(1f, radialSegments: 11, heightSegments: 8);
+        Vertex[] vertices = new Vertex[source.Vertices.Length];
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vertex v = source.Vertices[i];
+            Vector3 p = v.Position;
+            float n = MathF.Sin((p.X * 3.1f) + seed) * MathF.Sin((p.Y * 2.7f) + (seed * 1.7f))
+                * MathF.Sin((p.Z * 3.4f) - seed);
+            float n2 = MathF.Sin((p.X * 7.3f) - (seed * 0.6f)) * MathF.Sin((p.Z * 6.1f) + seed);
+            p *= 1f + (0.26f * n) + (0.1f * n2);
+            vertices[i] = new Vertex(p, v.Normal, v.Color, v.TexCoord);
+        }
+
+        // Recompute smooth normals from the displaced faces, pointing away from the rock's centre.
+        Vector3[] normals = new Vector3[vertices.Length];
+        uint[] indices = source.Indices;
+        for (int i = 0; i < indices.Length; i += 3)
+        {
+            Vector3 a = vertices[indices[i]].Position;
+            Vector3 b = vertices[indices[i + 1]].Position;
+            Vector3 c = vertices[indices[i + 2]].Position;
+            Vector3 face = Vector3.Cross(b - a, c - a);
+            if (Vector3.Dot(face, (a + b + c) / 3f) < 0f)
+            {
+                face = -face;
+            }
+
+            normals[indices[i]] += face;
+            normals[indices[i + 1]] += face;
+            normals[indices[i + 2]] += face;
+        }
+
+        for (int i = 0; i < vertices.Length; i++)
+        {
+            Vector3 normal = normals[i];
+            vertices[i] = new Vertex(
+                vertices[i].Position,
+                normal.LengthSquared() > 0f ? Vector3.Normalize(normal) : Vector3.UnitY,
+                vertices[i].Color,
+                vertices[i].TexCoord);
+        }
+
+        return new Mesh(vertices, indices);
+    }
+
+    /// <summary>The five POI cottages, on their flattened pads, facing the island centre.</summary>
+    private void BuildCottages(GameObject island, IslandSurfaces surfaces, Random random)
+    {
+        Material glass = Solid(new Vector3(0.10f, 0.16f, 0.24f));
+        glass.RoughnessFactor = 0.25f;
+        Material doorWood = Solid(new Vector3(0.30f, 0.19f, 0.10f));
+        foreach (Vector2 center in LootopiaIsland.PoiCenters)
+        {
+            BuildCottage(island, center, surfaces, glass, doorWood, random);
+        }
+    }
+
+    private void BuildCottage(
+        GameObject island, Vector2 center, IslandSurfaces surfaces, Material glass, Material doorWood, Random random)
+    {
+        GameObject cottage = Child("Cottage", island);
+        cottage.Transform.Position = new Vector3(center.X, GroundHeight(center.X, center.Y) - 0.12f, center.Y);
+        float yaw = MathF.Atan2(-center.X, -center.Y) + ((random.NextSingle() - 0.5f) * 0.35f);
+        cottage.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
+
+        MeshActor(cottage, "Plinth", Mesh.CreateCube(), surfaces.Fieldstone, new Vector3(0f, 0.35f, 0f))
+            .Transform.Scale = new Vector3(5.2f, 0.7f, 4.2f);
+        MeshActor(cottage, "Walls", Mesh.CreateCube(), surfaces.Paint, new Vector3(0f, 1.8f, 0f))
+            .Transform.Scale = new Vector3(4.6f, 2.2f, 3.6f);
+        MeshActor(cottage, "Roof", PrismMesh(5.4f, 1.8f, 4.4f), surfaces.Shingles, new Vector3(0f, 2.9f, 0f));
+        MeshActor(cottage, "Door", Mesh.CreateCube(), doorWood, new Vector3(0f, 1.6f, 1.82f))
+            .Transform.Scale = new Vector3(0.95f, 1.9f, 0.1f);
+        foreach (float windowX in new[] { -1.45f, 1.45f })
+        {
+            MeshActor(cottage, "Window", Mesh.CreateCube(), glass, new Vector3(windowX, 2.0f, 1.82f))
+                .Transform.Scale = new Vector3(0.85f, 0.95f, 0.08f);
+        }
+
+        MeshActor(cottage, "Window", Mesh.CreateCube(), glass, new Vector3(2.32f, 2.0f, 0f))
+            .Transform.Scale = new Vector3(0.08f, 0.95f, 0.85f);
+        MeshActor(cottage, "Chimney", Mesh.CreateCube(), surfaces.Fieldstone, new Vector3(1.35f, 4.15f, 0f))
+            .Transform.Scale = new Vector3(0.55f, 1.5f, 0.55f);
+
+        // The clutter of a lived-in yard: a barrel and a crate by the door.
+        MeshActor(cottage, "Barrel", Mesh.CreateCylinder(0.32f, 0.85f, radialSegments: 10), surfaces.Wood,
+            new Vector3(2.9f, 0.55f, 1.5f));
+        GameObject crate = MeshActor(cottage, "Crate", Mesh.CreateCube(), surfaces.Wood, new Vector3(-2.9f, 0.45f, 1.3f));
+        crate.Transform.Scale = new Vector3(0.75f, 0.75f, 0.75f);
+        crate.Transform.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, random.NextSingle() * MathF.Tau);
+
+        cottage.AddComponent(new BoxCollider
+        {
+            Size = new Vector3(4.6f, 3.6f, 3.6f), Center = new Vector3(0f, 2.2f, 0f), IsStationary = true,
+        });
+    }
+
+    /// <summary>
+    /// A pitched-roof prism: ridge along Z, triangular gables at both ends, flat normals. One
+    /// material dresses the whole prism, shingles included.
+    /// </summary>
+    private static Mesh PrismMesh(float width, float height, float depth)
+    {
+        float hw = width * 0.5f;
+        float hd = depth * 0.5f;
+        Vector3 backLeft = new(-hw, 0f, -hd);
+        Vector3 backRight = new(hw, 0f, -hd);
+        Vector3 backTop = new(0f, height, -hd);
+        Vector3 frontLeft = new(-hw, 0f, hd);
+        Vector3 frontRight = new(hw, 0f, hd);
+        Vector3 frontTop = new(0f, height, hd);
+
+        List<Vertex> vertices = [];
+        List<uint> indices = [];
+
+        void Face(Vector3 a, Vector3 b, Vector3 c, Vector3 d, bool quad)
+        {
+            Vector3 centre = (a + b + c + (quad ? d : Vector3.Zero)) / (quad ? 4f : 3f);
+            Vector3 outward = new(centre.X, centre.Y - (height * 0.4f), centre.Z);
+            if (quad && Vector3.Dot(Vector3.Cross(b - a, c - a), outward) < 0f)
+            {
+                (b, d) = (d, b);
+            }
+            else if (!quad && Vector3.Dot(Vector3.Cross(b - a, c - a), outward) < 0f)
+            {
+                (b, c) = (c, b);
+            }
+
+            Vector3 normal = Vector3.Normalize(Vector3.Cross(b - a, c - a));
+            uint first = (uint)vertices.Count;
+            vertices.Add(new Vertex(a, normal, RgbaFloat.White, new Vector2(0f, 0f)));
+            vertices.Add(new Vertex(b, normal, RgbaFloat.White, new Vector2(1f, 0f)));
+            vertices.Add(new Vertex(c, normal, RgbaFloat.White, new Vector2(1f, 1f)));
+            if (quad)
+            {
+                vertices.Add(new Vertex(d, normal, RgbaFloat.White, new Vector2(0f, 1f)));
+                indices.AddRange([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+            else
+            {
+                indices.AddRange([first, first + 1, first + 2]);
+            }
+        }
+
+        Face(backLeft, backTop, frontTop, frontLeft, quad: true);    // left slope
+        Face(frontTop, backTop, backRight, frontRight, quad: true);  // right slope
+        Face(backLeft, backRight, backTop, default, quad: false);    // back gable
+        Face(frontRight, frontLeft, frontTop, default, quad: false); // front gable
+        return new Mesh([.. vertices], [.. indices]);
+    }
+
+    /// <summary>
+    /// Lootopia's display-referred grade over the island (docs/lootopia-gameplay.md and the browser
+    /// build's post): AgX, a touch of bloom on the sun and storm crackle, vibrance with warm
+    /// highlights over cool shadows, contrast-adaptive sharpening, and GTAO to seat the dressing.
+    /// </summary>
+    private void BuildPostProcess(Scene? scene)
+    {
+        GameObject postObject = Root(scene, "PostProcess");
+        postObject.AddComponent(new Volume
+        {
+            TonemapperOverride = true,
+            Tonemapper = TonemapperMode.AgX,
+            ExposureOverride = true,
+            Exposure = 1.1f,
+            BloomThresholdOverride = true,
+            BloomThreshold = 1.15f,
+            BloomIntensityOverride = true,
+            BloomIntensity = 0.16f,
+            ContrastOverride = true,
+            Contrast = 1.22f,
+            VibranceOverride = true,
+            Vibrance = 0.42f,
+            SharpnessOverride = true,
+            Sharpness = 0.34f,
+            SplitToneOverride = true,
+            ShadowTint = new Vector3(0.90f, 0.97f, 1.08f),
+            HighlightTint = new Vector3(1.08f, 1.0f, 0.88f),
+            AmbientOcclusionOverride = true,
+            AmbientOcclusion = 0.6f,
+            VignetteOverride = true,
+            VignetteIntensity = 0.18f,
+            VignetteSmoothness = 0.5f,
+        });
     }
 
     private static void AddMeshCollider(GameObject solid) =>
@@ -735,65 +1229,98 @@ public class LootopiaIslandBuilder : Script
             SharedMesh = solid.GetComponent<MeshRenderer>()!.Mesh, Convex = true, IsStationary = true,
         });
 
-    private static bool NearMountain(Vector3 spot) =>
-        Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(36f, 0f, -32f)) < 15f
-        || Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(-40f, 0f, -18f)) < 17f
-        || Vector3.Distance(new Vector3(spot.X, 0f, spot.Z), new Vector3(-14f, 0f, 42f)) < 13f;
-
-    private static Vector3 ScatterSpot(Random random)
-    {
-        float angle = random.NextSingle() * MathF.Tau;
-        float radius = 10f + random.NextSingle() * 68f;
-        return new Vector3(MathF.Sin(angle) * radius, 0f, MathF.Cos(angle) * radius);
-    }
-
     /// <summary>The island's materials, so a call site names a surface rather than a colour.</summary>
     private sealed record IslandSurfaces(
-        Material Ground, Material Rock, Material Snow, Material Trunk, Material Foliage, Material FoliageDark);
+        Material Terrain, Material Road, Material Ocean,
+        Material BarkOak, Material BarkBirch, Material BarkPine,
+        Material Foliage, Material FoliageDark, Material Rock,
+        Material Wood, Material Shingles, Material Paint, Material Fieldstone);
+
+    private static Material OceanMaterial() => new(null, string.Empty)
+    {
+        BaseColorFactor = new Vector4(0.16f, 0.38f, 0.62f, 0.88f),
+        AlphaMode = MaterialAlphaMode.Blend,
+        RoughnessFactor = 0.18f,
+    };
 
     /// <summary>
-    /// The island's materials: generated tileable PBR sets on a client, flat colours on a dedicated server.
+    /// The island's materials by shipped texture name on a client (the template's Textures folder,
+    /// atlas-packed for the terrain), flat colours on a dedicated server, which draws nothing.
     /// </summary>
     /// <remarks>
-    /// One height field per surface, at 256², generated deterministically at start (docs/procedural-textures.md):
-    /// the template ships no textures and the comparison target is textured, so the tile is derived rather than
-    /// loaded. A failure is logged and falls back to the flat colours the island had before — decoration must never
-    /// be the reason a world does not build.
+    /// A shipped set is albedo JPG + normal PNG + ORM PNG (R occlusion, G roughness, B height).
+    /// The engine's metallic-roughness slot reads G as roughness and multiplies B by the metallic
+    /// factor, so with <see cref="Material.MetallicFactor"/> at zero the height in B never shines.
     /// </remarks>
     private IslandSurfaces BuildSurfaces(bool textured)
     {
         if (!textured)
         {
             return new IslandSurfaces(
-                Ground: Solid(new Vector3(0.36f, 0.55f, 0.25f)),
-                Rock: Solid(new Vector3(0.48f, 0.45f, 0.4f)),
-                Snow: Solid(new Vector3(0.93f, 0.96f, 0.99f)),
-                Trunk: Solid(new Vector3(0.35f, 0.22f, 0.12f)),
-                Foliage: Solid(new Vector3(0.2f, 0.45f, 0.18f)),
-                FoliageDark: Solid(new Vector3(0.16f, 0.36f, 0.15f)));
+                Terrain: Solid(new Vector3(0.36f, 0.55f, 0.25f)),
+                Road: Solid(new Vector3(0.16f, 0.16f, 0.17f)),
+                Ocean: OceanMaterial(),
+                BarkOak: Solid(new Vector3(0.35f, 0.22f, 0.12f)),
+                BarkBirch: Solid(new Vector3(0.82f, 0.80f, 0.75f)),
+                BarkPine: Solid(new Vector3(0.30f, 0.19f, 0.11f)),
+                Foliage: Solid(new Vector3(0.20f, 0.45f, 0.18f)),
+                FoliageDark: Solid(new Vector3(0.13f, 0.32f, 0.13f)),
+                Rock: Solid(new Vector3(0.48f, 0.45f, 0.40f)),
+                Wood: Solid(new Vector3(0.45f, 0.32f, 0.18f)),
+                Shingles: Solid(new Vector3(0.38f, 0.24f, 0.16f)),
+                Paint: Solid(new Vector3(0.88f, 0.84f, 0.74f)),
+                Fieldstone: Solid(new Vector3(0.55f, 0.52f, 0.48f)));
         }
 
-        try
-        {
-            // The ground is a 553 m circumference on a 0..1 UV, so its tiling is what makes a tile about 9 m across.
-            SurfaceTextureSet foliage = ProceduralTextures.Build(SurfaceRecipe.Foliage);
-            Material foliageDark = foliage.ToMaterial(new Vector2(4f, 4f));
-            foliageDark.BaseColorFactor = new Vector4(0.72f, 0.78f, 0.70f, 1f);
+        Material terrain = new(null, string.Empty) { ShaderName = TerrainShader, RoughnessFactor = 1f };
+        terrain.SetShaderTexture("terrainAlbedo", "Textures/terrain_albedo.jpg");
+        terrain.SetShaderTexture("terrainNormal", "Textures/terrain_normal.png");
+        terrain.SetShaderTexture("terrainOrm", "Textures/terrain_orm.png");
+        terrain.SetShaderTexture("terrainControl", "Textures/terrain_control.png");
 
-            return new IslandSurfaces(
-                Ground: ProceduralTextures.Build(SurfaceRecipe.Grass).ToMaterial(new Vector2(48f, 48f)),
-                Rock: ProceduralTextures.Build(SurfaceRecipe.Rock).ToMaterial(new Vector2(3f, 3f)),
-                Snow: ProceduralTextures.Build(SurfaceRecipe.Snow).ToMaterial(new Vector2(4f, 4f)),
-                Trunk: ProceduralTextures.Build(SurfaceRecipe.Wood).ToMaterial(new Vector2(3f, 1f)),
-                Foliage: foliage.ToMaterial(new Vector2(4f, 4f)),
-                FoliageDark: foliageDark);
-        }
-        catch (Exception exception)
+        Material road = new(null, string.Empty)
         {
-            Log($"Procedural textures skipped: {exception.Message}");
-            return BuildSurfaces(textured: false);
-        }
+            ShaderName = RoadShader,
+            AlphaMode = MaterialAlphaMode.Mask,
+            DoubleSided = true,
+        };
+        road.SetShaderTexture("roadAlbedo", "Textures/asphalt_a.jpg");
+        road.SetShaderTexture("roadNormal", "Textures/asphalt_n.png");
+        road.SetShaderTexture("roadOrm", "Textures/asphalt_r.png");
+
+        Material foliageDark = Textured("foliage", new Vector2(2f, 2f));
+        foliageDark.BaseColorFactor = new Vector4(0.62f, 0.72f, 0.58f, 1f);
+
+        return new IslandSurfaces(
+            Terrain: terrain,
+            Road: road,
+            Ocean: OceanMaterial(),
+            BarkOak: Textured("bark_oak", new Vector2(2f, 1f)),
+            BarkBirch: Textured("bark_birch", new Vector2(2f, 1f)),
+            BarkPine: Textured("bark_pine", new Vector2(2f, 1f)),
+            Foliage: Textured("foliage", new Vector2(2f, 2f)),
+            FoliageDark: foliageDark,
+            Rock: Textured("rock", new Vector2(2f, 2f)),
+            Wood: Textured("wood", new Vector2(1f, 1f)),
+            Shingles: Textured("shingles", new Vector2(3f, 3f)),
+            Paint: Textured("paint", new Vector2(2f, 1f)),
+            Fieldstone: Textured("fieldstone", new Vector2(2f, 1f)));
     }
+
+    /// <summary>One shipped PBR set (albedo/normal/ORM) by asset name, tiled by the call site's judgement.</summary>
+    private static Material Textured(string name, Vector2 tiling) => new(null, string.Empty)
+    {
+        TextureName = $"Textures/{name}_a.jpg",
+        NormalTextureName = $"Textures/{name}_n.png",
+        MetallicRoughnessTextureName = $"Textures/{name}_r.png",
+        OcclusionTextureName = $"Textures/{name}_r.png",
+        TextureTiling = tiling,
+        NormalTextureTiling = tiling,
+        MetallicRoughnessTextureTiling = tiling,
+        OcclusionTextureTiling = tiling,
+        MetallicFactor = 0f,
+        RoughnessFactor = 1f,
+    };
 
     private static Material Solid(Vector3 color) => new(null, string.Empty)
     {
