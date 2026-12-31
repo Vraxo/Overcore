@@ -214,8 +214,18 @@ public class GpuRenderTests
         session.Fog = scene.Fog;
         GameObject eye = View(new Vector3(0f, 3f, 7f), pitchDegrees: -18f);
 
-        session.Render(eye, [.. scenes.GameObjects]);
-        Frame island = session.Render(eye, [.. scenes.GameObjects]);
+        // Terrain chunks live outside the authored scene graph: like Engine, submit the roots plus the
+        // runtime chunk objects, after the per-frame terrain sync that registers them.
+        global::Overcore.Terrain.TerrainRuntime.SetSceneObjects(scene, scene.GameObjects);
+        global::Overcore.Terrain.TerrainRuntime.SyncDirty();
+        List<GameObject> frameObjects =
+        [
+            .. scenes.GameObjects,
+            .. global::Overcore.Terrain.TerrainRuntime.RenderObjectsForFrame(),
+        ];
+
+        session.Render(eye, frameObjects);
+        Frame island = session.Render(eye, frameObjects);
 
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
         GameObject player = scene.GameObjects.First(o => o.Name == "Player");
@@ -224,9 +234,9 @@ public class GpuRenderTests
             child.GameObject.SetActive(false);
         }
 
-        Frame withPlayer = session.Render(eye, [.. scenes.GameObjects]);
+        Frame withPlayer = session.Render(eye, frameObjects);
         player.SetActive(false);
-        Frame without = session.Render(eye, [.. scenes.GameObjects]);
+        Frame without = session.Render(eye, frameObjects);
 
         using (new AssertionScope())
         {
