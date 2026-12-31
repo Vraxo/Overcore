@@ -229,23 +229,25 @@ public class GpuRenderTests
 
         // TEMPORARY diagnostic (removed once the cause is pinned).
         {
-            var hist = new Dictionary<(int, int, int), int>();
-            for (int i = 0; i < island.Pixels.Length; i += 4)
+            GameObject? chunk44 = frameObjects.FirstOrDefault(o => o.Name == "Terrain Chunk 4,4");
+            string chunkInfo = "missing";
+            if (chunk44 is not null)
             {
-                var k = (island.Pixels[i] / 32, island.Pixels[i + 1] / 32, island.Pixels[i + 2] / 32);
-                hist[k] = hist.GetValueOrDefault(k) + 1;
+                MeshRenderer? mr = chunk44.GetComponent<MeshRenderer>();
+                Material? mat = mr?.Material;
+                chunkInfo = $"active={chunk44.ActiveInHierarchy} enabled={mr?.Enabled} " +
+                    $"shader={mat?.ShaderName} textures=[{string.Join(",", mat?.ShaderTextures.Select(kv => kv.Key + "=" + kv.Value) ?? [])}] " +
+                    $"localBounds={mr?.Mesh?.AABB.Min}..{mr?.Mesh?.AABB.Max}";
             }
 
-            string top = string.Join(", ", hist.OrderByDescending(kv => kv.Value).Take(8)
-                .Select(kv => $"{kv.Key}={kv.Value}"));
-            int Mid(int row) => ((row * Width) + Width / 2) * 4;
-            string px = $"bottomMid=({island.Pixels[Mid(Height - 5)]},{island.Pixels[Mid(Height - 5) + 1]},{island.Pixels[Mid(Height - 5) + 2]}) " +
-                $"center=({island.Pixels[Mid(Height / 2)]},{island.Pixels[Mid(Height / 2) + 1]},{island.Pixels[Mid(Height / 2) + 2]})";
-            GameObject chunk0 = frameObjects[^1];
-            Assert.Fail(
-                $"frameObjects={frameObjects.Count} " +
-                $"chunk0='{chunk0.Name}' active={chunk0.ActiveInHierarchy} pos={chunk0.Transform.WorldPosition} " +
-                $"{px} errors=[{string.Join(" | ", session.Errors.Take(2))}] top=[{top}]");
+            var profile = new List<string>();
+            for (int row = 0; row < Height; row += 20)
+            {
+                int i = ((row * Width) + Width / 2) * 4;
+                profile.Add($"r{row}=({island.Pixels[i]},{island.Pixels[i + 1]},{island.Pixels[i + 2]})");
+            }
+
+            Assert.Fail($"chunk44: {chunkInfo} profile=[{string.Join(" ", profile)}]");
         }
 
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
