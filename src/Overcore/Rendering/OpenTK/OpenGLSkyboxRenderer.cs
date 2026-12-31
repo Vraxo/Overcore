@@ -123,7 +123,7 @@ internal class OpenGLSkyboxRenderer : IDisposable
         GL.Uniform3(_skyGroundLoc, SkyGround.X, SkyGround.Y, SkyGround.Z);
 
         bool procedural = proceduralSky is not null && proceduralSky.Enabled && !hasSkybox;
-        GL.Uniform1(_proceduralLoc, procedural ? 1 : 0);
+        // BISECT-TEMP: procedural upload disabled.
         if (procedural)
         {
             ProceduralSky sky = proceduralSky!;
