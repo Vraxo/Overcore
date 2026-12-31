@@ -229,20 +229,23 @@ public class GpuRenderTests
 
         // TEMPORARY diagnostic (removed once the cause is pinned).
         {
-            var hist = new Dictionary<(byte, byte, byte), int>();
+            var hist = new Dictionary<(int, int, int), int>();
             for (int i = 0; i < island.Pixels.Length; i += 4)
             {
-                var k = (island.Pixels[i], island.Pixels[i + 1], island.Pixels[i + 2]);
+                var k = (island.Pixels[i] / 32, island.Pixels[i + 1] / 32, island.Pixels[i + 2] / 32);
                 hist[k] = hist.GetValueOrDefault(k) + 1;
             }
 
-            string top = string.Join(", ", hist.OrderByDescending(kv => kv.Value).Take(6)
+            string top = string.Join(", ", hist.OrderByDescending(kv => kv.Value).Take(8)
                 .Select(kv => $"{kv.Key}={kv.Value}"));
-            int chunkCount = global::Overcore.Terrain.TerrainRuntime.RenderObjectsForFrame().Count;
+            int Mid(int row) => ((row * Width) + Width / 2) * 4;
+            string px = $"bottomMid=({island.Pixels[Mid(Height - 5)]},{island.Pixels[Mid(Height - 5) + 1]},{island.Pixels[Mid(Height - 5) + 2]}) " +
+                $"center=({island.Pixels[Mid(Height / 2)]},{island.Pixels[Mid(Height / 2) + 1]},{island.Pixels[Mid(Height / 2) + 2]})";
+            GameObject chunk0 = frameObjects[^1];
             Assert.Fail(
-                $"frameObjects={frameObjects.Count} chunks={chunkCount} " +
-                $"glErrors=[{string.Join(" | ", session.GlErrors.Take(3))}] " +
-                $"errors=[{string.Join(" | ", session.Errors.Take(2))}] top=[{top}]");
+                $"frameObjects={frameObjects.Count} " +
+                $"chunk0='{chunk0.Name}' active={chunk0.ActiveInHierarchy} pos={chunk0.Transform.WorldPosition} " +
+                $"{px} errors=[{string.Join(" | ", session.Errors.Take(2))}] top=[{top}]");
         }
 
         // The capsule and its gun stand in until the mannequin has loaded; take them away to see the mannequin.
