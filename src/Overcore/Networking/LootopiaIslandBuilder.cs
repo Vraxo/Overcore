@@ -4,7 +4,6 @@ using Overcore.Navigation;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Terrain;
-using Terrain = Overcore.Terrain.Terrain;
 using Overcore.Utils;
 using System.Numerics;
 using Veldrid;
@@ -55,7 +54,7 @@ public class LootopiaIslandBuilder : Script
     private const string RoadShader = "Shaders/road.glsl";
 
     private bool _built;
-    private Terrain? _terrain;
+    private global::Overcore.Terrain.Terrain? _terrain;
     private Material? _grass;
     private Mesh? _tuft;
     private Matrix4x4[] _tuftPlacements = [];
@@ -726,10 +725,10 @@ public class LootopiaIslandBuilder : Script
     /// local space, heights normalized into the terrain's range), offset so the lattice sits centred on
     /// the island origin. Chunks carry colliders, so the player's capsule settles on the rendered surface.
     /// </summary>
-    private Terrain BuildTerrain(GameObject island, Material material)
+    private global::Overcore.Terrain.Terrain BuildTerrain(GameObject island, Material material)
     {
         GameObject terrainObject = Child("Terrain", island);
-        Terrain terrain = terrainObject.AddComponent(new Terrain
+        global::Overcore.Terrain.Terrain terrain = terrainObject.AddComponent(new Terrain
         {
             ChunkSize = 64f,
             GenerateCollider = true,

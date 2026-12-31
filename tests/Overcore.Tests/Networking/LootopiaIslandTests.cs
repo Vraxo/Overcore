@@ -5,8 +5,6 @@ using Overcore.Networking;
 using Overcore.Rendering;
 using Overcore.Rendering.Lighting;
 using Overcore.Rendering.Pipeline;
-using Overcore.Terrain;
-using Terrain = Overcore.Terrain.Terrain;
 using Overcore.Utils;
 using System.Numerics;
 using Xunit;
@@ -90,7 +88,7 @@ public class LootopiaIslandTests
         // (four shader textures: the albedo, normal and ORM atlases plus the control map), the road
         // ribbon, and a cottage on each POI pad — the textured island in the comparison target.
         GameObject islandRoot = FindRoot(scene, "Island")!;
-        Terrain terrain = FindDescendant(islandRoot, "Terrain")!.GetComponent<Terrain>()!;
+        global::Overcore.Terrain.Terrain terrain = FindDescendant(islandRoot, "Terrain")!.GetComponent<global::Overcore.Terrain.Terrain>()!;
         terrain.TerrainData!.Width.Should().Be(LootopiaIsland.Samples);
         terrain.Material.ShaderName.Should().Be("Shaders/terrain.glsl");
         terrain.Material.ShaderTextures.Should().HaveCount(4, "seven splat layers ride in four textures");
